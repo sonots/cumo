@@ -119,8 +119,9 @@ cumo_cuda_stream_no_raise(cudaError_t *status)
     cudaStream_t stream = current_stream_of(thread);
 
     if (stream != 0 && !current_stream_live_cached_p(thread, stream)) {
+        size_t writes = cumo_cuda_launch_epoch_now();
         cudaError_t wait = cudaDeviceSynchronize();
-        if (wait == cudaSuccess) { cumo_cuda_memory_pool_device_settled(); }
+        if (wait == cudaSuccess) { cumo_cuda_memory_pool_device_waited(writes); }
         if (status != NULL && *status == cudaSuccess) { *status = wait; }
         cudaGetLastError();
         return 0;
@@ -530,8 +531,10 @@ rb_cudaStreamCreateWithFlags(VALUE self, VALUE flags)
 
   Like the CUDA function, this does not wait for what the stream has queued.
   The memory the pool holds for the stream is kept, rather than handed to the
-  stream that takes the address next. An allocation takes it once the device
-  has settled, and MemoryPool.free_all_blocks hands it back to CUDA.
+  stream that takes the address next. An allocation takes it once nothing can
+  be writing it, which a wait for the whole device is what answers for, and
+  MemoryPool.free_all_blocks hands it back to CUDA. Stream#destroy waits and
+  hands it back.
 
   @param [Integer] stream
   @raise [ArgumentError] if the stream is current in a live thread of the

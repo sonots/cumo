@@ -557,40 +557,46 @@ public:
     }
 
     // The driver hands a stream address out again right after a destroy, so
-    // the chunks of a destroyed stream are kept apart until the device has
-    // settled, from when nothing can be using them.
+    // the chunks of a destroyed stream are kept apart until a wait for the
+    // whole device says nothing can be writing them.
+    //
+    // The last argument of Free and RetireStream is the count of writes queued
+    // so far, and of DeviceWaited the count a wait that has come back began
+    // at, which is what the chunks are compared against.
     void TestRetireStream() {
         cudaStream_t other = reinterpret_cast<cudaStream_t>(1);
 
         intptr_t p = pool_->Malloc(kRoundSize, other);
         intptr_t in_use = pool_->Malloc(kRoundSize * 2, other);
-        pool_->Free(p);
+        pool_->Free(p, 1);
         assert(pool_->HasArena(other));
 
-        pool_->RetireStream(other);
+        pool_->RetireStream(other, 2);
         assert(!pool_->HasArena(other));
         // kept, and in the arena of no stream
         assert(pool_->GetNumFreeBlocks() == 1);
         assert(pool_->GetFreeBytes() == kRoundSize);
 
-        // Nothing has settled since, so neither the stream that takes the
-        // address nor the null stream is handed the chunk.
+        // A wait that began before the chunk was let go says nothing about it,
+        // so neither the stream that takes the address nor the null stream is
+        // handed it.
+        pool_->DeviceWaited(1);
         intptr_t q = pool_->Malloc(kRoundSize, other);
         assert(q != p);
         intptr_t null_q = pool_->Malloc(kRoundSize, 0);
         assert(null_q != p);
 
-        // Settled, so it goes to whichever stream asks next.
-        pool_->DeviceSettled();
+        // A wait that began after it did, so it goes to whichever stream asks.
+        pool_->DeviceWaited(2);
         intptr_t r = pool_->Malloc(kRoundSize, 0);
         assert(r == p);
 
-        // The one which was in use at the destroy waits for a settling of its
-        // own: work could be queued on it until it was freed.
-        pool_->Free(in_use);
+        // The one which was in use at the destroy counts from its own free,
+        // since work could be queued on it until then.
+        pool_->Free(in_use, 3);
         intptr_t s = pool_->Malloc(kRoundSize * 2, other);
         assert(s != in_use);
-        pool_->DeviceSettled();
+        pool_->DeviceWaited(3);
         intptr_t t = pool_->Malloc(kRoundSize * 2, other);
         assert(t == in_use);
 
@@ -603,58 +609,68 @@ public:
         assert(pool_->GetTotalBytes() == 0);
     }
 
-    // Only one chunk is taken, so a stream which has what it needs does not
+    // Only the one chunk the request needs is taken, so a stream does not
     // empty the retired arena into its own.
     void TestRetireStreamTakesOneChunk() {
         cudaStream_t other = reinterpret_cast<cudaStream_t>(1);
+        cudaStream_t third = reinterpret_cast<cudaStream_t>(2);
 
         intptr_t p = pool_->Malloc(kRoundSize, other);
         intptr_t q = pool_->Malloc(kRoundSize, other);
-        pool_->Free(p);
-        pool_->Free(q);
-        pool_->RetireStream(other);
-        pool_->DeviceSettled();
+        pool_->Free(p, 1);
+        pool_->Free(q, 1);
+        pool_->RetireStream(other, 1);
+        pool_->DeviceWaited(1);
         assert(pool_->GetNumFreeBlocks() == 2);
 
         intptr_t r = pool_->Malloc(kRoundSize, 0);
         assert(r == p || r == q);
         assert(pool_->GetNumFreeBlocks() == 1);
 
+        // r is kept, so this asks with an empty arena of its own: the other
+        // chunk is still in the retired arena rather than in stream 0's.
+        intptr_t s = pool_->Malloc(kRoundSize, third);
+        assert((s == p || s == q) && s != r);
+        assert(pool_->GetNumFreeBlocks() == 0);
+
         pool_->Free(r);
+        pool_->Free(s);
         pool_->FreeAllBlocks();
         assert(pool_->GetTotalBytes() == 0);
     }
 
-    // A chunk that was split from a larger one has neighbours, and two chunks
-    // merge only inside one arena, so those wait in the retired arena until
-    // the whole buffer is free again.
+    // A chunk whose buffer is partly in use has neighbours, and two chunks
+    // merge only inside one arena, so it waits in the retired arena until the
+    // rest of the buffer is free again.
     void TestRetireStreamSplit() {
         cudaStream_t other = reinterpret_cast<cudaStream_t>(1);
+        cudaStream_t third = reinterpret_cast<cudaStream_t>(2);
 
         intptr_t whole = pool_->Malloc(kRoundSize * 4, other);
-        pool_->Free(whole);
+        pool_->Free(whole, 1);
         intptr_t head = pool_->Malloc(kRoundSize * 2, other);
+        intptr_t tail = pool_->Malloc(kRoundSize * 2, other);
         assert(head == whole);
-        assert(pool_->GetFreeBytes() == kRoundSize * 2); // the tail
+        pool_->Free(head, 2);
 
-        pool_->RetireStream(other);
-        pool_->DeviceSettled();
-        // The tail is split, so a settling does not make it reusable.
+        pool_->RetireStream(other, 3);
+        pool_->DeviceWaited(3);
+        // The head alone would be ready, but the rest of its buffer is in use.
         intptr_t q = pool_->Malloc(kRoundSize * 2, 0);
-        assert(q != whole + kRoundSize * 2);
+        assert(q != whole);
         assert(pool_->GetFreeBytes() == kRoundSize * 2);
 
-        // The head joins it in the retired arena and the two merge there.
-        pool_->Free(head);
+        // The tail joins it in the retired arena and the two merge there.
+        pool_->Free(tail, 7);
         assert(pool_->GetNumFreeBlocks() == 1);
         assert(pool_->GetFreeBytes() == kRoundSize * 4);
 
-        // and the merged chunk takes the wait of the head, which was in use
-        intptr_t r = pool_->Malloc(kRoundSize * 4, other);
+        // The merged chunk counts from the later of the two frees.
+        intptr_t r = pool_->Malloc(kRoundSize * 4, third);
         assert(r != whole);
-        pool_->DeviceSettled();
-        // r is kept, so that this asks the retired arena rather than r's bin
-        intptr_t s = pool_->Malloc(kRoundSize * 4, other);
+        pool_->DeviceWaited(7);
+        // r is kept, so this asks the retired arena rather than r's bin.
+        intptr_t s = pool_->Malloc(kRoundSize * 4, third);
         assert(s == whole);
 
         pool_->Free(q);

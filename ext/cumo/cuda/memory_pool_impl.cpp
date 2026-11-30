@@ -53,7 +53,7 @@ std::shared_ptr<Chunk> Split(std::shared_ptr<Chunk>& self, size_t size) {
     }
 
     auto remaining = std::make_shared<Chunk>(self->mem_, self->offset_ + size, self->size_ - size, self->stream_ptr_);
-    remaining->set_settled(self->settled_);
+    remaining->set_writes_when_freed(self->writes_when_freed_);
     self->size_ = size;
 
     if (self->next_) {
@@ -71,9 +71,11 @@ void Merge(std::shared_ptr<Chunk>& self, std::shared_ptr<Chunk> remaining) {
     assert(remaining != nullptr);
     assert(self->stream_ptr_ == remaining->stream_ptr());
     self->size_ += remaining->size();
-    // Both halves are of one buffer of one stream, so they are settled or not
-    // together, bar a settling that landed between the two frees.
-    self->settled_ = self->settled_ && remaining->settled();
+    // Both halves are of one buffer of one stream, so what a wait has to cover
+    // for the merged chunk is the later of the two.
+    if (remaining->writes_when_freed() > self->writes_when_freed_) {
+        self->writes_when_freed_ = remaining->writes_when_freed();
+    }
     self->next_ = remaining->next();
     if (remaining->next() != nullptr) {
         self->next_->set_prev(self);
@@ -82,20 +84,14 @@ void Merge(std::shared_ptr<Chunk>& self, std::shared_ptr<Chunk> remaining) {
 
 void SingleDeviceMemoryPool::AppendToFreeList(std::shared_ptr<Chunk>& chunk) {
     assert(chunk != nullptr && !chunk->in_use());
-    size_t bin_index = GetBinIndex(chunk->size());
 
     std::lock_guard<std::recursive_mutex> lock{mutex_};
 
+    // Both are taken before either is written: the find-or-create of one can
+    // rehash the map of the other.
     Arena& arena = GetArena(chunk->stream_ptr());
     ArenaIndexMap& arena_index_map = GetArenaIndexMap(chunk->stream_ptr());
-    size_t arena_index = std::lower_bound(arena_index_map.begin(), arena_index_map.end(), bin_index) - arena_index_map.begin();
-    size_t length = arena_index_map.size();
-    if (arena_index >= length || arena_index_map.at(arena_index) != bin_index) {
-        arena_index_map.insert(arena_index_map.begin() + arena_index, bin_index);
-        arena.insert(arena.begin() + arena_index, FreeList{});
-    }
-    FreeList& free_list = arena[arena_index];
-    free_list.emplace_back(chunk);
+    AppendToArena(arena, arena_index_map, chunk);
 }
 
 bool SingleDeviceMemoryPool::RemoveFromFreeList(std::shared_ptr<Chunk>& chunk) {
@@ -228,7 +224,7 @@ intptr_t SingleDeviceMemoryPool::Malloc(size_t size, cudaStream_t stream_ptr) {
     return chunk->ptr();
 }
 
-bool SingleDeviceMemoryPool::Free(intptr_t ptr) {
+bool SingleDeviceMemoryPool::Free(intptr_t ptr, size_t writes) {
     std::shared_ptr<Chunk> chunk = nullptr;
 
     // The whole body runs under the lock. Walking prev/next and merging is a
@@ -259,17 +255,30 @@ bool SingleDeviceMemoryPool::Free(intptr_t ptr) {
         chunk->set_in_use(false);
     }
 
+    // Work could be queued on a chunk of a destroyed stream until it was
+    // freed, so what a wait has to cover for it to go to another stream is
+    // everything up to here.
+    if (chunk->stream_ptr() == kRetiredStream) {
+        chunk->set_writes_when_freed(writes);
+    }
+
     // A chunk goes back to the arena it names, which is what makes reuse safe:
     // the next allocation from that arena is queued on the same stream as the
     // work that last used the chunk. RetireStream has the arena of a stream
     // that is gone. Malloc and Merge each state the invariant in an assert, but
     // ruby.h defines NDEBUG, so neither ever runs.
-    if (chunk->next() != nullptr && !chunk->next()->in_use()) {
+    // A neighbour which names another arena is left alone: merging would
+    // carry a chunk of one arena into the other, and the arena of a destroyed
+    // stream is what is kept apart. Two neighbours are of one buffer of one
+    // stream, so they differ only while a destroy is under way.
+    if (chunk->next() != nullptr && !chunk->next()->in_use()
+            && chunk->next()->stream_ptr() == chunk->stream_ptr()) {
         if (RemoveFromFreeList(chunk->next())) {
             Merge(chunk, chunk->next());
         }
     }
-    if (chunk->prev() != nullptr && !chunk->prev()->in_use()) {
+    if (chunk->prev() != nullptr && !chunk->prev()->in_use()
+            && chunk->prev()->stream_ptr() == chunk->stream_ptr()) {
         if (RemoveFromFreeList(chunk->prev())) {
             chunk = chunk->prev();
             Merge(chunk, chunk->next());
@@ -314,66 +323,66 @@ void SingleDeviceMemoryPool::CompactIndex(cudaStream_t stream_ptr) {
     }
 }
 
-void SingleDeviceMemoryPool::RetireStream(cudaStream_t stream_ptr) {
+void SingleDeviceMemoryPool::RetireStream(cudaStream_t stream_ptr, size_t writes) {
     std::lock_guard<std::recursive_mutex> lock{mutex_};
 
     // Neither is a stream that can be destroyed, and moving the arena of the
     // null stream would put nearly the whole pool out of reach.
     if (stream_ptr == kRetiredStream || stream_ptr == 0) return;
 
+    // Both before the find below, since the find-or-create of either can
+    // rehash the map and leave an iterator of it dangling.
+    Arena& retired = GetArena(kRetiredStream);
+    ArenaIndexMap& retired_index = GetArenaIndexMap(kRetiredStream);
+
+    auto it = free_.find(stream_ptr);
+    if (it != free_.end()) {
+        // The retired arena is built beside the one it replaces, so that
+        // running out of memory here leaves every chunk where it was: the
+        // swaps and the erases below cannot fail, and nothing before them
+        // changes what the pool holds.
+        Arena arena = retired;
+        ArenaIndexMap index = retired_index;
+        for (FreeList& free_list : it->second) {
+            for (std::shared_ptr<Chunk>& chunk : free_list) {
+                AppendToArena(arena, index, chunk);
+            }
+        }
+        for (FreeList& free_list : it->second) {
+            for (std::shared_ptr<Chunk>& chunk : free_list) {
+                chunk->set_stream_ptr(kRetiredStream);
+                chunk->set_writes_when_freed(writes);
+            }
+        }
+        retired.swap(arena);
+        retired_index.swap(index);
+        free_.erase(stream_ptr);
+        index_.erase(stream_ptr);
+    }
+
     // A chunk which is still in use is freed later, and Free puts it in the
-    // arena the chunk names, so that is what has to change here. Work can be
-    // queued on it until it is freed, which is why it is not settled.
+    // arena the chunk names, so that is what has to change here. What a wait
+    // has to cover for it is set when it is freed, since work can be queued
+    // on it until then.
     for (auto& kv : in_use_) {
         if (kv.second != nullptr && kv.second->stream_ptr() == stream_ptr) {
             kv.second->set_stream_ptr(kRetiredStream);
-            kv.second->set_settled(false);
         }
     }
-
-    auto it = free_.find(stream_ptr);
-    if (it == free_.end()) return;
-
-    // The retired arena is built beside the one it replaces, so that running
-    // out of memory here leaves every chunk where it was: the swaps and the
-    // erases below cannot fail, and nothing before them changes what the pool
-    // holds.
-    Arena arena = GetArena(kRetiredStream);
-    ArenaIndexMap index = GetArenaIndexMap(kRetiredStream);
-    for (FreeList& free_list : it->second) {
-        for (std::shared_ptr<Chunk>& chunk : free_list) {
-            size_t bin_index = GetBinIndex(chunk->size());
-            size_t at = std::lower_bound(index.begin(), index.end(), bin_index) - index.begin();
-            if (at >= index.size() || index.at(at) != bin_index) {
-                index.insert(index.begin() + at, bin_index);
-                arena.insert(arena.begin() + at, FreeList{});
-            }
-            arena[at].emplace_back(chunk);
-        }
-    }
-    for (FreeList& free_list : it->second) {
-        for (std::shared_ptr<Chunk>& chunk : free_list) {
-            chunk->set_stream_ptr(kRetiredStream);
-            chunk->set_settled(false);
-        }
-    }
-    GetArena(kRetiredStream).swap(arena);
-    GetArenaIndexMap(kRetiredStream).swap(index);
-    free_.erase(stream_ptr);
-    index_.erase(stream_ptr);
 }
 
-void SingleDeviceMemoryPool::DeviceSettled() {
+void SingleDeviceMemoryPool::DeviceWaited(size_t writes) {
     std::lock_guard<std::recursive_mutex> lock{mutex_};
 
-    auto it = free_.find(kRetiredStream);
-    if (it == free_.end()) return;
-
-    for (FreeList& free_list : it->second) {
-        for (std::shared_ptr<Chunk>& chunk : free_list) {
-            chunk->set_settled(true);
-        }
+    if (writes > waited_after_writes_) {
+        waited_after_writes_ = writes;
     }
+}
+
+void SingleDeviceMemoryPool::FreeRetiredBlocks() {
+    std::lock_guard<std::recursive_mutex> lock{mutex_};
+
+    CompactIndex(kRetiredStream);
 }
 
 std::shared_ptr<Chunk> SingleDeviceMemoryPool::TakeRetired(size_t size, cudaStream_t stream_ptr) {
@@ -384,7 +393,12 @@ std::shared_ptr<Chunk> SingleDeviceMemoryPool::TakeRetired(size_t size, cudaStre
     size_t arena_length = arena.size();
     for (size_t i = GetArenaIndex(size, kRetiredStream); i < arena_length; ++i) {
         for (std::shared_ptr<Chunk>& candidate : arena[i]) {
-            if (!candidate->settled() || candidate->prev() != nullptr || candidate->next() != nullptr) {
+            // The size as well as the bin: an index and an arena that ever
+            // disagreed would otherwise hand out a chunk too small, which
+            // Split would then grow past the end of its buffer.
+            if (candidate->size() < size
+                    || candidate->writes_when_freed() > waited_after_writes_
+                    || candidate->prev() != nullptr || candidate->next() != nullptr) {
                 continue;
             }
             std::shared_ptr<Chunk> chunk = candidate;

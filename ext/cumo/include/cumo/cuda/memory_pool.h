@@ -31,11 +31,19 @@ cumo_cuda_runtime_free_no_raise(char *ptr);
 void
 cumo_cuda_memory_pool_retire_stream(cudaStream_t stream_ptr);
 
-// Says that the device has finished everything issued before now, which is
-// what lets the chunks of a destroyed stream go to another stream. Called
-// where a whole-device wait has just come back.
+// Says that a wait for the whole device which began when `writes` writes had
+// been queued has come back, so everything queued before then has finished.
+// That is what lets the chunks of a destroyed stream go to another stream.
+// Only from where a wait for the whole device has come back: a wait for one
+// stream does not answer for the others. The count comes from
+// cumo_cuda_launch_epoch_now, read before the wait.
 void
-cumo_cuda_memory_pool_device_settled(void);
+cumo_cuda_memory_pool_device_waited(size_t writes);
+
+// Frees what the pool keeps for the streams that have been destroyed, bar the
+// chunks of a buffer that is still partly in use.
+void
+cumo_cuda_memory_pool_free_retired_blocks(void);
 
 #if defined(__cplusplus)
 #if 0

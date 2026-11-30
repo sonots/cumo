@@ -113,17 +113,33 @@ module Cumo::CUDA
       self
     end
 
-    # Destroys the stream and waits for the device. The memory the pool holds
-    # for the stream stays in the pool, and the wait is what leaves it ready
-    # for another stream to take; MemoryPool.free_all_blocks hands it back to
-    # CUDA instead. The wait is for the whole device because any stream can
-    # have queued a write to that memory. The null stream is left as it is. A
-    # stream that is current in a thread of this Ractor is refused, and stays
-    # usable.
+    # Destroys the stream, waits for the device and hands back the memory the
+    # pool held for the stream. The wait is for the whole device because any
+    # stream can have queued a write to that memory, and what is handed back is
+    # the free buffers of it: what a buffer still partly in use holds waits for
+    # the rest of it. The null stream is left as it is. A stream that is
+    # current in a thread of this Ractor is refused, and stays usable.
     def destroy
       return if @ptr.nil? || null?
-      Runtime.cudaStreamDestroy(@ptr)
+      ptr = @ptr
+      begin
+        Runtime.cudaStreamDestroy(ptr)
+      rescue RuntimeError
+        # The handle is out of the live set whatever CUDA answered, so this
+        # object may not name it again: the driver hands the address out
+        # again, and destroying it then would take another stream down.
+        forget
+        raise
+      end
+      forget
       Runtime.cudaDeviceSynchronize
+      MemoryPool.free_retired_blocks
+    end
+
+    private
+
+    # Lets go of the handle, which is no longer this object's to destroy.
+    def forget
       ObjectSpace.undefine_finalizer(self)
       LIVE.delete(@ptr) if LIVE.respond_to?(:delete)
       @ptr = nil

@@ -92,11 +92,12 @@ private:
     std::shared_ptr<Chunk> next_;
     // Raw stream handle of cuda stream
     cudaStream_t stream_ptr_;
-    // Whether the device has settled since this one was last used, which is
-    // what says that nothing can be writing it any more. Only asked of a chunk
-    // whose stream was destroyed, which is the only one ever handed to another
-    // stream. See RetireStream.
-    bool settled_ = true;
+    // The count of writes this process had queued when the chunk was last let
+    // go: a wait for the whole device which began no earlier than that, and
+    // has come back, is what says nothing can be writing the chunk any more.
+    // Only asked of a chunk whose stream was destroyed, which is the only one
+    // ever handed to another stream. See RetireStream.
+    size_t writes_when_freed_ = 0;
     // chunk is in use
     bool in_use_ = false;
 
@@ -144,9 +145,9 @@ public:
     // the stream it was allocated on is destroyed. See RetireStream.
     void set_stream_ptr(cudaStream_t stream_ptr) { stream_ptr_ = stream_ptr; }
 
-    bool settled() const { return settled_; }
+    size_t writes_when_freed() const { return writes_when_freed_; }
 
-    void set_settled(bool settled) { settled_ = settled; }
+    void set_writes_when_freed(size_t writes) { writes_when_freed_ = writes; }
 
     bool in_use() const { return in_use_; }
 
@@ -176,6 +177,8 @@ private:
     std::unordered_map<intptr_t, std::shared_ptr<Chunk>> in_use_; // ptr => Chunk
     std::unordered_map<cudaStream_t, Arena> free_;
     std::unordered_map<cudaStream_t, ArenaIndexMap> index_;
+    // The largest write count a whole-device wait that has come back began at.
+    size_t waited_after_writes_ = 0;
     std::recursive_mutex mutex_;
 
 public:
@@ -190,8 +193,9 @@ public:
     //
     // There is no stream parameter: the chunk records the arena it goes back
     // to, which is the stream it was allocated on until that stream is
-    // destroyed.
-    bool Free(intptr_t ptr);
+    // destroyed. writes is the count of writes queued so far, which only a
+    // chunk of a destroyed stream keeps.
+    bool Free(intptr_t ptr, size_t writes = 0);
 
     // Free all **non-split** chunks in all arenas
     void FreeAllBlocks();
@@ -211,12 +215,16 @@ public:
     // on. They go to whichever stream asks next, once nothing can be using
     // them. Does nothing for a pool which holds nothing for the stream.
     //
-    void RetireStream(cudaStream_t stream_ptr);
+    void RetireStream(cudaStream_t stream_ptr, size_t writes);
 
-    // Says that every kernel and copy issued before now has finished, which a
-    // whole-device wait is what answers for. The chunks of a destroyed stream
-    // may go to another stream from here.
-    void DeviceSettled();
+    // Says that a wait for the whole device which began when `writes` writes
+    // had been queued has come back, so everything queued before then has
+    // finished. A chunk let go no later than that may go to another stream.
+    void DeviceWaited(size_t writes);
+
+    // Frees what the pool keeps for the streams that have been destroyed, bar
+    // the chunks that are part of a buffer still in use.
+    void FreeRetiredBlocks();
 
     size_t GetNumFreeBlocks();
 
@@ -308,6 +316,20 @@ public:
         return true;
     }
 
+    // Files the chunk in the bin of its size, inserting the bin if the arena
+    // has none. The arena and its index are given, so that an arena being
+    // built beside the one it replaces can be filled the same way.
+    void AppendToArena(Arena& arena, ArenaIndexMap& index, const std::shared_ptr<Chunk>& chunk) {
+        size_t bin_index = GetBinIndex(chunk->size());
+        size_t at = std::lower_bound(index.begin(), index.end(), bin_index) - index.begin();
+
+        if (at >= index.size() || index.at(at) != bin_index) {
+            index.insert(index.begin() + at, bin_index);
+            arena.insert(arena.begin() + at, FreeList{});
+        }
+        arena[at].emplace_back(chunk);
+    }
+
     // The arena and the bin are the chunk's own: its size and the stream it
     // names. Taking either from the caller instead left room to file a chunk
     // where it would not be looked for.
@@ -320,15 +342,17 @@ public:
     //         be found in the free list as the chunk is allocated.)
     bool RemoveFromFreeList(std::shared_ptr<Chunk>& chunk);
 
-    // Drops every chunk that was never split from a larger one, and every
-    // bin left empty by that.
+    // Drops every chunk that is a whole buffer of its own, and every bin left
+    // empty by that. A chunk whose buffer is partly in use stays: only the
+    // head of a buffer can go back to CUDA, and only whole.
     void CompactIndex(cudaStream_t stream_ptr);
 
     // A chunk of `size` or more from the retired arena, for a stream which
     // found nothing of its own, or nullptr. Only one is taken, and only one
-    // that was never split from a larger chunk, since two chunks merge within
-    // one arena alone: a split one waits in the retired arena for the rest of
-    // its buffer. The chunk comes out of the free list and names `stream_ptr`.
+    // that nothing can be writing and that is whole, since two chunks merge
+    // within one arena alone: a chunk whose buffer is partly in use waits in
+    // the retired arena for the rest of it. The chunk comes out of the free
+    // list and names `stream_ptr`.
     std::shared_ptr<Chunk> TakeRetired(size_t size, cudaStream_t stream_ptr);
 };
 
@@ -366,6 +390,12 @@ private:
     // valid across a rehash, so the returned reference outlives the lock.
     // Without it, the insert operator[] performs on first use could rehash the
     // map underneath another thread walking it.
+    SingleDeviceMemoryPool& GetPool() {
+        int id = device_id();  // a CUDA call, so keep it out of the lock
+        std::lock_guard<std::mutex> lock{pools_mutex_};
+        return pools_[id];  // find or create
+    }
+
     // Every pool there is. An element of pools_ stays put once inserted, so
     // the pointers outlive the lock.
     std::vector<SingleDeviceMemoryPool*> Pools() {
@@ -376,12 +406,6 @@ private:
             pools.emplace_back(&entry.second);
         }
         return pools;
-    }
-
-    SingleDeviceMemoryPool& GetPool() {
-        int id = device_id();  // a CUDA call, so keep it out of the lock
-        std::lock_guard<std::mutex> lock{pools_mutex_};
-        return pools_[id];  // find or create
     }
 
 public:
@@ -411,7 +435,7 @@ public:
     // The stream is not a parameter: the chunk records the arena it goes back
     // to, which is the stream it was allocated on until that stream is
     // destroyed.
-    bool Free(intptr_t ptr) {
+    bool Free(intptr_t ptr, size_t writes = 0) {
         int current_device_id = device_id();
 
         // Take the pointers out under the lock and release it before freeing:
@@ -432,14 +456,14 @@ public:
             }
         }
 
-        if (current != nullptr && current->Free(ptr)) {
+        if (current != nullptr && current->Free(ptr, writes)) {
             return true;
         }
         // The current device may have been switched since the allocation.
         // cudaMallocManaged hands out addresses which are unique across the
         // host and every device, so the pointer identifies its pool on its own.
         for (SingleDeviceMemoryPool* mp : others) {
-            if (mp->Free(ptr)) {
+            if (mp->Free(ptr, writes)) {
                 return true;
             }
         }
@@ -468,17 +492,29 @@ public:
     // device that has none has nothing for the stream either. The pointers are
     // taken under the lock and the lock let go before the pools are asked, as
     // Free does, so that one device does not wait on another.
-    void RetireStream(cudaStream_t stream_ptr) {
+    void RetireStream(cudaStream_t stream_ptr, size_t writes) {
         for (SingleDeviceMemoryPool* mp : Pools()) {
-            mp->RetireStream(stream_ptr);
+            mp->RetireStream(stream_ptr, writes);
         }
     }
 
-    // Says that the device which has just been waited for has finished
-    // everything issued before now. Only its own pool is told: a wait settles
-    // the device it was made on.
-    void DeviceSettled() {
-        return GetPool().DeviceSettled();
+    // Says that a wait for the whole device which began when `writes` writes
+    // had been queued has come back. Only the pool of the device waited for is
+    // told, and no pool is made here: a device without one holds nothing.
+    void DeviceWaited(size_t writes) {
+        int id = device_id();
+
+        std::lock_guard<std::mutex> lock{pools_mutex_};
+        auto it = pools_.find(id);
+        if (it != pools_.end()) {
+            it->second.DeviceWaited(writes);
+        }
+    }
+
+    // Frees what the pool of the current device keeps for the streams that
+    // have been destroyed.
+    void FreeRetiredBlocks() {
+        return GetPool().FreeRetiredBlocks();
     }
 
     // Count the total number of free blocks.

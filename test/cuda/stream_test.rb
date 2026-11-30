@@ -311,7 +311,9 @@ module Cumo::CUDA
     # What the four below watch: the pool keys a free chunk by the stream it
     # was allocated on, and the driver hands a stream address out again right
     # after a destroy.
-    BYTES = 1 << 18
+    # An odd size, so that a free chunk another test left behind cannot stand
+    # in for the one these allocate.
+    BYTES = (1 << 18) + 512
     private_constant :BYTES
 
     # MemoryPool.enable, the handle and what the pool holds are all
@@ -328,11 +330,12 @@ module Cumo::CUDA
         ensure
           begin
             Runtime.cudaStreamDestroy(handle)
-          rescue ArgumentError
-            nil # the block destroyed it
+          rescue StandardError
+            nil # the block destroyed it, or CUDA refused
+          ensure
+            Runtime.cudaDeviceSynchronize
+            MemoryPool.free_all_blocks
           end
-          Runtime.cudaDeviceSynchronize
-          MemoryPool.free_all_blocks
         end
       ensure
         MemoryPool.disable unless pool
@@ -362,7 +365,8 @@ module Cumo::CUDA
     end
 
     # One thread spins for a while and then writes the whole array, so that
-    # the write is still to come when the lines below run.
+    # the write is still to come when the lines below run. How long it spins
+    # only decides whether the old code would be caught, not what is asserted.
     def write_later(array, value)
       spin = Cumo::CUDA::ElementwiseKernel.new(
         "float32 v, uint64 cycles, uint64 len", "raw float32 z",
@@ -371,18 +375,16 @@ module Cumo::CUDA
         "for (unsigned long long k = 0; k < len; ++k) { z[k] = v; }",
         "stream_test_spin_then_fill"
       )
-      spin.call(value, 1 << 30, array.size, array, size: 1)
+      spin.call(value, 1 << 28, array.size, array, size: 1)
     end
 
-    test "a chunk of a destroyed stream goes to a stream that asks, once the device has settled" do
+    # Not to the stream that takes its address, which is the whole point, but
+    # to whichever one asks next.
+    test "a chunk of a destroyed stream goes to the stream that asks next" do
       on_a_fresh_stream do |handle|
         chunk_in_the_arena_of(handle)
         Runtime.cudaStreamDestroy(handle)
-        assert_equal(BYTES, bytes_asked_of_cuda_for(0))
-        # that one's own chunk out of the way, so that the next question is
-        # about the one which was retired
-        MemoryPool.free_all_blocks(0)
-        Runtime.cudaDeviceSynchronize
+        # Nothing was queued after it was freed, so nothing can be writing it.
         assert_equal(0, bytes_asked_of_cuda_for(0))
       end
     end
@@ -398,10 +400,14 @@ module Cumo::CUDA
         Runtime.cudaStreamDestroy(handle)
         elsewhere = Stream.new(non_blocking: true)
         begin
-          b = Cumo::SFloat.new(BYTES / 4)
-          on_stream(elsewhere.handle) { b.store(0.0) }
+          # No wait that covers the queued write has come back, so the chunk
+          # is not handed over whether that write has landed or not.
+          assert_equal(BYTES, bytes_asked_of_cuda_for(elsewhere.handle))
+          # that one's own chunk out of the way, so that the next question is
+          # about the one which was retired
+          MemoryPool.free_all_blocks(elsewhere.handle)
           Runtime.cudaDeviceSynchronize
-          assert_equal([0.0, 0.0], [b.min.to_f, b.max.to_f])
+          assert_equal(0, bytes_asked_of_cuda_for(elsewhere.handle))
         ensure
           elsewhere.destroy
         end
