@@ -271,7 +271,9 @@ rb_memory_pool_free_retired_blocks(VALUE self)
 }
 
 /*
-  Count the total number of free blocks.
+  Count the total number of free blocks. It counts what the pool keeps for the
+  streams that have been destroyed as well, which no stream can be handed
+  before a wait for the whole device has come back.
 
   @return [Integer] The total number of free blocks.
  */
@@ -299,7 +301,9 @@ rb_memory_pool_used_bytes(VALUE self)
 }
 
 /*
-  Get the total number of bytes acquired but not used in the pool.
+  Get the total number of bytes acquired but not used in the pool. It counts
+  what the pool keeps for the streams that have been destroyed as well, which
+  no stream can be handed before a wait for the whole device has come back.
 
   @return [Integer] The total number of bytes acquired but not used in the pool.
  */

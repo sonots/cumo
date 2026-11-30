@@ -26,17 +26,14 @@ cumo_cuda_runtime_free_no_raise(char *ptr);
 
 // Takes what the pool holds for a stream out of the arena of its handle, which
 // the destroy of a stream has to do before the driver can hand the address out
-// again. See SingleDeviceMemoryPool::RetireStream. The memory is kept, for an
-// allocation to take once the device has settled.
+// again. See SingleDeviceMemoryPool::RetireStream.
 void
 cumo_cuda_memory_pool_retire_stream(cudaStream_t stream_ptr);
 
 // Says that a wait for the whole device which began when `writes` writes had
-// been queued has come back, so everything queued before then has finished.
-// That is what lets the chunks of a destroyed stream go to another stream.
-// Only from where a wait for the whole device has come back: a wait for one
-// stream does not answer for the others. The count comes from
-// cumo_cuda_launch_epoch_now, read before the wait.
+// been queued has come back. See SingleDeviceMemoryPool::DeviceWaited. Only
+// from where a wait for the whole device has come back, since a wait for one
+// stream does not answer for the others, and with the count read before it.
 void
 cumo_cuda_memory_pool_device_waited(size_t writes);
 

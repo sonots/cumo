@@ -194,8 +194,9 @@ public:
     // There is no stream parameter: the chunk records the arena it goes back
     // to, which is the stream it was allocated on until that stream is
     // destroyed. writes is the count of writes queued so far, which only a
-    // chunk of a destroyed stream keeps.
-    bool Free(intptr_t ptr, size_t writes = 0);
+    // chunk of a destroyed stream keeps, and which is not defaulted: the value
+    // that would read as safe is the one that is never right.
+    bool Free(intptr_t ptr, size_t writes);
 
     // Free all **non-split** chunks in all arenas
     void FreeAllBlocks();
@@ -435,7 +436,7 @@ public:
     // The stream is not a parameter: the chunk records the arena it goes back
     // to, which is the stream it was allocated on until that stream is
     // destroyed.
-    bool Free(intptr_t ptr, size_t writes = 0) {
+    bool Free(intptr_t ptr, size_t writes) {
         int current_device_id = device_id();
 
         // Take the pointers out under the lock and release it before freeing:
@@ -483,24 +484,20 @@ public:
         return GetPool().FreeAllBlocks(stream_ptr);
     }
 
-    // Takes what the pool holds for a stream out of the arena of its handle,
-    // for a stream that is about to be destroyed.
-    //
-    // Every pool is asked, rather than the one of the current device: the
-    // handle names the device it was created on, and a pool which holds
-    // nothing for it does nothing. A pool is never created here, since a
-    // device that has none has nothing for the stream either. The pointers are
-    // taken under the lock and the lock let go before the pools are asked, as
-    // Free does, so that one device does not wait on another.
+    // See SingleDeviceMemoryPool::RetireStream. Every pool is asked, rather
+    // than the one of the current device: the handle names the device it was
+    // created on, and a pool which holds nothing for it does nothing. The
+    // pointers are taken under the lock and the lock let go before the pools
+    // are asked, as Free does, so that one device does not wait on another.
     void RetireStream(cudaStream_t stream_ptr, size_t writes) {
         for (SingleDeviceMemoryPool* mp : Pools()) {
             mp->RetireStream(stream_ptr, writes);
         }
     }
 
-    // Says that a wait for the whole device which began when `writes` writes
-    // had been queued has come back. Only the pool of the device waited for is
-    // told, and no pool is made here: a device without one holds nothing.
+    // See SingleDeviceMemoryPool::DeviceWaited. Only the pool of the device
+    // waited for is told, and no pool is made here: a device without one holds
+    // nothing.
     void DeviceWaited(size_t writes) {
         int id = device_id();
 
@@ -511,10 +508,13 @@ public:
         }
     }
 
-    // Frees what the pool of the current device keeps for the streams that
-    // have been destroyed.
+    // Frees what the pools keep for the streams that have been destroyed. As
+    // RetireStream, every pool is asked: the stream may have been created
+    // while another device was the current one.
     void FreeRetiredBlocks() {
-        return GetPool().FreeRetiredBlocks();
+        for (SingleDeviceMemoryPool* mp : Pools()) {
+            mp->FreeRetiredBlocks();
+        }
     }
 
     // Count the total number of free blocks.

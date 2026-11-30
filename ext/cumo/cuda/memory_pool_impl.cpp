@@ -330,34 +330,21 @@ void SingleDeviceMemoryPool::RetireStream(cudaStream_t stream_ptr, size_t writes
     // null stream would put nearly the whole pool out of reach.
     if (stream_ptr == kRetiredStream || stream_ptr == 0) return;
 
-    // Both before the find below, since the find-or-create of either can
-    // rehash the map and leave an iterator of it dangling.
-    Arena& retired = GetArena(kRetiredStream);
-    ArenaIndexMap& retired_index = GetArenaIndexMap(kRetiredStream);
-
-    auto it = free_.find(stream_ptr);
-    if (it != free_.end()) {
-        // The retired arena is built beside the one it replaces, so that
-        // running out of memory here leaves every chunk where it was: the
-        // swaps and the erases below cannot fail, and nothing before them
-        // changes what the pool holds.
-        Arena arena = retired;
-        ArenaIndexMap index = retired_index;
-        for (FreeList& free_list : it->second) {
-            for (std::shared_ptr<Chunk>& chunk : free_list) {
-                AppendToArena(arena, index, chunk);
-            }
-        }
-        for (FreeList& free_list : it->second) {
+    if (HasArena(stream_ptr)) {
+        // Out of the map before anything that can fail, which the move and the
+        // erases are not: running out of memory in the appends below then
+        // loses the chunks, where leaving them in the arena of the handle
+        // would hand them to the next stream the driver gives that address to.
+        Arena arena = std::move(free_[stream_ptr]);
+        free_.erase(stream_ptr);
+        index_.erase(stream_ptr);
+        for (FreeList& free_list : arena) {
             for (std::shared_ptr<Chunk>& chunk : free_list) {
                 chunk->set_stream_ptr(kRetiredStream);
                 chunk->set_writes_when_freed(writes);
+                AppendToFreeList(chunk);
             }
         }
-        retired.swap(arena);
-        retired_index.swap(index);
-        free_.erase(stream_ptr);
-        index_.erase(stream_ptr);
     }
 
     // A chunk which is still in use is freed later, and Free puts it in the
@@ -370,6 +357,7 @@ void SingleDeviceMemoryPool::RetireStream(cudaStream_t stream_ptr, size_t writes
         }
     }
 }
+
 
 void SingleDeviceMemoryPool::DeviceWaited(size_t writes) {
     std::lock_guard<std::recursive_mutex> lock{mutex_};
@@ -402,7 +390,12 @@ std::shared_ptr<Chunk> SingleDeviceMemoryPool::TakeRetired(size_t size, cudaStre
                 continue;
             }
             std::shared_ptr<Chunk> chunk = candidate;
-            RemoveFromFreeList(chunk);
+            // A chunk that could not be taken out stays where it is: handing
+            // it over while a free list still holds it would give the same
+            // address to two arrays.
+            if (!RemoveFromFreeList(chunk)) {
+                continue;
+            }
             chunk->set_stream_ptr(stream_ptr);
             return chunk;
         }
@@ -411,6 +404,10 @@ std::shared_ptr<Chunk> SingleDeviceMemoryPool::TakeRetired(size_t size, cudaStre
 }
 
 
+// Handing a buffer back to CUDA is what waits for the work that was queued on
+// it: cudaFree makes the device settle across every stream, which is why these
+// do not ask what TakeRetired asks before a chunk may go to another stream.
+//
 // Free all **non-split** chunks in all arenas
 void SingleDeviceMemoryPool::FreeAllBlocks() {
     std::lock_guard<std::recursive_mutex> lock{mutex_};

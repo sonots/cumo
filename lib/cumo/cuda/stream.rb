@@ -32,9 +32,11 @@ module Cumo::CUDA
     def self.finalizer(ptr)
       proc do
         unless LIVE[ptr]
-          # The destroy takes the memory of the stream out of the way without
-          # waiting for what it has queued, which a sweep must not do.
           Runtime.cudaStreamDestroy(ptr) rescue nil
+          # Handing it back is what waits, and a program that works on the null
+          # stream alone never waits for the device: without this the memory of
+          # a stream nobody destroyed would be neither reusable nor returnable.
+          MemoryPool.free_retired_blocks rescue nil
         end
       end
     end
@@ -124,10 +126,12 @@ module Cumo::CUDA
       ptr = @ptr
       begin
         Runtime.cudaStreamDestroy(ptr)
-      rescue RuntimeError
+      rescue Cumo::CUDA::RuntimeError
         # The handle is out of the live set whatever CUDA answered, so this
         # object may not name it again: the driver hands the address out
-        # again, and destroying it then would take another stream down.
+        # again, and destroying it then would take another stream down. An
+        # ArgumentError leaves the stream as it was, and is refused for one
+        # that is still ours.
         forget
         raise
       end

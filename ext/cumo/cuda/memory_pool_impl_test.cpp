@@ -230,7 +230,7 @@ public:
         cudaStream_t other = reinterpret_cast<cudaStream_t>(1);
 
         auto p = pool_->Malloc(kRoundSize, other);
-        pool_->Free(p);
+        pool_->Free(p, 0);
         assert(pool_->GetNumFreeBlocks() == 1);
         assert(!pool_->HasArena(stream_ptr_));
 
@@ -317,7 +317,7 @@ public:
         assert(arena_index_map[0] == 1);
         assert(arena_index_map[1] == 3);
 
-        pool_->Free(ptr);
+        pool_->Free(ptr, 0);
         assert(arena.size() == 3);
     }
 
@@ -335,7 +335,7 @@ public:
         assert(pool_->GetNumFreeBlocks() == 1);
         assert(pool_->GetFreeBytes() == kRoundSize * 6);
 
-        pool_->Free(ptr);
+        pool_->Free(ptr, 0);
         assert(pool_->GetNumFreeBlocks() == 1);
         assert(pool_->GetFreeBytes() == kRoundSize * 8);
     }
@@ -412,7 +412,7 @@ public:
 
     void TestMallocWithZero() {
         intptr_t p1 = pool_->Malloc(kRoundSize * 4);
-        pool_->Free(p1);
+        pool_->Free(p1, 0);
 
         assert(pool_->Malloc(0) == 0); // actually, cuda returns 0
         // A zero-sized request must not take a cached chunk, or two live
@@ -424,7 +424,7 @@ public:
 
     void TestMallocWithHugeSize() {
         intptr_t p1 = pool_->Malloc(kRoundSize * 4);
-        pool_->Free(p1);
+        pool_->Free(p1, 0);
 
         // Sizes which cannot be rounded up without wrapping around in size_t
         // must be rejected instead of being rounded down to 0.
@@ -447,15 +447,15 @@ public:
 
     void TestFree() {
         intptr_t p1 = pool_->Malloc(kRoundSize * 4);
-        pool_->Free(p1);
+        pool_->Free(p1, 0);
         intptr_t p2 = pool_->Malloc(kRoundSize * 4);
         assert(p1 == p2);
     }
 
     void TestFreeDoubly() {
         intptr_t p1 = pool_->Malloc(kRoundSize * 4);
-        pool_->Free(p1);
-        // pool_->Free(p1); // will abort
+        pool_->Free(p1, 0);
+        // pool_->Free(p1, 0); // will abort
     }
 
     // Free reports whether the pool owns the pointer, so that a caller which
@@ -463,17 +463,17 @@ public:
     // memory the pool still hands out.
     void TestFreeReportsOwnership() {
         intptr_t p = pool_->Malloc(kRoundSize * 4);
-        assert(pool_->Free(p));
-        assert(!pool_->Free(p));  // already returned to the free list
+        assert(pool_->Free(p, 0));
+        assert(!pool_->Free(p, 0));  // already returned to the free list
 
-        assert(!pool_->Free(0));
-        assert(!pool_->Free(p + 1));
+        assert(!pool_->Free(0, 0));
+        assert(!pool_->Free(p + 1, 0));
 
         // a buffer allocated outside the pool, as happens while the pool is
         // disabled, stays the caller's to free
         void* raw = nullptr;
         CheckStatus(cudaMallocManaged(&raw, kRoundSize, cudaMemAttachGlobal));
-        assert(!pool_->Free(reinterpret_cast<intptr_t>(raw)));
+        assert(!pool_->Free(reinterpret_cast<intptr_t>(raw), 0));
         CheckStatus(cudaFree(raw));
 
         // a chunk which is not at the head of its buffer is owned just as much,
@@ -481,13 +481,13 @@ public:
         intptr_t head = pool_->Malloc(kRoundSize * 2);
         intptr_t tail = pool_->Malloc(kRoundSize * 2);
         assert(head != tail);
-        assert(pool_->Free(tail));
-        assert(pool_->Free(head));
+        assert(pool_->Free(tail, 0));
+        assert(pool_->Free(head, 0));
     }
 
     void TestMallocSplit() {
         intptr_t p = pool_->Malloc(kRoundSize * 4);
-        pool_->Free(p);
+        pool_->Free(p, 0);
         intptr_t head = pool_->Malloc(kRoundSize * 2);
         intptr_t tail = pool_->Malloc(kRoundSize * 2);
         assert(p == head);
@@ -496,18 +496,18 @@ public:
 
     void TestFreeMerge() {
         intptr_t p1 = pool_->Malloc(kRoundSize * 4);
-        pool_->Free(p1);
+        pool_->Free(p1, 0);
 
         // merge head into tail
         {
             intptr_t head = pool_->Malloc(kRoundSize * 2);
             intptr_t tail = pool_->Malloc(kRoundSize * 2);
             assert(p1 == head);
-            pool_->Free(tail);
-            pool_->Free(head);
+            pool_->Free(tail, 0);
+            pool_->Free(head, 0);
             intptr_t p2 = pool_->Malloc(kRoundSize * 4);
             assert(p1 == p2);
-            pool_->Free(p2);
+            pool_->Free(p2, 0);
         }
 
         // merge tail into head
@@ -515,28 +515,28 @@ public:
             intptr_t head = pool_->Malloc(kRoundSize * 2);
             intptr_t tail = pool_->Malloc(kRoundSize * 2);
             assert(p1 == head);
-            pool_->Free(head);
-            pool_->Free(tail);
+            pool_->Free(head, 0);
+            pool_->Free(tail, 0);
             intptr_t p2 = pool_->Malloc(kRoundSize * 4);
             assert(p1 == p2);
-            pool_->Free(p2);
+            pool_->Free(p2, 0);
         }
     }
 
     void TestFreeDifferentSize() {
         intptr_t p1 = pool_->Malloc(kRoundSize * 4);
-        pool_->Free(p1);
+        pool_->Free(p1, 0);
         intptr_t p2 = pool_->Malloc(kRoundSize * 8);
         assert(p1 != p2);
     }
 
     void TestFreeAllBlocks() {
         intptr_t p1 = pool_->Malloc(kRoundSize * 4);
-        pool_->Free(p1);
+        pool_->Free(p1, 0);
         pool_->FreeAllBlocks();
         intptr_t p2 = pool_->Malloc(kRoundSize * 4);
         // assert(p1 != p2); // cudaMalloc gets same address ...
-        pool_->Free(p2);
+        pool_->Free(p2, 0);
     }
 
     void TestFreeAllBlocksWithoutMalloc() {
@@ -546,14 +546,14 @@ public:
     void TestFreeAllBlocksSplit() {
         // do not free splitted blocks
         intptr_t p = pool_->Malloc(kRoundSize * 4);
-        pool_->Free(p);
+        pool_->Free(p, 0);
         intptr_t head = pool_->Malloc(kRoundSize * 2);
         intptr_t tail = pool_->Malloc(kRoundSize * 2);
-        pool_->Free(tail);
+        pool_->Free(tail, 0);
         pool_->FreeAllBlocks();
         intptr_t p2 = pool_->Malloc(kRoundSize * 2);
         assert(tail == p2);
-        pool_->Free(head);
+        pool_->Free(head, 0);
     }
 
     // The driver hands a stream address out again right after a destroy, so
@@ -600,11 +600,11 @@ public:
         intptr_t t = pool_->Malloc(kRoundSize * 2, other);
         assert(t == in_use);
 
-        pool_->Free(q);
-        pool_->Free(null_q);
-        pool_->Free(r);
-        pool_->Free(s);
-        pool_->Free(t);
+        pool_->Free(q, 0);
+        pool_->Free(null_q, 0);
+        pool_->Free(r, 0);
+        pool_->Free(s, 0);
+        pool_->Free(t, 0);
         pool_->FreeAllBlocks();
         assert(pool_->GetTotalBytes() == 0);
     }
@@ -633,8 +633,8 @@ public:
         assert((s == p || s == q) && s != r);
         assert(pool_->GetNumFreeBlocks() == 0);
 
-        pool_->Free(r);
-        pool_->Free(s);
+        pool_->Free(r, 0);
+        pool_->Free(s, 0);
         pool_->FreeAllBlocks();
         assert(pool_->GetTotalBytes() == 0);
     }
@@ -673,9 +673,9 @@ public:
         intptr_t s = pool_->Malloc(kRoundSize * 4, third);
         assert(s == whole);
 
-        pool_->Free(q);
-        pool_->Free(r);
-        pool_->Free(s);
+        pool_->Free(q, 0);
+        pool_->Free(r, 0);
+        pool_->Free(s, 0);
         pool_->FreeAllBlocks();
         assert(pool_->GetTotalBytes() == 0);
     }
@@ -683,7 +683,7 @@ public:
 
     // void TestFreeAllBlocksStream() {
     //      intptr_t p1 = pool_->Malloc(kRoundSize * 4);
-    //      pool_->Free(p1);
+    //      pool_->Free(p1, 0);
     //      with self.stream:
     //          p2 = pool_->Malloc(kRoundSize * 4)
     //          ptr2 = p2.ptr
@@ -719,13 +719,13 @@ public:
         assert(kRoundSize * 2 == pool_->GetUsedBytes());
         intptr_t p2 = pool_->Malloc(kRoundSize * 4);
         assert(kRoundSize * 6 == pool_->GetUsedBytes());
-        pool_->Free(p2);
+        pool_->Free(p2, 0);
         assert(kRoundSize * 2 == pool_->GetUsedBytes());
-        pool_->Free(p1);
+        pool_->Free(p1, 0);
         assert(kRoundSize * 0 == pool_->GetUsedBytes());
         intptr_t p3 = pool_->Malloc(kRoundSize * 1);
         assert(kRoundSize * 1 == pool_->GetUsedBytes());
-        pool_->Free(p3);
+        pool_->Free(p3, 0);
     }
 
     // def test_used_bytes_stream(self):
@@ -741,13 +741,13 @@ public:
         assert(kRoundSize * 0 == pool_->GetFreeBytes());
         intptr_t p2 = pool_->Malloc(kRoundSize * 4);
         assert(kRoundSize * 0 == pool_->GetFreeBytes());
-        pool_->Free(p2);
+        pool_->Free(p2, 0);
         assert(kRoundSize * 4 == pool_->GetFreeBytes());
-        pool_->Free(p1);
+        pool_->Free(p1, 0);
         assert(kRoundSize * 6 == pool_->GetFreeBytes());
         intptr_t p3 = pool_->Malloc(kRoundSize * 1);
         assert(kRoundSize * 5 == pool_->GetFreeBytes());
-        pool_->Free(p3);
+        pool_->Free(p3, 0);
     }
 
     // def test_free_bytes_stream(self):
@@ -763,13 +763,13 @@ public:
         assert(kRoundSize * 2 == pool_->GetTotalBytes());
         intptr_t p2 = pool_->Malloc(kRoundSize * 4);
         assert(kRoundSize * 6 == pool_->GetTotalBytes());
-        pool_->Free(p1);
+        pool_->Free(p1, 0);
         assert(kRoundSize * 6 == pool_->GetTotalBytes());
-        pool_->Free(p2);
+        pool_->Free(p2, 0);
         assert(kRoundSize * 6 == pool_->GetTotalBytes());
         intptr_t p3 = pool_->Malloc(kRoundSize * 1);
         assert(kRoundSize * 6 == pool_->GetTotalBytes());
-        pool_->Free(p3);
+        pool_->Free(p3, 0);
     }
 
     // def test_total_bytes_stream(self):
@@ -816,13 +816,13 @@ public:
 
     void TestFree() {
         auto p = pool_->Malloc(1);
-        pool_->Free(p);
+        pool_->Free(p, 0);
     }
 
     void TestFreeAllBlocks() {
         auto p = pool_->Malloc(1);
         assert(pool_->GetNumFreeBlocks() == 0);
-        pool_->Free(p);
+        pool_->Free(p, 0);
         assert(pool_->GetNumFreeBlocks() == 1);
         pool_->FreeAllBlocks();
         assert(pool_->GetNumFreeBlocks() == 0);
@@ -868,7 +868,7 @@ public:
         SingleDeviceMemoryPool pool;
         const size_t total = size_t{kRoundSize} * kThreads * kPerThread * 2;
         intptr_t big = pool.Malloc(total);
-        pool.Free(big);
+        pool.Free(big, 0);
         assert(pool.GetNumFreeBlocks() == 1);
 
         std::atomic<int> corrupted{0};
@@ -894,7 +894,7 @@ public:
                                 break;
                             }
                         }
-                        pool.Free(ptrs[k]);
+                        pool.Free(ptrs[k], 0);
                     }
                 }
             });
@@ -919,7 +919,7 @@ public:
                 for (int round = 0; round < kRounds; ++round) {
                     intptr_t p = pool.Malloc(kRoundSize);
                     assert(p != 0);
-                    pool.Free(p);
+                    pool.Free(p, 0);
                 }
             });
         }

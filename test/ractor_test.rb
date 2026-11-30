@@ -94,7 +94,7 @@ class NArrayRactorTest < CumoTestBase
     # that one arena is no longer where it is.
     def release_destroyed_stream(stream)
       ObjectSpace.undefine_finalizer(stream) if stream
-      Cumo::CUDA::MemoryPool.free_all_blocks
+      Cumo::CUDA::MemoryPool.free_retired_blocks
     end
 
     data(:dtype, TYPES, keep: true)

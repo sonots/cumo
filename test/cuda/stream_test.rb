@@ -384,7 +384,10 @@ module Cumo::CUDA
       on_a_fresh_stream do |handle|
         chunk_in_the_arena_of(handle)
         Runtime.cudaStreamDestroy(handle)
-        # Nothing was queued after it was freed, so nothing can be writing it.
+        # A wait that began after it was freed has come back, so nothing can
+        # be writing it. Asked for here rather than left to whatever ran
+        # before this test.
+        Runtime.cudaDeviceSynchronize
         assert_equal(0, bytes_asked_of_cuda_for(0))
       end
     end
