@@ -113,15 +113,14 @@ module Cumo::CUDA
       self
     end
 
-    # Waits for the stream, hands back the memory the pool holds for it, and
-    # destroys it. The null stream is left as it is. A stream that is current
-    # in a thread is refused, and stays usable.
+    # Waits for the stream and destroys it. The memory the pool holds for it
+    # stays in the pool, for the next allocation once the device has settled;
+    # MemoryPool.free_all_blocks hands it back to CUDA. The null stream is left
+    # as it is. A stream that is current in a thread of this Ractor is refused,
+    # and stays usable.
     def destroy
       return if @ptr.nil? || null?
       Runtime.cudaStreamSynchronize(@ptr)
-      # Before the destroy, which takes what is left out of the arena of the
-      # handle, where free_all_blocks would no longer find it.
-      MemoryPool.free_all_blocks(@ptr)
       Runtime.cudaStreamDestroy(@ptr)
       ObjectSpace.undefine_finalizer(self)
       LIVE.delete(@ptr) if LIVE.respond_to?(:delete)

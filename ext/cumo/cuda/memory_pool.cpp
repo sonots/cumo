@@ -40,7 +40,7 @@ static enum pool_outcome
 pool_malloc(size_t size, char **ptr, struct pool_error *err)
 {
     try {
-        *ptr = reinterpret_cast<char*>(pool.Malloc(size, cumo_cuda_stream()));
+        *ptr = reinterpret_cast<char*>(pool.Malloc(size, cumo_cuda_stream(), cumo_cuda_sync_epoch));
         return POOL_OK;
     } catch (const cumo::internal::CUDARuntimeError& e) {
         err->status = e.status();
@@ -139,13 +139,18 @@ cumo_cuda_runtime_free_no_raise(char *ptr)
 void
 cumo_cuda_memory_pool_retire_stream(cudaStream_t stream_ptr)
 {
+    // A stream with nothing left to do has nothing outstanding on the chunks
+    // it holds, so they can go to another stream as they are. Otherwise the
+    // device has to settle once more first.
+    size_t ready_epoch = (cudaStreamQuery(stream_ptr) == cudaSuccess) ? 0 : cumo_cuda_sync_epoch + 1;
+
     // Nothing may reach the C caller, which has no handler, so an escaping
     // exception would be std::terminate. Only the bookkeeping is done here,
-    // with no CUDA call to fail, which leaves running out of memory. The
-    // chunks then stay where they were, which is what this was to prevent, so
-    // it is reported rather than taken for done.
+    // with no CUDA call to fail, which leaves running out of memory. Some of
+    // the chunks of the stream may then still be in the arena of its handle,
+    // which is what this was to prevent, so it is said rather than passed over.
     try {
-        pool.RetireStream(stream_ptr);
+        pool.RetireStream(stream_ptr, ready_epoch);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "cumo: failed to retire the memory of a stream: %s\n", e.what());
     } catch (...) {
@@ -192,8 +197,9 @@ rb_memory_pool_enabled_p(VALUE self)
 
 /*
   Free all **non-split** free chunks of the current device, in all its arenas
-  or in the arena of one stream. All its arenas takes in what is held for the
-  streams that have been destroyed, which no arena of a live stream holds.
+  or in the arena of one stream. Without a stream, it frees what the pool kept
+  for the streams that have been destroyed as well. No arena of a live stream
+  holds those.
 
   @overload free_all_blocks
   @overload free_all_blocks(stream)
@@ -266,10 +272,10 @@ rb_memory_pool_free_bytes(VALUE self)
 
   It counts the free blocks the pool keeps as well as the ones handed out, so
   it tells how much the program took rather than how much is alive. It falls
-  when free blocks go back to CUDA. free_all_blocks does that, as the
-  finalizer of a collected Stream does for that stream, and so does an
-  allocation that runs out of memory. It counts the pool of the current
-  device.
+  when free blocks go back to CUDA, which free_all_blocks does, and so does an
+  allocation that runs out of memory. Destroying a stream does not: the pool
+  keeps what it held for it, and hands it to the next allocation once the
+  device has settled. It counts the pool of the current device.
 
   @return [Integer] The total number of bytes acquired in the pool.
  */

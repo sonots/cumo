@@ -529,8 +529,8 @@ rb_cudaStreamCreateWithFlags(VALUE self, VALUE flags)
 
   Like the CUDA function, this does not wait for what the stream has queued.
   The memory the pool holds for the stream is kept, rather than handed to the
-  stream that takes the address next, and MemoryPool.free_all_blocks is what
-  hands it back to CUDA. Stream#destroy waits and hands it back.
+  stream that takes the address next. The next allocation gets it once the
+  device has settled, and MemoryPool.free_all_blocks hands it back to CUDA.
 
   @param [Integer] stream
   @raise [ArgumentError] if the stream is current in a live thread of the
@@ -553,9 +553,7 @@ rb_cudaStreamDestroy(VALUE self, VALUE stream)
     // Every thread asks the live set for its current stream again from here.
     cumo_atomic_size_fetch_add(&stream_bind_epoch, 1);
     // Ahead of the destroy, which is what lets the driver hand the address out
-    // again: a free chunk of the pool belongs to the arena of the stream it
-    // was allocated on, and the stream that takes the address has no order
-    // with the work that was queued on this one.
+    // again.
     cumo_cuda_memory_pool_retire_stream(handle);
     cumo_cuda_runtime_check_status(cudaStreamDestroy(handle));
     return Qnil;

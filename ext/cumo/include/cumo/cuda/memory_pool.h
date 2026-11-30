@@ -25,11 +25,9 @@ void
 cumo_cuda_runtime_free_no_raise(char *ptr);
 
 // Takes what the pool holds for a stream out of the arena of its handle, which
-// the destroy of a stream has to do before the address can be handed out
-// again: a free chunk belongs to the arena of the stream it was allocated on,
-// and the stream which takes the address next has no order with the work that
-// was queued on this one. The memory itself is kept, and
-// MemoryPool.free_all_blocks is what hands it back to CUDA.
+// the destroy of a stream has to do before the driver can hand the address out
+// again. See SingleDeviceMemoryPool::RetireStream. The memory is kept, for
+// whichever stream allocates next.
 void
 cumo_cuda_memory_pool_retire_stream(cudaStream_t stream_ptr);
 

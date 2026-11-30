@@ -158,6 +158,8 @@ public:
         TearDown(); SetUp(); TestFreeAllBlocksWithoutMalloc();
         TearDown(); SetUp(); TestFreeAllBlocksSplit();
         TearDown(); SetUp(); TestRetireStream();
+        TearDown(); SetUp(); TestRetireStreamWithNothingOutstanding();
+        TearDown(); SetUp(); TestRetireStreamSplit();
         TearDown(); SetUp(); TestGetUsedBytes();
         TearDown(); SetUp(); TestGetFreeBytes();
         TearDown(); SetUp(); TestGetTotalBytes();
@@ -183,7 +185,7 @@ public:
     void TestGetArenaIndexWithHugeSize() {
         auto mem = std::make_shared<Memory>(kRoundSize * 4);
         auto chunk = std::make_shared<Chunk>(mem, 0, mem->size(), stream_ptr_);
-        pool_->AppendToFreeList(chunk->size(), chunk, stream_ptr_);
+        pool_->AppendToFreeList(chunk);
 
         assert(pool_->GetArenaIndex(kRoundSize * 4, stream_ptr_) == 0);
         // A bin index which does not fit in an int must not fold back to a
@@ -201,11 +203,11 @@ public:
 
         auto small_mem = std::make_shared<Memory>(kRoundSize);
         auto small = std::make_shared<Chunk>(small_mem, 0, small_mem->size(), other);
-        pool_->AppendToFreeList(small->size(), small, other);
+        pool_->AppendToFreeList(small);
 
         auto big_mem = std::make_shared<Memory>(kRoundSize * 4);
         auto big = std::make_shared<Chunk>(big_mem, 0, big_mem->size(), other);
-        pool_->AppendToFreeList(big->size(), big, other);
+        pool_->AppendToFreeList(big);
 
         // stream 0 has no bins at all here, so its index is 0 for any size.
         assert(pool_->GetArenaIndex(kRoundSize * 4, stream_ptr_) == 0);
@@ -246,7 +248,7 @@ public:
         {
             auto mem = std::make_shared<Memory>(kRoundSize * 4);
             auto chunk = std::make_shared<Chunk>(mem, 0, mem->size(), stream_ptr_);
-            pool_->AppendToFreeList(chunk->size(), chunk, stream_ptr_);
+            pool_->AppendToFreeList(chunk);
         }
         assert(arena.size() == 1);
         assert(arena[0].size() == 1);
@@ -257,7 +259,7 @@ public:
         {
             auto mem = std::make_shared<Memory>(kRoundSize * 4);
             auto chunk = std::make_shared<Chunk>(mem, 0, mem->size(), stream_ptr_);
-            pool_->AppendToFreeList(chunk->size(), chunk, stream_ptr_);
+            pool_->AppendToFreeList(chunk);
         }
         assert(arena.size() == 1);
         assert(arena[0].size() == 2);
@@ -268,7 +270,7 @@ public:
         {
             auto mem = std::make_shared<Memory>(kRoundSize * 5);
             auto chunk = std::make_shared<Chunk>(mem, 0, mem->size(), stream_ptr_);
-            pool_->AppendToFreeList(chunk->size(), chunk, stream_ptr_);
+            pool_->AppendToFreeList(chunk);
         }
         assert(arena.size() == 2);
         assert(arena[0].size() == 2);
@@ -281,7 +283,7 @@ public:
         {
             auto mem = std::make_shared<Memory>(kRoundSize * 3);
             auto chunk = std::make_shared<Chunk>(mem, 0, mem->size(), stream_ptr_);
-            pool_->AppendToFreeList(chunk->size(), chunk, stream_ptr_);
+            pool_->AppendToFreeList(chunk);
         }
         assert(arena.size() == 3);
         assert(arena[0].size() == 1);
@@ -302,7 +304,7 @@ public:
         for (int k = 2; k <= 4; ++k) {
             auto mem = std::make_shared<Memory>(kRoundSize * k);
             auto chunk = std::make_shared<Chunk>(mem, 0, mem->size(), stream_ptr_);
-            pool_->AppendToFreeList(chunk->size(), chunk, stream_ptr_);
+            pool_->AppendToFreeList(chunk);
         }
         assert(arena.size() == 3);
         assert(arena_index_map.size() == 3);
@@ -324,7 +326,7 @@ public:
     void TestMallocCompactsLastBin() {
         auto mem = std::make_shared<Memory>(kRoundSize * 8);
         auto chunk = std::make_shared<Chunk>(mem, 0, mem->size(), stream_ptr_);
-        pool_->AppendToFreeList(chunk->size(), chunk, stream_ptr_);
+        pool_->AppendToFreeList(chunk);
         assert(pool_->GetArena(stream_ptr_).size() == 1);
 
         intptr_t ptr = pool_->Malloc(kRoundSize * 2, stream_ptr_);
@@ -348,22 +350,22 @@ public:
 
         auto mem1 = std::make_shared<Memory>(kRoundSize * 4);
         auto chunk1 = std::make_shared<Chunk>(mem1, 0, mem1->size(), stream_ptr_);
-        pool_->AppendToFreeList(chunk1->size(), chunk1, stream_ptr_);
+        pool_->AppendToFreeList(chunk1);
 
         auto mem2 = std::make_shared<Memory>(kRoundSize * 4);
         auto chunk2 = std::make_shared<Chunk>(mem2, 0, mem2->size(), stream_ptr_);
-        pool_->AppendToFreeList(chunk2->size(), chunk2, stream_ptr_);
+        pool_->AppendToFreeList(chunk2);
 
         auto mem3 = std::make_shared<Memory>(kRoundSize * 5);
         auto chunk3 = std::make_shared<Chunk>(mem3, 0, mem3->size(), stream_ptr_);
-        pool_->AppendToFreeList(chunk3->size(), chunk3, stream_ptr_);
+        pool_->AppendToFreeList(chunk3);
 
         auto mem4 = std::make_shared<Memory>(kRoundSize * 3);
         auto chunk4 = std::make_shared<Chunk>(mem4, 0, mem4->size(), stream_ptr_);
-        pool_->AppendToFreeList(chunk4->size(), chunk4, stream_ptr_);
+        pool_->AppendToFreeList(chunk4);
 
         // remove one from two
-        pool_->RemoveFromFreeList(chunk1->size(), chunk1, stream_ptr_);
+        pool_->RemoveFromFreeList(chunk1);
         assert(arena.size() == 3);
         assert(arena[0].size() == 1);
         assert(arena[1].size() == 1);
@@ -374,7 +376,7 @@ public:
         assert(arena_index_map[2] == 4);
 
         // remove two from two, which empties that bin
-        pool_->RemoveFromFreeList(chunk2->size(), chunk2, stream_ptr_);
+        pool_->RemoveFromFreeList(chunk2);
         assert(arena.size() == 2);
         assert(arena[0].size() == 1);
         assert(arena[1].size() == 1);
@@ -382,19 +384,19 @@ public:
         assert(arena_index_map[0] == 2);
         assert(arena_index_map[1] == 4);
 
-        pool_->RemoveFromFreeList(chunk3->size(), chunk3, stream_ptr_);
+        pool_->RemoveFromFreeList(chunk3);
         assert(arena.size() == 1);
         assert(arena[0].size() == 1);
         assert(arena_index_map.size() == 1);
         assert(arena_index_map[0] == 2);
 
-        pool_->RemoveFromFreeList(chunk4->size(), chunk4, stream_ptr_);
+        pool_->RemoveFromFreeList(chunk4);
         assert(arena.size() == 0);
         assert(arena_index_map.size() == 0);
 
         // A chunk that is not in the free list leaves the arena alone.
-        pool_->AppendToFreeList(chunk1->size(), chunk1, stream_ptr_);
-        assert(!pool_->RemoveFromFreeList(chunk2->size(), chunk2, stream_ptr_));
+        pool_->AppendToFreeList(chunk1);
+        assert(!pool_->RemoveFromFreeList(chunk2));
         assert(arena.size() == 1);
         assert(arena[0].size() == 1);
     }
@@ -554,33 +556,90 @@ public:
         pool_->Free(head);
     }
 
-    // The driver hands a stream address out again right after a destroy, and a
-    // free chunk belongs to the arena of the stream it was allocated on, so
-    // the chunks of a destroyed stream may not stay in the arena of its
-    // handle: the stream that takes the address has no order with the work
-    // that was queued on this one.
+    // The last argument of Malloc is the count of whole-device settlings, and
+    // of RetireStream the count from which a chunk of the destroyed stream may
+    // be handed out again.
     void TestRetireStream() {
         cudaStream_t other = reinterpret_cast<cudaStream_t>(1);
 
-        intptr_t p = pool_->Malloc(kRoundSize, other);
-        intptr_t in_use = pool_->Malloc(kRoundSize * 2, other);
+        intptr_t p = pool_->Malloc(kRoundSize, other, 1);
+        intptr_t in_use = pool_->Malloc(kRoundSize * 2, other, 1);
         pool_->Free(p);
         assert(pool_->HasArena(other));
 
-        pool_->RetireStream(other);
+        // 2, as for a stream which still had work queued on it at a count of 1
+        pool_->RetireStream(other, 2);
         assert(!pool_->HasArena(other));
         // kept, and in the arena of no stream
         assert(pool_->GetNumFreeBlocks() == 1);
         assert(pool_->GetFreeBytes() == kRoundSize);
 
-        intptr_t q = pool_->Malloc(kRoundSize, other);
+        // Nothing has settled since, so neither the stream that takes the
+        // address nor the null stream is handed the chunk.
+        intptr_t q = pool_->Malloc(kRoundSize, other, 1);
         assert(q != p);
+        intptr_t null_q = pool_->Malloc(kRoundSize, 0, 1);
+        assert(null_q != p);
 
-        // A chunk which was in use when the stream was destroyed is not
-        // handed out on its address either, once it is freed.
+        // Settled, so the chunk goes to whichever stream asks next.
+        intptr_t r = pool_->Malloc(kRoundSize, 0, 2);
+        assert(r == p);
+
+        // and the one which was in use at the destroy, once it is freed
         pool_->Free(in_use);
-        intptr_t r = pool_->Malloc(kRoundSize * 2, other);
-        assert(r != in_use);
+        intptr_t s = pool_->Malloc(kRoundSize * 2, other, 2);
+        assert(s == in_use);
+
+        pool_->Free(q);
+        pool_->Free(null_q);
+        pool_->Free(r);
+        pool_->Free(s);
+        pool_->FreeAllBlocks();
+        assert(pool_->GetTotalBytes() == 0);
+    }
+
+    // A stream with nothing left to do has nothing outstanding on its chunks,
+    // so they are handed over without waiting for a settling.
+    void TestRetireStreamWithNothingOutstanding() {
+        cudaStream_t other = reinterpret_cast<cudaStream_t>(1);
+
+        intptr_t p = pool_->Malloc(kRoundSize, other, 1);
+        pool_->Free(p);
+        pool_->RetireStream(other, 0);
+
+        intptr_t q = pool_->Malloc(kRoundSize, 0, 1);
+        assert(q == p);
+
+        pool_->Free(q);
+        pool_->FreeAllBlocks();
+        assert(pool_->GetTotalBytes() == 0);
+    }
+
+    // A chunk that was split from a larger one has neighbours, and two chunks
+    // merge only inside one arena, so those wait in the retired arena until
+    // the whole buffer is free again.
+    void TestRetireStreamSplit() {
+        cudaStream_t other = reinterpret_cast<cudaStream_t>(1);
+
+        intptr_t whole = pool_->Malloc(kRoundSize * 4, other, 1);
+        pool_->Free(whole);
+        intptr_t head = pool_->Malloc(kRoundSize * 2, other, 1);
+        assert(head == whole);
+        assert(pool_->GetFreeBytes() == kRoundSize * 2); // the tail
+
+        pool_->RetireStream(other, 1);
+        // The tail is split, so a settling does not make it reusable.
+        intptr_t q = pool_->Malloc(kRoundSize * 2, 0, 2);
+        assert(q != whole + kRoundSize * 2);
+        assert(pool_->GetFreeBytes() == kRoundSize * 2);
+
+        // The head joins it in the retired arena and the two merge there.
+        pool_->Free(head);
+        assert(pool_->GetNumFreeBlocks() == 1);
+        assert(pool_->GetFreeBytes() == kRoundSize * 4);
+
+        intptr_t r = pool_->Malloc(kRoundSize * 4, other, 3);
+        assert(r == whole);
 
         pool_->Free(q);
         pool_->Free(r);

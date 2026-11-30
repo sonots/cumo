@@ -92,6 +92,11 @@ private:
     std::shared_ptr<Chunk> next_;
     // Raw stream handle of cuda stream
     cudaStream_t stream_ptr_;
+    // The count of whole-device settlings from which the chunk may go to a
+    // stream other than the one it names, and 0 for one with nothing
+    // outstanding on it. Only a chunk of a destroyed stream is handed over at
+    // all. See RetireStream.
+    size_t ready_epoch_ = 0;
     // chunk is in use
     bool in_use_ = false;
 
@@ -136,9 +141,12 @@ public:
     void set_next(const std::shared_ptr<Chunk>& next) { next_ = next; }
 
     // Which arena the chunk goes back to once it is free. It is set again when
-    // the stream it was allocated on is destroyed, so that the stream which
-    // takes the address next is not handed this chunk. See RetireStream.
+    // the stream it was allocated on is destroyed. See RetireStream.
     void set_stream_ptr(cudaStream_t stream_ptr) { stream_ptr_ = stream_ptr; }
+
+    size_t ready_epoch() const { return ready_epoch_; }
+
+    void set_ready_epoch(size_t ready_epoch) { ready_epoch_ = ready_epoch; }
 
     bool in_use() const { return in_use_; }
 
@@ -175,13 +183,17 @@ public:
         CheckStatus(cudaGetDevice(&device_id_));
     }
 
-    intptr_t Malloc(size_t size, cudaStream_t stream_ptr = 0);
+    // sync_epoch: cumo_cuda_sync_epoch, which says what of the retired arena
+    // may be handed out. The pool is built without the CUDA runtime of cumo,
+    // for the test harness, so it is passed in rather than read here.
+    intptr_t Malloc(size_t size, cudaStream_t stream_ptr = 0, size_t sync_epoch = 0);
 
     // Returns false if this pool did not allocate the pointer, in which case
     // nothing was freed.
     //
-    // There is no stream parameter: the chunk records the stream it was
-    // allocated on, and that is the only arena it may be returned to.
+    // There is no stream parameter: the chunk records the arena it goes back
+    // to, which is the stream it was allocated on until that stream is
+    // destroyed.
     bool Free(intptr_t ptr);
 
     // Free all **non-split** chunks in all arenas
@@ -191,9 +203,21 @@ public:
     void FreeAllBlocks(cudaStream_t stream_ptr);
 
     // Takes what the pool holds for a stream out of the arena of its handle,
-    // for a stream that is about to be destroyed. Does nothing for a pool
-    // which holds nothing for it. See kRetiredStream.
-    void RetireStream(cudaStream_t stream_ptr);
+    // for a stream that is about to be destroyed.
+    //
+    // The driver hands a stream address out again right after a destroy, and a
+    // free chunk belongs to the arena of the stream it was allocated on, which
+    // is what makes reuse safe: the next allocation from that arena is queued
+    // on the same stream as the work that last used the chunk. The stream that
+    // takes the address has no such order with it, so the chunks are moved to
+    // an arena of no stream, which no allocation asks for by the stream it is
+    // on. They go to whichever stream asks next, once nothing can be using
+    // them. Does nothing for a pool which holds nothing for the stream.
+    //
+    // ready_epoch: the count of whole-device settlings from which the chunks
+    // may be handed over, or 0 for a stream which has nothing left to do,
+    // since then nothing is outstanding on them.
+    void RetireStream(cudaStream_t stream_ptr, size_t ready_epoch);
 
     size_t GetNumFreeBlocks();
 
@@ -285,18 +309,27 @@ public:
         return true;
     }
 
-    void AppendToFreeList(size_t size, std::shared_ptr<Chunk>& chunk, cudaStream_t stream_ptr);
+    // The arena and the bin are the chunk's own: its size and the stream it
+    // names. Taking either from the caller instead left room to file a chunk
+    // where it would not be looked for.
+    void AppendToFreeList(std::shared_ptr<Chunk>& chunk);
 
     // Removes the chunk from the free list.
     //
     // @return true if the chunk can successfully be removed from
     //         the free list. false` otherwise (e.g., the chunk could not
     //         be found in the free list as the chunk is allocated.)
-    bool RemoveFromFreeList(size_t size, std::shared_ptr<Chunk>& chunk, cudaStream_t stream_ptr);
+    bool RemoveFromFreeList(std::shared_ptr<Chunk>& chunk);
 
     // Drops every chunk that was never split from a larger one, and every
     // bin left empty by that.
     void CompactIndex(cudaStream_t stream_ptr);
+
+    // Moves to the arena of a stream what the retired arena holds and nothing
+    // can be using any more. A chunk that was split from a larger one stays,
+    // since two chunks merge only within one arena, so those wait for the
+    // whole buffer to be free again.
+    void HarvestRetired(cudaStream_t stream_ptr, size_t sync_epoch);
 };
 
 // Memory pool for all GPU devices on the host.
@@ -351,8 +384,8 @@ public:
     //     stream_ptr (cudaStream_t): Get the memory from the arena of given stream
     // Returns:
     //     intptr_t: Pointer address to the allocated buffer.
-    intptr_t Malloc(size_t size, cudaStream_t stream_ptr = 0) {
-        return GetPool().Malloc(size, stream_ptr);
+    intptr_t Malloc(size_t size, cudaStream_t stream_ptr = 0, size_t sync_epoch = 0) {
+        return GetPool().Malloc(size, stream_ptr, sync_epoch);
     }
 
     // Frees the memory, to the pool
@@ -363,8 +396,9 @@ public:
     //     bool: false if no pool allocated the pointer, in which case nothing
     //           was freed and the caller has to free it by its own means.
     //
-    // The stream is not a parameter: the chunk records the stream it was
-    // allocated on, and that is the only arena it may be returned to.
+    // The stream is not a parameter: the chunk records the arena it goes back
+    // to, which is the stream it was allocated on until that stream is
+    // destroyed.
     bool Free(intptr_t ptr) {
         int current_device_id = device_id();
 
@@ -419,18 +453,15 @@ public:
     // Every pool is asked, rather than the one of the current device: the
     // handle names the device it was created on, and a pool which holds
     // nothing for it does nothing. A pool is never created here, since a
-    // device that has none has nothing for the stream either.
-    void RetireStream(cudaStream_t stream_ptr) {
-        std::vector<SingleDeviceMemoryPool*> pools;
+    // device that has none has nothing for the stream either. pools_mutex_ is
+    // held throughout, rather than a copy of the pointers taken under it,
+    // because the caller destroys the stream whatever this answers and a
+    // failure to allocate that copy would leave the chunks where they are.
+    void RetireStream(cudaStream_t stream_ptr, size_t ready_epoch) {
+        std::lock_guard<std::mutex> lock{pools_mutex_};
 
-        {
-            std::lock_guard<std::mutex> lock{pools_mutex_};
-            for (auto& entry : pools_) {
-                pools.emplace_back(&entry.second);
-            }
-        }
-        for (SingleDeviceMemoryPool* mp : pools) {
-            mp->RetireStream(stream_ptr);
+        for (auto& entry : pools_) {
+            entry.second.RetireStream(stream_ptr, ready_epoch);
         }
     }
 
