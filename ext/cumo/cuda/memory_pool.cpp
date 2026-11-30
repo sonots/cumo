@@ -136,6 +136,23 @@ cumo_cuda_runtime_free_no_raise(char *ptr)
                  cudaGetErrorString(status), static_cast<int>(status));
 }
 
+void
+cumo_cuda_memory_pool_retire_stream(cudaStream_t stream_ptr)
+{
+    // Nothing may reach the C caller, which has no handler, so an escaping
+    // exception would be std::terminate. Only the bookkeeping is done here,
+    // with no CUDA call to fail, which leaves running out of memory. The
+    // chunks then stay where they were, which is what this was to prevent, so
+    // it is reported rather than taken for done.
+    try {
+        pool.RetireStream(stream_ptr);
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "cumo: failed to retire the memory of a stream: %s\n", e.what());
+    } catch (...) {
+        std::fprintf(stderr, "cumo: failed to retire the memory of a stream\n");
+    }
+}
+
 /*
   Enable memory pool.
 
@@ -175,7 +192,8 @@ rb_memory_pool_enabled_p(VALUE self)
 
 /*
   Free all **non-split** free chunks of the current device, in all its arenas
-  or in the arena of one stream.
+  or in the arena of one stream. All its arenas takes in what is held for the
+  streams that have been destroyed, which no arena of a live stream holds.
 
   @overload free_all_blocks
   @overload free_all_blocks(stream)

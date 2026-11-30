@@ -302,6 +302,45 @@ void SingleDeviceMemoryPool::CompactIndex(cudaStream_t stream_ptr) {
     }
 }
 
+// The arena the chunks of a destroyed stream are kept in. The driver hands a
+// stream address out again right after a destroy, so such a chunk may not stay
+// in the arena of the handle: the stream that takes the address next would be
+// given it, with no order between that stream and the work queued on this one.
+// The key is the address of an object of ours, where a stream of the driver
+// never is, so no Malloc ever asks for this arena and FreeAllBlocks() is what
+// hands it back to CUDA.
+static char retired_stream_storage;
+static cudaStream_t const kRetiredStream = reinterpret_cast<cudaStream_t>(&retired_stream_storage);
+
+void SingleDeviceMemoryPool::RetireStream(cudaStream_t stream_ptr) {
+    std::lock_guard<std::recursive_mutex> lock{mutex_};
+
+    if (stream_ptr == kRetiredStream) return;
+
+    // A chunk which is still in use is freed later, and Free puts it in the
+    // arena of the stream the chunk names, so that is what has to change here.
+    for (auto& kv : in_use_) {
+        if (kv.second != nullptr && kv.second->stream_ptr() == stream_ptr) {
+            kv.second->set_stream_ptr(kRetiredStream);
+        }
+    }
+
+    auto it = free_.find(stream_ptr);
+    if (it == free_.end()) return;
+
+    // Out of the map before the appends below, which insert the arena of
+    // kRetiredStream and would rehash free_ under the reference.
+    Arena arena = std::move(it->second);
+    free_.erase(stream_ptr);
+    index_.erase(stream_ptr);
+    for (FreeList& free_list : arena) {
+        for (std::shared_ptr<Chunk>& chunk : free_list) {
+            chunk->set_stream_ptr(kRetiredStream);
+            AppendToFreeList(chunk->size(), chunk, kRetiredStream);
+        }
+    }
+}
+
 // Free all **non-split** chunks in all arenas
 void SingleDeviceMemoryPool::FreeAllBlocks() {
     std::lock_guard<std::recursive_mutex> lock{mutex_};

@@ -307,5 +307,88 @@ module Cumo::CUDA
       GC.start
       assert_nothing_raised { Stream.new.with { Cumo::SFloat.new(4).seq.sum } }
     end
+
+    # What the three below watch: the pool keys a free chunk by the stream it
+    # was allocated on, and the driver hands a stream address out again right
+    # after a destroy.
+    BYTES = 1 << 18
+    private_constant :BYTES
+
+    def on_a_fresh_stream
+      # Whoever ran before may have turned the pool off, and without it there
+      # are no arenas to watch.
+      MemoryPool.enable
+      GC.start
+      MemoryPool.free_all_blocks
+      handle = Runtime.cudaStreamCreateWithFlags(Runtime::CUDA_STREAM_NON_BLOCKING)
+      yield handle
+    end
+
+    # Whether the driver answered with the address that was let go, and what it
+    # answered with, so that the caller can give it back.
+    def take_the_address_again(handle)
+      again = Runtime.cudaStreamCreateWithFlags(Runtime::CUDA_STREAM_NON_BLOCKING)
+      begin
+        yield(again == handle ? again : nil)
+      ensure
+        Runtime.cudaStreamDestroy(again)
+      end
+    end
+
+    # NArray#free rather than the GC: a chunk only reaches an arena once the
+    # array that holds it lets go, and a dropped one is collected or not.
+    def chunk_in_the_arena_of(stream)
+      a = Cumo::SFloat.new(BYTES / 4)
+      on_stream(stream) { a.allocate }
+      a.free
+      assert_operator(MemoryPool.free_bytes, :>=, BYTES)
+    end
+
+    def bytes_asked_of_cuda_for(stream)
+      grew = nil
+      a = Cumo::SFloat.new(BYTES / 4)
+      on_stream(stream) do
+        before = MemoryPool.total_bytes
+        a.allocate
+        grew = MemoryPool.total_bytes - before
+      end
+      a.free
+      grew
+    end
+
+    test "the free chunks of a destroyed stream are not handed to the stream that takes its address" do
+      on_a_fresh_stream do |handle|
+        chunk_in_the_arena_of(handle)
+        Runtime.cudaStreamDestroy(handle)
+        take_the_address_again(handle) do |again|
+          omit("the driver did not hand the address out again") if again.nil?
+          assert_operator(bytes_asked_of_cuda_for(again), :>=, BYTES)
+        end
+      end
+    end
+
+    test "a chunk still in use when its stream is destroyed is not handed out on its address either" do
+      on_a_fresh_stream do |handle|
+        held = Cumo::SFloat.new(BYTES / 4)
+        on_stream(handle) { held.allocate }
+        Runtime.cudaStreamDestroy(handle)
+        take_the_address_again(handle) do |again|
+          omit("the driver did not hand the address out again") if again.nil?
+          held.free
+          assert_operator(bytes_asked_of_cuda_for(again), :>=, BYTES)
+        end
+      end
+    end
+
+    test "the destroy keeps the memory of the stream, and free_all_blocks hands it back" do
+      on_a_fresh_stream do |handle|
+        chunk_in_the_arena_of(handle)
+        held = MemoryPool.total_bytes
+        Runtime.cudaStreamDestroy(handle)
+        assert_equal(held, MemoryPool.total_bytes)
+        MemoryPool.free_all_blocks
+        assert_operator(held - MemoryPool.total_bytes, :>=, BYTES)
+      end
+    end
   end
 end

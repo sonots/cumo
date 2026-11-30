@@ -32,7 +32,8 @@ module Cumo::CUDA
     def self.finalizer(ptr)
       proc do
         unless LIVE[ptr]
-          MemoryPool.free_all_blocks(ptr) rescue nil
+          # The destroy takes the memory of the stream out of the way without
+          # waiting for what it has queued, which a sweep must not do.
           Runtime.cudaStreamDestroy(ptr) rescue nil
         end
       end
@@ -112,14 +113,16 @@ module Cumo::CUDA
       self
     end
 
-    # Waits for the stream, destroys it, and hands back the memory the pool
-    # holds for it. The null stream is left as it is. A stream that is current
+    # Waits for the stream, hands back the memory the pool holds for it, and
+    # destroys it. The null stream is left as it is. A stream that is current
     # in a thread is refused, and stays usable.
     def destroy
       return if @ptr.nil? || null?
       Runtime.cudaStreamSynchronize(@ptr)
-      Runtime.cudaStreamDestroy(@ptr)
+      # Before the destroy, which takes what is left out of the arena of the
+      # handle, where free_all_blocks would no longer find it.
       MemoryPool.free_all_blocks(@ptr)
+      Runtime.cudaStreamDestroy(@ptr)
       ObjectSpace.undefine_finalizer(self)
       LIVE.delete(@ptr) if LIVE.respond_to?(:delete)
       @ptr = nil

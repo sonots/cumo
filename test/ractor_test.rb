@@ -46,7 +46,7 @@ class NArrayRactorTest < CumoTestBase
       assert_equal(120.0, a.seq.sum.to_f)
     ensure
       Cumo::CUDA::Runtime.current_stream = 0
-      release_destroyed_stream(stream, handle)
+      release_destroyed_stream(stream)
     end
 
     # The driver hands a stream's address out again soon after a destroy, so
@@ -85,14 +85,16 @@ class NArrayRactorTest < CumoTestBase
     ensure
       Cumo::CUDA::Runtime.current_stream = 0
       Cumo::CUDA::Runtime.cudaStreamDestroy(reused) if reused.is_a?(Integer)
-      release_destroyed_stream(stream, handle)
+      release_destroyed_stream(stream)
     end
 
     # The handle is gone, so the finalizer of the Stream would raise where it
-    # reads it, in whichever Ractor the sweep that runs it lands in.
-    def release_destroyed_stream(stream, handle)
+    # reads it, in whichever Ractor the sweep that runs it lands in. The
+    # destroy took the memory of the stream out of the arena of the handle, so
+    # that one arena is no longer where it is.
+    def release_destroyed_stream(stream)
       ObjectSpace.undefine_finalizer(stream) if stream
-      Cumo::CUDA::MemoryPool.free_all_blocks(handle) if handle
+      Cumo::CUDA::MemoryPool.free_all_blocks
     end
 
     data(:dtype, TYPES, keep: true)

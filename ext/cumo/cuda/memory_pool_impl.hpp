@@ -135,6 +135,11 @@ public:
 
     void set_next(const std::shared_ptr<Chunk>& next) { next_ = next; }
 
+    // Which arena the chunk goes back to once it is free. It is set again when
+    // the stream it was allocated on is destroyed, so that the stream which
+    // takes the address next is not handed this chunk. See RetireStream.
+    void set_stream_ptr(cudaStream_t stream_ptr) { stream_ptr_ = stream_ptr; }
+
     bool in_use() const { return in_use_; }
 
     void set_in_use(bool in_use) { in_use_ = in_use; }
@@ -184,6 +189,11 @@ public:
 
     // Free all **non-split** chunks in specified arena
     void FreeAllBlocks(cudaStream_t stream_ptr);
+
+    // Takes what the pool holds for a stream out of the arena of its handle,
+    // for a stream that is about to be destroyed. Does nothing for a pool
+    // which holds nothing for it. See kRetiredStream.
+    void RetireStream(cudaStream_t stream_ptr);
 
     size_t GetNumFreeBlocks();
 
@@ -401,6 +411,27 @@ public:
     //     stream_ptr (cudaStream_t): Release free blocks in the arena of given stream
     void FreeAllBlocks(cudaStream_t stream_ptr) {
         return GetPool().FreeAllBlocks(stream_ptr);
+    }
+
+    // Takes what the pool holds for a stream out of the arena of its handle,
+    // for a stream that is about to be destroyed.
+    //
+    // Every pool is asked, rather than the one of the current device: the
+    // handle names the device it was created on, and a pool which holds
+    // nothing for it does nothing. A pool is never created here, since a
+    // device that has none has nothing for the stream either.
+    void RetireStream(cudaStream_t stream_ptr) {
+        std::vector<SingleDeviceMemoryPool*> pools;
+
+        {
+            std::lock_guard<std::mutex> lock{pools_mutex_};
+            for (auto& entry : pools_) {
+                pools.emplace_back(&entry.second);
+            }
+        }
+        for (SingleDeviceMemoryPool* mp : pools) {
+            mp->RetireStream(stream_ptr);
+        }
     }
 
     // Count the total number of free blocks.

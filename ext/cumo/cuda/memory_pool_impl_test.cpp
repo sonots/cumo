@@ -157,6 +157,7 @@ public:
         TearDown(); SetUp(); TestFreeAllBlocks();
         TearDown(); SetUp(); TestFreeAllBlocksWithoutMalloc();
         TearDown(); SetUp(); TestFreeAllBlocksSplit();
+        TearDown(); SetUp(); TestRetireStream();
         TearDown(); SetUp(); TestGetUsedBytes();
         TearDown(); SetUp(); TestGetFreeBytes();
         TearDown(); SetUp(); TestGetTotalBytes();
@@ -551,6 +552,40 @@ public:
         intptr_t p2 = pool_->Malloc(kRoundSize * 2);
         assert(tail == p2);
         pool_->Free(head);
+    }
+
+    // The driver hands a stream address out again right after a destroy, and a
+    // free chunk belongs to the arena of the stream it was allocated on, so
+    // the chunks of a destroyed stream may not stay in the arena of its
+    // handle: the stream that takes the address has no order with the work
+    // that was queued on this one.
+    void TestRetireStream() {
+        cudaStream_t other = reinterpret_cast<cudaStream_t>(1);
+
+        intptr_t p = pool_->Malloc(kRoundSize, other);
+        intptr_t in_use = pool_->Malloc(kRoundSize * 2, other);
+        pool_->Free(p);
+        assert(pool_->HasArena(other));
+
+        pool_->RetireStream(other);
+        assert(!pool_->HasArena(other));
+        // kept, and in the arena of no stream
+        assert(pool_->GetNumFreeBlocks() == 1);
+        assert(pool_->GetFreeBytes() == kRoundSize);
+
+        intptr_t q = pool_->Malloc(kRoundSize, other);
+        assert(q != p);
+
+        // A chunk which was in use when the stream was destroyed is not
+        // handed out on its address either, once it is freed.
+        pool_->Free(in_use);
+        intptr_t r = pool_->Malloc(kRoundSize * 2, other);
+        assert(r != in_use);
+
+        pool_->Free(q);
+        pool_->Free(r);
+        pool_->FreeAllBlocks();
+        assert(pool_->GetTotalBytes() == 0);
     }
 
     // void TestFreeAllBlocksStream() {
