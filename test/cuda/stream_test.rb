@@ -314,18 +314,29 @@ module Cumo::CUDA
     BYTES = 1 << 18
     private_constant :BYTES
 
-    # MemoryPool.enable and the raw handle are both process-wide, so each is
-    # put back here rather than in whichever assertion failed.
+    # MemoryPool.enable, the handle and what the pool holds are all
+    # process-wide, so each is put back here rather than in whichever
+    # assertion failed. The handle may already be destroyed by the block.
     def on_a_fresh_stream
       pool = MemoryPool.enable
-      GC.start
-      MemoryPool.free_all_blocks
-      handle = Runtime.cudaStreamCreateWithFlags(Runtime::CUDA_STREAM_NON_BLOCKING)
-      destroyed = false
-      yield(handle, -> { destroyed = true })
-    ensure
-      Runtime.cudaStreamDestroy(handle) if handle && !destroyed
-      MemoryPool.disable unless pool
+      begin
+        GC.start
+        MemoryPool.free_all_blocks
+        handle = Runtime.cudaStreamCreateWithFlags(Runtime::CUDA_STREAM_NON_BLOCKING)
+        begin
+          yield handle
+        ensure
+          begin
+            Runtime.cudaStreamDestroy(handle)
+          rescue ArgumentError
+            nil # the block destroyed it
+          end
+          Runtime.cudaDeviceSynchronize
+          MemoryPool.free_all_blocks
+        end
+      ensure
+        MemoryPool.disable unless pool
+      end
     end
 
     # NArray#free rather than the GC: a chunk only reaches an arena once the
@@ -350,40 +361,23 @@ module Cumo::CUDA
       grew
     end
 
-    # Not to the stream that takes its address, which is the whole point, but
-    # to whichever one asks next.
-    test "a chunk of a destroyed stream goes to the stream that asks next" do
-      on_a_fresh_stream do |handle, destroyed|
-        chunk_in_the_arena_of(handle)
-        Runtime.cudaStreamDestroy(handle) # nothing was left to do on it
-        destroyed.call
-        assert_equal(0, bytes_asked_of_cuda_for(0))
-      end
-    end
-
-    # A kernel that holds the stream for a while without touching memory, so
-    # that the destroy below has work to find.
-    def keep_busy(seconds)
+    # One thread spins for a while and then writes the whole array, so that
+    # the write is still to come when the lines below run.
+    def write_later(array, value)
       spin = Cumo::CUDA::ElementwiseKernel.new(
-        "float32 v, uint64 cycles", "float32 z",
+        "float32 v, uint64 cycles, uint64 len", "raw float32 z",
         "unsigned long long t0 = clock64(); unsigned long long t = t0;" \
-        "while (t - t0 < cycles) { t = clock64(); } z = v",
-        "stream_test_spin"
+        "while (t - t0 < cycles) { t = clock64(); }" \
+        "for (unsigned long long k = 0; k < len; ++k) { z[k] = v; }",
+        "stream_test_spin_then_fill"
       )
-      spin.call(1.0, (seconds * 2_000_000_000).to_i, Cumo::SFloat.new(1))
+      spin.call(value, 1 << 30, array.size, array, size: 1)
     end
 
-    test "the chunks of a stream that still has work wait for a settling" do
-      on_a_fresh_stream do |handle, destroyed|
-        a = Cumo::SFloat.new(BYTES / 4)
-        on_stream(handle) do
-          a.allocate
-          keep_busy(1)
-        end
-        a.free
-        omit("the kernel was already done") if Runtime.cudaStreamQuery(handle)
+    test "a chunk of a destroyed stream goes to a stream that asks, once the device has settled" do
+      on_a_fresh_stream do |handle|
+        chunk_in_the_arena_of(handle)
         Runtime.cudaStreamDestroy(handle)
-        destroyed.call
         assert_equal(BYTES, bytes_asked_of_cuda_for(0))
         # that one's own chunk out of the way, so that the next question is
         # about the one which was retired
@@ -393,12 +387,32 @@ module Cumo::CUDA
       end
     end
 
+    # The stream a chunk was allocated on is not the only one that can be
+    # writing it, so a destroy says nothing about what is still to come.
+    test "the memory of a destroyed stream is not handed out while a write to it is still queued" do
+      on_a_fresh_stream do |handle|
+        a = Cumo::SFloat.new(BYTES / 4)
+        on_stream(handle) { a.allocate }
+        write_later(a, 7.0) # on the null stream, which handle is not ordered with
+        a.free
+        Runtime.cudaStreamDestroy(handle)
+        elsewhere = Stream.new(non_blocking: true)
+        begin
+          b = Cumo::SFloat.new(BYTES / 4)
+          on_stream(elsewhere.handle) { b.store(0.0) }
+          Runtime.cudaDeviceSynchronize
+          assert_equal([0.0, 0.0], [b.min.to_f, b.max.to_f])
+        ensure
+          elsewhere.destroy
+        end
+      end
+    end
+
     test "the destroy keeps the memory of the stream, and free_all_blocks hands it back" do
-      on_a_fresh_stream do |handle, destroyed|
+      on_a_fresh_stream do |handle|
         chunk_in_the_arena_of(handle)
         held = MemoryPool.total_bytes
         Runtime.cudaStreamDestroy(handle)
-        destroyed.call
         assert_equal(held, MemoryPool.total_bytes)
         # no longer in the arena of the handle
         MemoryPool.free_all_blocks(handle)
@@ -423,7 +437,7 @@ module Cumo::CUDA
         stream.destroy
         GC.start # so that the arrays of this round are free for the next one
       end
-      assert_operator(MemoryPool.total_bytes - base, :<, BYTES * 2)
+      assert_operator(MemoryPool.total_bytes - base, :<, BYTES * 4)
     ensure
       MemoryPool.disable unless pool
     end

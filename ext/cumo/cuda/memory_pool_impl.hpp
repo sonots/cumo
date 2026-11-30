@@ -92,11 +92,11 @@ private:
     std::shared_ptr<Chunk> next_;
     // Raw stream handle of cuda stream
     cudaStream_t stream_ptr_;
-    // The count of whole-device settlings from which the chunk may go to a
-    // stream other than the one it names, and 0 for one with nothing
-    // outstanding on it. Only a chunk of a destroyed stream is handed over at
-    // all. See RetireStream.
-    size_t ready_epoch_ = 0;
+    // Whether the device has settled since this one was last used, which is
+    // what says that nothing can be writing it any more. Only asked of a chunk
+    // whose stream was destroyed, which is the only one ever handed to another
+    // stream. See RetireStream.
+    bool settled_ = true;
     // chunk is in use
     bool in_use_ = false;
 
@@ -144,9 +144,9 @@ public:
     // the stream it was allocated on is destroyed. See RetireStream.
     void set_stream_ptr(cudaStream_t stream_ptr) { stream_ptr_ = stream_ptr; }
 
-    size_t ready_epoch() const { return ready_epoch_; }
+    bool settled() const { return settled_; }
 
-    void set_ready_epoch(size_t ready_epoch) { ready_epoch_ = ready_epoch; }
+    void set_settled(bool settled) { settled_ = settled; }
 
     bool in_use() const { return in_use_; }
 
@@ -183,10 +183,7 @@ public:
         CheckStatus(cudaGetDevice(&device_id_));
     }
 
-    // sync_epoch: cumo_cuda_sync_epoch, which says what of the retired arena
-    // may be handed out. The pool is built without the CUDA runtime of cumo,
-    // for the test harness, so it is passed in rather than read here.
-    intptr_t Malloc(size_t size, cudaStream_t stream_ptr = 0, size_t sync_epoch = 0);
+    intptr_t Malloc(size_t size, cudaStream_t stream_ptr = 0);
 
     // Returns false if this pool did not allocate the pointer, in which case
     // nothing was freed.
@@ -214,10 +211,12 @@ public:
     // on. They go to whichever stream asks next, once nothing can be using
     // them. Does nothing for a pool which holds nothing for the stream.
     //
-    // ready_epoch: the count of whole-device settlings from which the chunks
-    // may be handed over, or 0 for a stream which has nothing left to do,
-    // since then nothing is outstanding on them.
-    void RetireStream(cudaStream_t stream_ptr, size_t ready_epoch);
+    void RetireStream(cudaStream_t stream_ptr);
+
+    // Says that every kernel and copy issued before now has finished, which a
+    // whole-device wait is what answers for. The chunks of a destroyed stream
+    // may go to another stream from here.
+    void DeviceSettled();
 
     size_t GetNumFreeBlocks();
 
@@ -325,11 +324,12 @@ public:
     // bin left empty by that.
     void CompactIndex(cudaStream_t stream_ptr);
 
-    // Moves to the arena of a stream what the retired arena holds and nothing
-    // can be using any more. A chunk that was split from a larger one stays,
-    // since two chunks merge only within one arena, so those wait for the
-    // whole buffer to be free again.
-    void HarvestRetired(cudaStream_t stream_ptr, size_t sync_epoch);
+    // A chunk of `size` or more from the retired arena, for a stream which
+    // found nothing of its own, or nullptr. Only one is taken, and only one
+    // that was never split from a larger chunk, since two chunks merge within
+    // one arena alone: a split one waits in the retired arena for the rest of
+    // its buffer. The chunk comes out of the free list and names `stream_ptr`.
+    std::shared_ptr<Chunk> TakeRetired(size_t size, cudaStream_t stream_ptr);
 };
 
 // Memory pool for all GPU devices on the host.
@@ -366,6 +366,18 @@ private:
     // valid across a rehash, so the returned reference outlives the lock.
     // Without it, the insert operator[] performs on first use could rehash the
     // map underneath another thread walking it.
+    // Every pool there is. An element of pools_ stays put once inserted, so
+    // the pointers outlive the lock.
+    std::vector<SingleDeviceMemoryPool*> Pools() {
+        std::vector<SingleDeviceMemoryPool*> pools;
+
+        std::lock_guard<std::mutex> lock{pools_mutex_};
+        for (auto& entry : pools_) {
+            pools.emplace_back(&entry.second);
+        }
+        return pools;
+    }
+
     SingleDeviceMemoryPool& GetPool() {
         int id = device_id();  // a CUDA call, so keep it out of the lock
         std::lock_guard<std::mutex> lock{pools_mutex_};
@@ -384,8 +396,8 @@ public:
     //     stream_ptr (cudaStream_t): Get the memory from the arena of given stream
     // Returns:
     //     intptr_t: Pointer address to the allocated buffer.
-    intptr_t Malloc(size_t size, cudaStream_t stream_ptr = 0, size_t sync_epoch = 0) {
-        return GetPool().Malloc(size, stream_ptr, sync_epoch);
+    intptr_t Malloc(size_t size, cudaStream_t stream_ptr = 0) {
+        return GetPool().Malloc(size, stream_ptr);
     }
 
     // Frees the memory, to the pool
@@ -453,16 +465,20 @@ public:
     // Every pool is asked, rather than the one of the current device: the
     // handle names the device it was created on, and a pool which holds
     // nothing for it does nothing. A pool is never created here, since a
-    // device that has none has nothing for the stream either. pools_mutex_ is
-    // held throughout, rather than a copy of the pointers taken under it,
-    // because the caller destroys the stream whatever this answers and a
-    // failure to allocate that copy would leave the chunks where they are.
-    void RetireStream(cudaStream_t stream_ptr, size_t ready_epoch) {
-        std::lock_guard<std::mutex> lock{pools_mutex_};
-
-        for (auto& entry : pools_) {
-            entry.second.RetireStream(stream_ptr, ready_epoch);
+    // device that has none has nothing for the stream either. The pointers are
+    // taken under the lock and the lock let go before the pools are asked, as
+    // Free does, so that one device does not wait on another.
+    void RetireStream(cudaStream_t stream_ptr) {
+        for (SingleDeviceMemoryPool* mp : Pools()) {
+            mp->RetireStream(stream_ptr);
         }
+    }
+
+    // Says that the device which has just been waited for has finished
+    // everything issued before now. Only its own pool is told: a wait settles
+    // the device it was made on.
+    void DeviceSettled() {
+        return GetPool().DeviceSettled();
     }
 
     // Count the total number of free blocks.

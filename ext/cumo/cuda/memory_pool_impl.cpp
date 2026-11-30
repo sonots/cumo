@@ -53,7 +53,7 @@ std::shared_ptr<Chunk> Split(std::shared_ptr<Chunk>& self, size_t size) {
     }
 
     auto remaining = std::make_shared<Chunk>(self->mem_, self->offset_ + size, self->size_ - size, self->stream_ptr_);
-    remaining->set_ready_epoch(self->ready_epoch_);
+    remaining->set_settled(self->settled_);
     self->size_ = size;
 
     if (self->next_) {
@@ -71,9 +71,9 @@ void Merge(std::shared_ptr<Chunk>& self, std::shared_ptr<Chunk> remaining) {
     assert(remaining != nullptr);
     assert(self->stream_ptr_ == remaining->stream_ptr());
     self->size_ += remaining->size();
-    if (remaining->ready_epoch() > self->ready_epoch_) {
-        self->ready_epoch_ = remaining->ready_epoch();
-    }
+    // Both halves are of one buffer of one stream, so they are settled or not
+    // together, bar a settling that landed between the two frees.
+    self->settled_ = self->settled_ && remaining->settled();
     self->next_ = remaining->next();
     if (remaining->next() != nullptr) {
         self->next_->set_prev(self);
@@ -131,7 +131,7 @@ bool SingleDeviceMemoryPool::RemoveFromFreeList(std::shared_ptr<Chunk>& chunk) {
     return true;
 }
 
-intptr_t SingleDeviceMemoryPool::Malloc(size_t size, cudaStream_t stream_ptr, size_t sync_epoch) {
+intptr_t SingleDeviceMemoryPool::Malloc(size_t size, cudaStream_t stream_ptr) {
     if (size == 0) {
         // A zero-sized chunk would share its address with the chunk it was
         // split from, and aliased addresses break the `in_use_` bookkeeping.
@@ -149,8 +149,6 @@ intptr_t SingleDeviceMemoryPool::Malloc(size_t size, cudaStream_t stream_ptr, si
 
     {
         std::lock_guard<std::recursive_mutex> lock{mutex_};
-
-        HarvestRetired(stream_ptr, sync_epoch);
 
         // find best-fit, or a smallest larger allocation
         Arena& arena = GetArena(stream_ptr);
@@ -175,6 +173,10 @@ intptr_t SingleDeviceMemoryPool::Malloc(size_t size, cudaStream_t stream_ptr, si
                 arena_index_map.erase(arena_index_map.begin() + i);
             }
             break;
+        }
+
+        if (chunk == nullptr) {
+            chunk = TakeRetired(size, stream_ptr);
         }
 
         // Splitting rewrites the prev/next pointers of the neighbouring
@@ -312,7 +314,7 @@ void SingleDeviceMemoryPool::CompactIndex(cudaStream_t stream_ptr) {
     }
 }
 
-void SingleDeviceMemoryPool::RetireStream(cudaStream_t stream_ptr, size_t ready_epoch) {
+void SingleDeviceMemoryPool::RetireStream(cudaStream_t stream_ptr) {
     std::lock_guard<std::recursive_mutex> lock{mutex_};
 
     // Neither is a stream that can be destroyed, and moving the arena of the
@@ -320,56 +322,80 @@ void SingleDeviceMemoryPool::RetireStream(cudaStream_t stream_ptr, size_t ready_
     if (stream_ptr == kRetiredStream || stream_ptr == 0) return;
 
     // A chunk which is still in use is freed later, and Free puts it in the
-    // arena the chunk names, so that is what has to change here.
+    // arena the chunk names, so that is what has to change here. Work can be
+    // queued on it until it is freed, which is why it is not settled.
     for (auto& kv : in_use_) {
         if (kv.second != nullptr && kv.second->stream_ptr() == stream_ptr) {
             kv.second->set_stream_ptr(kRetiredStream);
-            kv.second->set_ready_epoch(ready_epoch);
+            kv.second->set_settled(false);
         }
     }
 
     auto it = free_.find(stream_ptr);
     if (it == free_.end()) return;
 
-    // The free lists are taken out of the map first: the appends below insert
-    // the arena of kRetiredStream, and an insert can leave the iterators of
-    // free_ dangling.
-    Arena arena = std::move(it->second);
-    free_.erase(stream_ptr);
-    index_.erase(stream_ptr);
-    for (FreeList& free_list : arena) {
+    // The retired arena is built beside the one it replaces, so that running
+    // out of memory here leaves every chunk where it was: the swaps and the
+    // erases below cannot fail, and nothing before them changes what the pool
+    // holds.
+    Arena arena = GetArena(kRetiredStream);
+    ArenaIndexMap index = GetArenaIndexMap(kRetiredStream);
+    for (FreeList& free_list : it->second) {
         for (std::shared_ptr<Chunk>& chunk : free_list) {
-            chunk->set_stream_ptr(kRetiredStream);
-            chunk->set_ready_epoch(ready_epoch);
-            AppendToFreeList(chunk);
+            size_t bin_index = GetBinIndex(chunk->size());
+            size_t at = std::lower_bound(index.begin(), index.end(), bin_index) - index.begin();
+            if (at >= index.size() || index.at(at) != bin_index) {
+                index.insert(index.begin() + at, bin_index);
+                arena.insert(arena.begin() + at, FreeList{});
+            }
+            arena[at].emplace_back(chunk);
         }
     }
+    for (FreeList& free_list : it->second) {
+        for (std::shared_ptr<Chunk>& chunk : free_list) {
+            chunk->set_stream_ptr(kRetiredStream);
+            chunk->set_settled(false);
+        }
+    }
+    GetArena(kRetiredStream).swap(arena);
+    GetArenaIndexMap(kRetiredStream).swap(index);
+    free_.erase(stream_ptr);
+    index_.erase(stream_ptr);
 }
 
-void SingleDeviceMemoryPool::HarvestRetired(cudaStream_t stream_ptr, size_t sync_epoch) {
-    // need lock outside this function
-    if (stream_ptr == kRetiredStream) return;
+void SingleDeviceMemoryPool::DeviceSettled() {
+    std::lock_guard<std::recursive_mutex> lock{mutex_};
 
     auto it = free_.find(kRetiredStream);
     if (it == free_.end()) return;
 
-    // Gathered first, since taking one out rewrites the free lists below it.
-    std::vector<std::shared_ptr<Chunk>> whole;
     for (FreeList& free_list : it->second) {
         for (std::shared_ptr<Chunk>& chunk : free_list) {
-            if (chunk->prev() == nullptr && chunk->next() == nullptr
-                    && chunk->ready_epoch() <= sync_epoch) {
-                whole.emplace_back(chunk);
-            }
+            chunk->set_settled(true);
         }
     }
-    for (std::shared_ptr<Chunk>& chunk : whole) {
-        RemoveFromFreeList(chunk);
-        chunk->set_stream_ptr(stream_ptr);
-        chunk->set_ready_epoch(0);
-        AppendToFreeList(chunk);
-    }
 }
+
+std::shared_ptr<Chunk> SingleDeviceMemoryPool::TakeRetired(size_t size, cudaStream_t stream_ptr) {
+    // need lock outside this function
+    if (stream_ptr == kRetiredStream || !HasArena(kRetiredStream)) return nullptr;
+
+    Arena& arena = GetArena(kRetiredStream);
+    size_t arena_length = arena.size();
+    for (size_t i = GetArenaIndex(size, kRetiredStream); i < arena_length; ++i) {
+        for (std::shared_ptr<Chunk>& candidate : arena[i]) {
+            if (!candidate->settled() || candidate->prev() != nullptr || candidate->next() != nullptr) {
+                continue;
+            }
+            std::shared_ptr<Chunk> chunk = candidate;
+            RemoveFromFreeList(chunk);
+            chunk->set_stream_ptr(stream_ptr);
+            return chunk;
+        }
+    }
+    return nullptr;
+}
+
 
 // Free all **non-split** chunks in all arenas
 void SingleDeviceMemoryPool::FreeAllBlocks() {

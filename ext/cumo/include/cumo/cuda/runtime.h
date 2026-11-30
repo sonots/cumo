@@ -3,6 +3,7 @@
 
 #include "cumo/narray.h"
 #include "cumo/atomic.h"
+#include "cumo/cuda/memory_pool.h"
 #include <pthread.h>
 #include <cuda_runtime.h>
 
@@ -87,6 +88,7 @@ cumo_cuda_runtime_device_synchronize(void)
 {
     cumo_atomic_size_fetch_add(&cumo_cuda_sync_epoch, 1);
     cumo_cuda_runtime_check_status(cudaDeviceSynchronize());
+    cumo_cuda_memory_pool_device_settled();
 }
 
 static inline size_t
@@ -155,6 +157,7 @@ cumo_cuda_runtime_memcpy_to_pinned(void *dst, const void *src, size_t bytes)
         cumo_atomic_size_fetch_add(&cumo_cuda_sync_epoch, 1);
         status = cudaDeviceSynchronize();
         if (status != cudaSuccess) { return status; }
+        cumo_cuda_memory_pool_device_settled();
     }
     status = cudaMemcpyAsync(dst, src, bytes, cudaMemcpyDeviceToHost, stream);
     if (status != cudaSuccess) { return status; }
