@@ -307,5 +307,148 @@ module Cumo::CUDA
       GC.start
       assert_nothing_raised { Stream.new.with { Cumo::SFloat.new(4).seq.sum } }
     end
+
+    # What the four below watch: the pool keys a free chunk by the stream it
+    # was allocated on, and the driver hands a stream address out again right
+    # after a destroy.
+    # An odd size, so that a free chunk another test left behind cannot stand
+    # in for the one these allocate.
+    BYTES = (1 << 18) + 512
+    private_constant :BYTES
+
+    # MemoryPool.enable, the handle and what the pool holds are all
+    # process-wide, so each is put back here rather than in whichever
+    # assertion failed. The handle may already be destroyed by the block.
+    def on_a_fresh_stream
+      pool = MemoryPool.enable
+      begin
+        GC.start
+        MemoryPool.free_all_blocks
+        handle = Runtime.cudaStreamCreateWithFlags(Runtime::CUDA_STREAM_NON_BLOCKING)
+        begin
+          yield handle
+        ensure
+          begin
+            Runtime.cudaStreamDestroy(handle)
+          rescue StandardError
+            nil # the block destroyed it, or CUDA refused
+          ensure
+            Runtime.cudaDeviceSynchronize
+            MemoryPool.free_all_blocks
+          end
+        end
+      ensure
+        MemoryPool.disable unless pool
+      end
+    end
+
+    # NArray#free rather than the GC: a chunk only reaches an arena once the
+    # array that holds it lets go, and a dropped one is collected or not.
+    def chunk_in_the_arena_of(stream)
+      a = Cumo::SFloat.new(BYTES / 4)
+      before = MemoryPool.free_bytes
+      on_stream(stream) { a.allocate }
+      a.free
+      assert_equal(BYTES, MemoryPool.free_bytes - before)
+    end
+
+    def bytes_asked_of_cuda_for(stream)
+      grew = nil
+      a = Cumo::SFloat.new(BYTES / 4)
+      on_stream(stream) do
+        before = MemoryPool.total_bytes
+        a.allocate
+        grew = MemoryPool.total_bytes - before
+      end
+      a.free
+      grew
+    end
+
+    # One thread spins for a while and then writes the whole array, so that
+    # the write is still to come when the lines below run. How long it spins
+    # only decides whether the old code would be caught, not what is asserted.
+    def write_later(array, value)
+      spin = Cumo::CUDA::ElementwiseKernel.new(
+        "float32 v, uint64 cycles, uint64 len", "raw float32 z",
+        "unsigned long long t0 = clock64(); unsigned long long t = t0;" \
+        "while (t - t0 < cycles) { t = clock64(); }" \
+        "for (unsigned long long k = 0; k < len; ++k) { z[k] = v; }",
+        "stream_test_spin_then_fill"
+      )
+      spin.call(value, 1 << 28, array.size, array, size: 1)
+    end
+
+    # Not to the stream that takes its address, which is the whole point, but
+    # to whichever one asks next.
+    test "a chunk of a destroyed stream goes to the stream that asks next" do
+      on_a_fresh_stream do |handle|
+        chunk_in_the_arena_of(handle)
+        Runtime.cudaStreamDestroy(handle)
+        # A wait that began after it was freed has come back, so nothing can
+        # be writing it. Asked for here rather than left to whatever ran
+        # before this test.
+        Runtime.cudaDeviceSynchronize
+        assert_equal(0, bytes_asked_of_cuda_for(0))
+      end
+    end
+
+    # The stream a chunk was allocated on is not the only one that can be
+    # writing it, so a destroy says nothing about what is still to come.
+    test "the memory of a destroyed stream is not handed out while a write to it is still queued" do
+      on_a_fresh_stream do |handle|
+        a = Cumo::SFloat.new(BYTES / 4)
+        on_stream(handle) { a.allocate }
+        write_later(a, 7.0) # on the null stream, which handle is not ordered with
+        a.free
+        Runtime.cudaStreamDestroy(handle)
+        elsewhere = Stream.new(non_blocking: true)
+        begin
+          # No wait that covers the queued write has come back, so the chunk
+          # is not handed over whether that write has landed or not.
+          assert_equal(BYTES, bytes_asked_of_cuda_for(elsewhere.handle))
+          # that one's own chunk out of the way, so that the next question is
+          # about the one which was retired
+          MemoryPool.free_all_blocks(elsewhere.handle)
+          Runtime.cudaDeviceSynchronize
+          assert_equal(0, bytes_asked_of_cuda_for(elsewhere.handle))
+        ensure
+          elsewhere.destroy
+        end
+      end
+    end
+
+    test "the destroy keeps the memory of the stream, and free_all_blocks hands it back" do
+      on_a_fresh_stream do |handle|
+        chunk_in_the_arena_of(handle)
+        held = MemoryPool.total_bytes
+        Runtime.cudaStreamDestroy(handle)
+        assert_equal(held, MemoryPool.total_bytes)
+        # no longer in the arena of the handle
+        MemoryPool.free_all_blocks(handle)
+        assert_equal(held, MemoryPool.total_bytes)
+        MemoryPool.free_all_blocks
+        assert_operator(held - MemoryPool.total_bytes, :>=, BYTES)
+      end
+    end
+
+    # Before the arenas of destroyed streams were kept apart, the next stream
+    # on the same address took over the arena, which is what kept this loop
+    # from growing. Keeping them apart has to hand the memory back some other
+    # way, or every stream a program destroys costs what it had cached.
+    test "a loop of streams that are used and destroyed does not grow the pool" do
+      pool = MemoryPool.enable
+      GC.start
+      MemoryPool.free_all_blocks
+      base = MemoryPool.total_bytes
+      16.times do
+        stream = Stream.new(non_blocking: true)
+        stream.with { Cumo::SFloat.new(BYTES / 4).seq.sum }
+        stream.destroy
+        GC.start # so that the arrays of this round are free for the next one
+      end
+      assert_operator(MemoryPool.total_bytes - base, :<, BYTES * 4)
+    ensure
+      MemoryPool.disable unless pool
+    end
   end
 end

@@ -6,6 +6,7 @@
 #include "cumo/cuda/memory_pool.h"
 #include "cumo/cuda/runtime.h"
 
+#include <atomic>
 #include <cstdio>
 
 #if defined(__cplusplus)
@@ -17,6 +18,9 @@ extern "C" {
 
 static cumo::internal::MemoryPool pool{};
 static bool memory_pool_enabled;
+// Whether any stream has been destroyed while the pool held something for it,
+// which is what the wait of a whole device has to answer for.
+static std::atomic<bool> pool_has_retired{false};
 
 VALUE cumo_cuda_eOutOfMemoryError;
 
@@ -104,7 +108,7 @@ runtime_free(char *ptr)
     // releases memory the pool still hands out, and fails outright for a chunk
     // which is not at the head of its buffer.
     try {
-        if (pool.Free(reinterpret_cast<intptr_t>(ptr))) {
+        if (pool.Free(reinterpret_cast<intptr_t>(ptr), cumo_cuda_launch_epoch_now())) {
             return cudaSuccess;
         }
     } catch (const cumo::internal::CUDARuntimeError& e) {
@@ -134,6 +138,53 @@ cumo_cuda_runtime_free_no_raise(char *ptr)
     }
     std::fprintf(stderr, "cumo: failed to free device memory: %s (error=%d)\n",
                  cudaGetErrorString(status), static_cast<int>(status));
+}
+
+void
+cumo_cuda_memory_pool_retire_stream(cudaStream_t stream_ptr)
+{
+    // Nothing may reach the C caller, which has no handler, so an escaping
+    // exception would be std::terminate. Only the bookkeeping is done here,
+    // with no CUDA call to fail, which leaves running out of memory. The
+    // chunks of the stream then stay in the arena of its handle, which is what
+    // this was to prevent, so it is said rather than passed over.
+    try {
+        pool.RetireStream(stream_ptr, cumo_cuda_launch_epoch_now());
+        pool_has_retired.store(true, std::memory_order_relaxed);
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "cumo: failed to retire the memory of a stream: %s\n", e.what());
+    } catch (...) {
+        std::fprintf(stderr, "cumo: failed to retire the memory of a stream\n");
+    }
+}
+
+void
+cumo_cuda_memory_pool_device_waited(size_t writes)
+{
+    // Nothing is retired in the usual run, and this is called from every
+    // whole-device wait, among them the host read of a busy stream.
+    if (!pool_has_retired.load(std::memory_order_relaxed)) {
+        return;
+    }
+    // Reached from a path that reports by a status and from one that may be
+    // unwinding, so nothing may be raised or thrown out of here.
+    try {
+        pool.DeviceWaited(writes);
+    } catch (...) {
+        // Only costs the reuse of what the pool keeps for a destroyed stream.
+    }
+}
+
+void
+cumo_cuda_memory_pool_free_retired_blocks(void)
+{
+    try {
+        pool.FreeRetiredBlocks();
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "cumo: failed to free the memory of the destroyed streams: %s\n", e.what());
+    } catch (...) {
+        std::fprintf(stderr, "cumo: failed to free the memory of the destroyed streams\n");
+    }
 }
 
 /*
@@ -175,7 +226,8 @@ rb_memory_pool_enabled_p(VALUE self)
 
 /*
   Free all **non-split** free chunks of the current device, in all its arenas
-  or in the arena of one stream.
+  or in the arena of one stream. Without a stream, it visits what the pool kept
+  for the streams that have been destroyed as well.
 
   @overload free_all_blocks
   @overload free_all_blocks(stream)
@@ -205,7 +257,23 @@ rb_memory_pool_free_all_blocks(int argc, VALUE* argv, VALUE self)
 }
 
 /*
-  Count the total number of free blocks.
+  Free what the pool keeps for the streams that have been destroyed, bar the
+  chunks of a buffer that is still partly in use.
+
+  @return [nil]
+  @private
+ */
+static VALUE
+rb_memory_pool_free_retired_blocks(VALUE self)
+{
+    cumo_cuda_memory_pool_free_retired_blocks();
+    return Qnil;
+}
+
+/*
+  Count the total number of free blocks. It counts what the pool keeps for the
+  streams that have been destroyed as well, which no stream can be handed
+  before a wait for the whole device has come back.
 
   @return [Integer] The total number of free blocks.
  */
@@ -233,7 +301,9 @@ rb_memory_pool_used_bytes(VALUE self)
 }
 
 /*
-  Get the total number of bytes acquired but not used in the pool.
+  Get the total number of bytes acquired but not used in the pool. It counts
+  what the pool keeps for the streams that have been destroyed as well, which
+  no stream can be handed before a wait for the whole device has come back.
 
   @return [Integer] The total number of bytes acquired but not used in the pool.
  */
@@ -248,10 +318,11 @@ rb_memory_pool_free_bytes(VALUE self)
 
   It counts the free blocks the pool keeps as well as the ones handed out, so
   it tells how much the program took rather than how much is alive. It falls
-  when free blocks go back to CUDA. free_all_blocks does that, as the
-  finalizer of a collected Stream does for that stream, and so does an
-  allocation that runs out of memory. It counts the pool of the current
-  device.
+  when free blocks go back to CUDA, which free_all_blocks and Stream#destroy
+  do, and so does an allocation that runs out of memory. The destroy of a raw
+  handle does not: the pool keeps what it held for the stream, for an
+  allocation to take once nothing can be writing it. It counts the pool of the
+  current device.
 
   @return [Integer] The total number of bytes acquired in the pool.
  */
@@ -287,6 +358,7 @@ Init_cumo_cuda_memory_pool()
     rb_define_singleton_method(mMemoryPool, "disable", RUBY_METHOD_FUNC(rb_memory_pool_disable), 0);
     rb_define_singleton_method(mMemoryPool, "enabled?", RUBY_METHOD_FUNC(rb_memory_pool_enabled_p), 0);
     rb_define_singleton_method(mMemoryPool, "free_all_blocks", RUBY_METHOD_FUNC(rb_memory_pool_free_all_blocks), -1);
+    rb_define_singleton_method(mMemoryPool, "free_retired_blocks", RUBY_METHOD_FUNC(rb_memory_pool_free_retired_blocks), 0);
     rb_define_singleton_method(mMemoryPool, "n_free_blocks", RUBY_METHOD_FUNC(rb_memory_pool_n_free_blocks), 0);
     rb_define_singleton_method(mMemoryPool, "used_bytes", RUBY_METHOD_FUNC(rb_memory_pool_used_bytes), 0);
     rb_define_singleton_method(mMemoryPool, "free_bytes", RUBY_METHOD_FUNC(rb_memory_pool_free_bytes), 0);

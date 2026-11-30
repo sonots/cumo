@@ -3,6 +3,7 @@
 
 #include "cumo/narray.h"
 #include "cumo/atomic.h"
+#include "cumo/cuda/memory_pool.h"
 #include <pthread.h>
 #include <cuda_runtime.h>
 
@@ -78,17 +79,6 @@ cumo_cuda_runtime_check_status(cudaError_t status)
 
 void cumo_cuda_runtime_return_scratch(char *ptr, int wait_for_stream, cudaError_t *status);
 
-// The counts move before the wait, not after it. A view that records the
-// count while another thread is already waiting then waits itself, where
-// recording the count the wait left behind would have let it skip a wait
-// that never covered its fill.
-static inline void
-cumo_cuda_runtime_device_synchronize(void)
-{
-    cumo_atomic_size_fetch_add(&cumo_cuda_sync_epoch, 1);
-    cumo_cuda_runtime_check_status(cudaDeviceSynchronize());
-}
-
 static inline size_t
 cumo_cuda_sync_epoch_now(void)
 {
@@ -99,6 +89,22 @@ static inline size_t
 cumo_cuda_launch_epoch_now(void)
 {
     return cumo_atomic_size_load(&cumo_cuda_launch_epoch);
+}
+
+// The counts move before the wait, not after it. A view that records the
+// count while another thread is already waiting then waits itself, where
+// recording the count the wait left behind would have let it skip a wait
+// that never covered its fill.
+static inline void
+cumo_cuda_runtime_device_synchronize(void)
+{
+    // Read before the wait: what the wait answers for is what had been queued
+    // when it began.
+    size_t writes = cumo_cuda_launch_epoch_now();
+
+    cumo_atomic_size_fetch_add(&cumo_cuda_sync_epoch, 1);
+    cumo_cuda_runtime_check_status(cudaDeviceSynchronize());
+    cumo_cuda_memory_pool_device_waited(writes);
 }
 
 // Asking costs less than half of waiting, and there is nothing to wait for
@@ -152,9 +158,12 @@ cumo_cuda_runtime_memcpy_to_pinned(void *dst, const void *src, size_t bytes)
     // The one read above throughout: another Ractor can let the stream go
     // while this runs, and a wait put in for it belongs with the copy.
     if (stream != 0 && !cumo_cuda_runtime_streams_idle_on(stream)) {
+        size_t writes = cumo_cuda_launch_epoch_now();
+
         cumo_atomic_size_fetch_add(&cumo_cuda_sync_epoch, 1);
         status = cudaDeviceSynchronize();
         if (status != cudaSuccess) { return status; }
+        cumo_cuda_memory_pool_device_waited(writes);
     }
     status = cudaMemcpyAsync(dst, src, bytes, cudaMemcpyDeviceToHost, stream);
     if (status != cudaSuccess) { return status; }

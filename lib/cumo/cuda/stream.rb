@@ -32,8 +32,11 @@ module Cumo::CUDA
     def self.finalizer(ptr)
       proc do
         unless LIVE[ptr]
-          MemoryPool.free_all_blocks(ptr) rescue nil
           Runtime.cudaStreamDestroy(ptr) rescue nil
+          # Handing it back is what waits, and a program that works on the null
+          # stream alone never waits for the device: without this the memory of
+          # a stream nobody destroyed would be neither reusable nor returnable.
+          MemoryPool.free_retired_blocks rescue nil
         end
       end
     end
@@ -112,14 +115,35 @@ module Cumo::CUDA
       self
     end
 
-    # Waits for the stream, destroys it, and hands back the memory the pool
-    # holds for it. The null stream is left as it is. A stream that is current
-    # in a thread is refused, and stays usable.
+    # Destroys the stream, waits for the device and hands back the memory the
+    # pool held for the stream. The wait is for the whole device because any
+    # stream can have queued a write to that memory, and what is handed back is
+    # the free buffers of it: what a buffer still partly in use holds waits for
+    # the rest of it. The null stream is left as it is. A stream that is
+    # current in a thread of this Ractor is refused, and stays usable.
     def destroy
       return if @ptr.nil? || null?
-      Runtime.cudaStreamSynchronize(@ptr)
-      Runtime.cudaStreamDestroy(@ptr)
-      MemoryPool.free_all_blocks(@ptr)
+      ptr = @ptr
+      begin
+        Runtime.cudaStreamDestroy(ptr)
+      rescue Cumo::CUDA::RuntimeError
+        # The handle is out of the live set whatever CUDA answered, so this
+        # object may not name it again: the driver hands the address out
+        # again, and destroying it then would take another stream down. An
+        # ArgumentError leaves the stream as it was, and is refused for one
+        # that is still ours.
+        forget
+        raise
+      end
+      forget
+      Runtime.cudaDeviceSynchronize
+      MemoryPool.free_retired_blocks
+    end
+
+    private
+
+    # Lets go of the handle, which is no longer this object's to destroy.
+    def forget
       ObjectSpace.undefine_finalizer(self)
       LIVE.delete(@ptr) if LIVE.respond_to?(:delete)
       @ptr = nil
