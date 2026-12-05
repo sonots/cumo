@@ -438,6 +438,10 @@ cumo_na_initialize(VALUE self, VALUE args)
     old_byte_size = cumo_na_data_byte_size(self);
 
     cumo_na_setup(self, ndim, shape);
+    // A number this array was told to hold belonged to the shape it had.
+    if (!NIL_P(rb_attr_get(self, cumo_id_pending_scalar))) {
+        rb_ivar_set(self, cumo_id_pending_scalar, Qnil);
+    }
     if (old_ptr != NULL) {
         CUMO_NA_DATA_PTR(na) = NULL;
         cumo_na_free_data_ptr(self, old_ptr, old_byte_size);
@@ -493,26 +497,12 @@ cumo_na_initialize_copy(VALUE self, VALUE orig)
     size_t old_byte_size;
     VALUE src;
 
-    // Copying an array onto itself has nothing to do, and the shape the setup
-    // below reads is the one it lets go of first.
-    if (self == orig) {
-        return self;
-    }
-    CumoGetNArray(self,na_self);
-    // The source can be a view of this very buffer, which is let go of below
-    // before the store reads it. Copied here, before anything is checked,
-    // because taking a copy runs Ruby of its own. The byte order and the
-    // major still come from what the caller handed over: a copy is laid out
-    // the way a new array is, so it does not carry them.
-    src = orig;
-    if (CumoIsNArray(orig) && cumo_na_data_holder(orig) == na_self) {
-        src = cumo_na_copy(orig);
-    }
     // Taking a shape lets go of what is held now, which is a write by any
     // other name.
     if (OBJ_FROZEN(self)) {
         rb_raise(rb_eRuntimeError, "cannot write to frozen NArray.");
     }
+    CumoGetNArray(self,na_self);
     // A view reads through strides laid out for the shape it has, and the
     // store below goes by the new one, so it writes past them. initialize
     // refuses this; this function did not. dup and clone are unaffected: they
@@ -525,21 +515,60 @@ cumo_na_initialize_copy(VALUE self, VALUE orig)
     if (cumo_na_locked_p(self)) {
         rb_raise(rb_eRuntimeError,"cannot reinitialize an NArray in use by an operation");
     }
+    // Nothing to do, and the shape read below would be the one the setup lets
+    // go of first. Answered after the refusals above, which an array copied
+    // onto itself has earned the same as any other.
+    if (self == orig) {
+        return self;
+    }
+
+    src = orig;
+    old_ptr = CUMO_NA_DATA_PTR(na_self);
+    if (old_ptr != NULL && CumoIsNArray(orig)) {
+        // Everything the source has to say is read here, while the buffer it
+        // may be reading is still there: it can be a view of that buffer, or
+        // an RObject array whose elements read one. Taking a copy is Ruby
+        // itself, so what it answers is looked at, and what it may have done
+        // to this array is asked again.
+        if (rb_obj_class(orig) == rb_obj_class(self)) {
+            src = cumo_na_copy(orig);
+        } else {
+            src = rb_funcall(rb_obj_class(self), cumo_id_cast, 1, orig);
+        }
+        if (!CumoIsNArray(src) || rb_obj_class(src) != rb_obj_class(self) ||
+                cumo_na_data_holder(src) == na_self) {
+            rb_raise(rb_eRuntimeError,
+                     "copy answered something other than an array of its own");
+        }
+        if (OBJ_FROZEN(self)) {
+            rb_raise(rb_eRuntimeError, "cannot write to frozen NArray.");
+        }
+        if (cumo_na_locked_p(self)) {
+            rb_raise(rb_eRuntimeError,"cannot reinitialize an NArray in use by an operation");
+        }
+        // The same Ruby is free to have let this buffer go itself.
+        old_ptr = CUMO_NA_DATA_PTR(na_self);
+    }
     CumoGetNArray(src,na);
 
     // The buffer here was sized for the shape being replaced, and the store
     // below writes by the new one: letting it go is what makes the store take
     // one that fits. Measured before the new shape is accepted, and let go
     // after, as initialize does. No Ruby runs between the two.
-    old_ptr = CUMO_NA_DATA_PTR(na_self);
     old_byte_size = cumo_na_data_byte_size(self);
 
     cumo_na_setup(self,CUMO_NA_NDIM(na),CUMO_NA_SHAPE(na));
+    // A number this array was told to hold belonged to the shape it had.
+    if (!NIL_P(rb_attr_get(self, cumo_id_pending_scalar))) {
+        rb_ivar_set(self, cumo_id_pending_scalar, Qnil);
+    }
     if (old_ptr != NULL) {
         CUMO_NA_DATA_PTR(na_self) = NULL;
         cumo_na_free_data_ptr(self, old_ptr, old_byte_size);
     }
     cumo_na_store(self,src);
+    // From what the caller handed over: a copy of it is laid out the way a new
+    // array is, so it carries neither the byte order nor the major.
     cumo_na_copy_flags(orig,self);
     return self;
 }

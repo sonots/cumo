@@ -3951,11 +3951,12 @@ class NArrayTest < Test::Unit::TestCase
   # runs allocate.
   test "to_binary refuses an array its own allocate left without data" do
     assert_child_raises("allocate left the NArray without data", <<~RUBY)
+      # A number cast lazily is what reaches allocate on a read at all: an
+      # array with neither a buffer nor a number to put in one is refused
+      # before that.
       x = Cumo::DFloat.cast(1.0)
-      x.send(:initialize, 4)
-      v = x[1..2]
       def x.allocate; self; end
-      v.to_a
+      x.to_a
     RUBY
   end
 
@@ -9611,6 +9612,65 @@ class NArrayTest < Test::Unit::TestCase
             e.class.to_s
           end
         },
+        # The source is read into an array of its own while the buffer it may
+        # be reading is still there: here its elements read views of the
+        # receiver, which the free would have taken away.
+        "robject source" => lambda {
+          box = Struct.new(:v) { def to_f = v.to_f }
+          a = Cumo::DFloat[10.0, 20.0, 30.0, 40.0]
+          a.send(:initialize_copy,
+                 Cumo::RObject.cast([box.new(a[3..3]), box.new(a[2..2]),
+                                     box.new(a[1..1]), box.new(a[0..0])]))
+          a.to_a
+        },
+        # copy is a Ruby method on Bit, so what it answers is looked at.
+        "bit copy answers self" => lambda {
+          a = Cumo::Bit.new(2, 3, 4).fill(1)
+          v = a[0..0, true, true]
+          v.define_singleton_method(:copy) { a }
+          got = begin
+            a.send(:initialize_copy, v)
+            "allowed"
+          rescue StandardError => e
+            e.class.to_s
+          end
+          [got, a.shape]
+        },
+        # A source that cannot be read leaves the receiver as it was.
+        "source cannot be read" => lambda {
+          a = Cumo::DFloat[1.0, 2.0]
+          got = begin
+            a.send(:initialize_copy, Cumo::DFloat.new(4))
+            "allowed"
+          rescue StandardError => e
+            e.class.to_s
+          end
+          [got, a.shape, a.to_a]
+        },
+        # The number a 0-dimensional cast was told to hold belonged to the
+        # shape it had.
+        "pending scalar" => lambda {
+          s = Cumo::DFloat.cast(5)
+          s.send(:initialize_copy, Cumo::DFloat[])
+          s.inspect.split("#").last
+        },
+        # Copying an array onto itself does not skip what the refusals answer.
+        "self when refused" => lambda {
+          a = Cumo::DFloat[1.0, 2.0].freeze
+          v = Cumo::DFloat[1.0, 2.0][0..0]
+          [(begin
+              a.send(:initialize_copy, a)
+              "allowed"
+            rescue StandardError => e
+              e.class.to_s
+            end),
+           (begin
+              v.send(:initialize_copy, v)
+              "allowed"
+            rescue StandardError => e
+              e.class.to_s
+            end)]
+        },
         # What calls initialize_copy for a living.
         "dup and clone" => lambda {
           a = Cumo::DFloat.new(2, 3).seq
@@ -9650,6 +9710,11 @@ class NArrayTest < Test::Unit::TestCase
       "other view=[2.0, 3.0, 4.0, 5.0]",
       "into a view=ArgumentError",
       "number source=TypeError",
+      "robject source=[40.0, 30.0, 20.0, 10.0]",
+      "bit copy answers self=[\"RuntimeError\", [2, 3, 4]]",
+      "source cannot be read=[\"RuntimeError\", [2], [1.0, 2.0]]",
+      "pending scalar=shape=[0](empty)",
+      "self when refused=[\"RuntimeError\", \"ArgumentError\"]",
       "dup and clone=[true, true, true, true, true, true]"
     ]
     assert_equal(want.join(","), reader.value)
