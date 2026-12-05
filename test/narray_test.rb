@@ -9301,6 +9301,28 @@ class NArrayTest < Test::Unit::TestCase
           wreck(:free, rows[0])
           [dst.to_a, rows[1].free]
         },
+        # A view has no buffer of its own to size again, which initialize
+        # says and this did not: the store went past what its strides cover.
+        "viewcopy" => lambda {
+          a = Cumo::RObject.cast(Array.new(8, 1))
+          v = a[2..5]
+          wreck(:initcopy, v)
+          [v.to_a, a.to_a.size, v.dup.to_a.size]
+        },
+        # An operation left suspended inside a Fiber never runs its ensure, so
+        # its hold stands and the array it was walking refuses to be rebuilt
+        # for the rest of its life. The GC still collects it. Giving that hold
+        # back instead costs an object for every loop, which is where this
+        # library's own measurements already put the GC in the way.
+        "fiber/abandoned" => lambda {
+          a = Cumo::RObject.cast(Array.new(N, 1))
+          e = Enumerator.new { |y| a.each { |x| y << x } }
+          e.next
+          e = nil
+          GC.start
+          wreck(:free, a)
+          a.to_a.first
+        },
         "other/free" => lambda {
           a = Cumo::RObject.cast(Array.new(N, 1))
           b = Cumo::RObject.cast(Array.new(N, 2))
@@ -9360,6 +9382,8 @@ class NArrayTest < Test::Unit::TestCase
       "threads/free=RuntimeError/1",
       "initcopy/free=RuntimeError/8",
       "subnarray/after=allowed/[[[1, 2], [3, 4]], true]",
+      "viewcopy=ArgumentError/[[1, 1, 1, 1], 8, 4]",
+      "fiber/abandoned=RuntimeError/1",
       "other/free=allowed/1",
       "after/free=allowed/false"
     ]

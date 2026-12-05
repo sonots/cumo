@@ -223,7 +223,7 @@ typedef struct {
     // How many loops are holding pointers into the buffer, counted on the
     // array that owns it. A count and not a flag: loops nest, and two threads
     // can walk the same array, so the one that ends first has to leave the
-    // hold of the others standing. See cumo_na_take_lock.
+    // hold of the others standing. See cumo_na_lock.
     unsigned int lock;
     size_t   size;          // # of total elements
     size_t  *shape;         // # of elements for each dimension

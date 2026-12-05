@@ -525,7 +525,7 @@ ndloop_release(VALUE vlp)
     for (j=0; j < lp->narg; j++) {
         v = lp->xargs[j].lock;
         if (!NIL_P(v)) {
-            cumo_na_release_lock(v);
+            cumo_na_unlock(v);
         }
     }
     for (j=0; j<lp->narg; j++) {
@@ -570,11 +570,11 @@ ndloop_lock_arg(cumo_na_md_loop_t *lp, int j, VALUE vna)
     // One argument walks a row at a time in loop_store_subnarray, so what the
     // slot held is done with.
     if (!NIL_P(held)) {
-        cumo_na_release_lock(held);
+        cumo_na_unlock(held);
         lp->xargs[j].lock = Qnil;
     }
     if (CumoIsNArray(vna)) {
-        cumo_na_take_lock(vna);
+        cumo_na_lock(vna);
         lp->xargs[j].lock = vna;
     }
 }
@@ -2581,7 +2581,6 @@ loop_store_subnarray(cumo_ndfunc_t *nf, cumo_na_md_loop_t *lp, int i0, size_t *c
     if (rb_obj_class(a) != a_type) {
         a = rb_funcall(a_type, cumo_id_cast, 1, a);
     }
-    lp->sub_narray = a;
     CumoGetNArray(a,na);
     if (na->ndim != nd-i0+1) {
         rb_raise(cumo_na_eShapeError, "mismatched dimension of sub-narray: "
@@ -2598,6 +2597,7 @@ loop_store_subnarray(cumo_ndfunc_t *nf, cumo_na_md_loop_t *lp, int i0, size_t *c
         LITER(lp,i,1).idx = NULL;
     }
     ndloop_set_stepidx(lp, 1, a, dim_map, CUMO_NDL_READ);
+    lp->sub_narray = a;
     LITER(lp,i0,1).pos = LITER(lp,0,1).pos;
     LARG(lp,1).shape = &lp->sub_narray_len;
 

@@ -54,8 +54,9 @@ VALUE cumo_na_upcast(VALUE type1, VALUE type2);
 
 // The lock says a loop is holding raw pointers into the buffer of the array
 // that owns it, so the buffer cannot be let go until the loop is done.
-void cumo_na_take_lock(VALUE);
-void cumo_na_release_lock(VALUE); // gives back one hold, not all of them
+int cumo_na_locked_p(VALUE);
+void cumo_na_lock(VALUE);
+void cumo_na_unlock(VALUE); // gives back one hold, not all of them
 
 // used in reduce methods. The axes a [:sum, true] view marks live on the
 // receiver and are read from naryv[0] only, so call this before handing the

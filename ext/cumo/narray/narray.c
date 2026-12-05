@@ -401,7 +401,7 @@ cumo_na_initialize(VALUE self, VALUE args)
     // element, and the elements of an RObject array run Ruby. Giving the array
     // another shape here lets that buffer go while the loop is still walking
     // it.
-    if (na->lock > 0) {
+    if (cumo_na_locked_p(self)) {
         rb_raise(rb_eRuntimeError,"cannot reinitialize an NArray in use by an operation");
     }
 
@@ -480,10 +480,17 @@ cumo_na_initialize_copy(VALUE self, VALUE orig)
     cumo_narray_t *na;
     cumo_narray_t *na_self;
 
+    // A view reads through strides laid out for the shape it has, and the
+    // store below goes by the new one, so it writes past them. initialize
+    // refuses this; this function did not. dup and clone are unaffected: they
+    // allocate an array that holds its own data.
+    CumoGetNArray(self,na_self);
+    if (CUMO_NA_TYPE(na_self) != CUMO_NARRAY_DATA_T) {
+        rb_raise(rb_eArgError,"cannot reinitialize a view");
+    }
     // The same as reinitializing: the shape a loop is walking by cannot be
     // replaced while it holds pointers laid out for the old one.
-    CumoGetNArray(self,na_self);
-    if (na_self->lock > 0) {
+    if (cumo_na_locked_p(self)) {
         rb_raise(rb_eRuntimeError,"cannot reinitialize an NArray in use by an operation");
     }
     CumoGetNArray(orig,na);
@@ -955,8 +962,19 @@ cumo_na_data_holder(VALUE self)
     }
 }
 
+// Asked of the array a buffer is about to be let go of, which can be a view:
+// the holds are counted on the array the buffer belongs to.
+int
+cumo_na_locked_p(VALUE self)
+{
+    cumo_narray_t *na;
+
+    CumoGetNArray(cumo_na_data_holder(self),na);
+    return na->lock > 0;
+}
+
 void
-cumo_na_take_lock(VALUE self)
+cumo_na_lock(VALUE self)
 {
     cumo_narray_t *na;
 
@@ -965,7 +983,7 @@ cumo_na_take_lock(VALUE self)
 }
 
 void
-cumo_na_release_lock(VALUE self)
+cumo_na_unlock(VALUE self)
 {
     cumo_narray_t *na;
 
@@ -2777,6 +2795,11 @@ cumo_na_equal(VALUE self, volatile VALUE other)
 /*
   Free data memory explicitly without waiting GC.
 
+  An operation walking this array holds its buffer, so this raises while one
+  is running, and an operation left suspended inside a Fiber never ends: an
+  array it was walking refuses this for the rest of its life. The GC still
+  collects it.
+
   @return [Boolean] true if free
 */
 VALUE
@@ -2797,7 +2820,7 @@ cumo_na_free_data(VALUE self)
             }
             // The same as reinitializing: a loop holding a pointer into this
             // buffer is still walking it.
-            if (na->lock > 0) {
+            if (cumo_na_locked_p(self)) {
                 rb_raise(rb_eRuntimeError, "cannot free an NArray in use by an operation");
             }
             // Let go of the pointer first: releasing it can raise, and the
