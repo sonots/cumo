@@ -3953,10 +3953,11 @@ class NArrayTest < Test::Unit::TestCase
     assert_child_raises("allocate left the NArray without data", <<~RUBY)
       # A number cast lazily is what reaches allocate on a read at all: an
       # array with neither a buffer nor a number to put in one is refused
-      # before that.
+      # before that. Read through a view, which is the other way in.
       x = Cumo::DFloat.cast(1.0)
+      v = x.view
       def x.allocate; self; end
-      x.to_a
+      v.to_a
     RUBY
   end
 
@@ -9671,6 +9672,47 @@ class NArrayTest < Test::Unit::TestCase
               e.class.to_s
             end)]
         },
+        # A number this array was lazily given is what the source reads, and
+        # it is let go of with the shape, so the source is read first.
+        "pending scalar source" => lambda {
+          s = Cumo::DFloat.cast(5.0)
+          s.send(:initialize_copy, s.view)
+          t = Cumo::DFloat.cast(5.0)
+          t.send(:initialize_copy, t[:new])
+          [s.to_a, t.to_a]
+        },
+        # The cast of a subclass answers the class the dtype is named by, and
+        # the copy of a Bit subclass does the same.
+        "subclass" => lambda {
+          subf = Class.new(Cumo::DFloat)
+          a = subf.new(4).seq
+          a.sum
+          subb = Class.new(Cumo::Bit)
+          b = subb.new(4).fill(1)
+          [a.send(:initialize_copy, Cumo::Int32[1, 2, 3, 4]).to_a,
+           b.send(:initialize_copy, subb.new(4).fill(0)).to_a]
+        },
+        # Nothing of the receiver is touched when the source cannot be read,
+        # whether or not the receiver holds a buffer of its own.
+        "unreadable source" => lambda {
+          u = Cumo::DFloat.new(2)
+          got = begin
+            u.send(:initialize_copy, Cumo::DFloat.new(4))
+            "allowed"
+          rescue StandardError => e
+            e.class.to_s
+          end
+          ba = Cumo::Bit.new(4).fill(0)
+          bv = ba[0..1]
+          bv.define_singleton_method(:copy) { Cumo::Bit.new(64) }
+          got2 = begin
+            ba.send(:initialize_copy, bv)
+            "allowed"
+          rescue StandardError => e
+            e.class.to_s
+          end
+          [got, u.shape, got2, ba.shape, ba.to_a.uniq]
+        },
         # What calls initialize_copy for a living.
         "dup and clone" => lambda {
           a = Cumo::DFloat.new(2, 3).seq
@@ -9715,6 +9757,9 @@ class NArrayTest < Test::Unit::TestCase
       "source cannot be read=[\"RuntimeError\", [2], [1.0, 2.0]]",
       "pending scalar=shape=[0](empty)",
       "self when refused=[\"RuntimeError\", \"ArgumentError\"]",
+      "pending scalar source=[[5.0], [5.0]]",
+      "subclass=[[1.0, 2.0, 3.0, 4.0], [0, 0, 0, 0]]",
+      "unreadable source=[\"RuntimeError\", [2], \"RuntimeError\", [4], [0]]",
       "dup and clone=[true, true, true, true, true, true]"
     ]
     assert_equal(want.join(","), reader.value)

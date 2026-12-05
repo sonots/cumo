@@ -376,6 +376,16 @@ cumo_na_setup(VALUE self, int ndim, size_t *shape)
     #   	from t.rb:9:in `<main>'
 
 */
+// A number a 0-dimensional cast was told to hold belonged to the shape it had.
+// Not in cumo_na_setup, where every array ever made would pay for the lookup.
+static void
+cumo_na_drop_pending_scalar(VALUE self)
+{
+    if (!NIL_P(rb_attr_get(self, cumo_id_pending_scalar))) {
+        rb_ivar_set(self, cumo_id_pending_scalar, Qnil);
+    }
+}
+
 static VALUE
 cumo_na_initialize(VALUE self, VALUE args)
 {
@@ -438,10 +448,7 @@ cumo_na_initialize(VALUE self, VALUE args)
     old_byte_size = cumo_na_data_byte_size(self);
 
     cumo_na_setup(self, ndim, shape);
-    // A number this array was told to hold belonged to the shape it had.
-    if (!NIL_P(rb_attr_get(self, cumo_id_pending_scalar))) {
-        rb_ivar_set(self, cumo_id_pending_scalar, Qnil);
-    }
+    cumo_na_drop_pending_scalar(self);
     if (old_ptr != NULL) {
         CUMO_NA_DATA_PTR(na) = NULL;
         cumo_na_free_data_ptr(self, old_ptr, old_byte_size);
@@ -524,21 +531,31 @@ cumo_na_initialize_copy(VALUE self, VALUE orig)
 
     src = orig;
     old_ptr = CUMO_NA_DATA_PTR(na_self);
-    if (old_ptr != NULL && CumoIsNArray(orig)) {
-        // Everything the source has to say is read here, while the buffer it
-        // may be reading is still there: it can be a view of that buffer, or
-        // an RObject array whose elements read one. Taking a copy is Ruby
-        // itself, so what it answers is looked at, and what it may have done
-        // to this array is asked again.
+    // Everything the source has to say is read here, while what this array
+    // holds is still there to be read: the source can be a view of this
+    // buffer, or an RObject array whose elements read one, and a number this
+    // array was lazily given is let go of below. Taking a copy is Ruby
+    // itself, so what it answers is looked at, and what it may have done to
+    // this array is asked again.
+    if ((old_ptr != NULL || cumo_na_has_pending_scalar(self)) && CumoIsNArray(orig)) {
         if (rb_obj_class(orig) == rb_obj_class(self)) {
             src = cumo_na_copy(orig);
         } else {
             src = rb_funcall(rb_obj_class(self), cumo_id_cast, 1, orig);
         }
-        if (!CumoIsNArray(src) || rb_obj_class(src) != rb_obj_class(self) ||
-                cumo_na_data_holder(src) == na_self) {
+        // Of this array's own dtype, either way round: what answers the cast
+        // of a subclass is the class the dtype is named by. Anything else, an
+        // RObject most of all, would bring its own Ruby into the store.
+        if (!CumoIsNArray(src) ||
+                !(RTEST(rb_obj_is_kind_of(src, rb_obj_class(self))) ||
+                  RTEST(rb_obj_is_kind_of(self, rb_obj_class(src))))) {
             rb_raise(rb_eRuntimeError,
-                     "copy answered something other than an array of its own");
+                     "copying the source answered %s, which this array cannot take",
+                     rb_obj_classname(src));
+        }
+        if (cumo_na_data_holder(src) == na_self) {
+            rb_raise(rb_eRuntimeError,
+                     "copying the source answered an array of this one's own data");
         }
         if (OBJ_FROZEN(self)) {
             rb_raise(rb_eRuntimeError, "cannot write to frozen NArray.");
@@ -550,6 +567,12 @@ cumo_na_initialize_copy(VALUE self, VALUE orig)
         old_ptr = CUMO_NA_DATA_PTR(na_self);
     }
     CumoGetNArray(src,na);
+    // The store would take a buffer for this array before finding out it
+    // cannot read the source, and leave it holding one nobody has written.
+    if (CUMO_NA_SIZE(na) > 0 && cumo_na_get_pointer(src) == NULL &&
+            !cumo_na_has_pending_scalar(src)) {
+        rb_raise(rb_eRuntimeError, "cannot read unallocated NArray");
+    }
 
     // The buffer here was sized for the shape being replaced, and the store
     // below writes by the new one: letting it go is what makes the store take
@@ -558,18 +581,16 @@ cumo_na_initialize_copy(VALUE self, VALUE orig)
     old_byte_size = cumo_na_data_byte_size(self);
 
     cumo_na_setup(self,CUMO_NA_NDIM(na),CUMO_NA_SHAPE(na));
-    // A number this array was told to hold belonged to the shape it had.
-    if (!NIL_P(rb_attr_get(self, cumo_id_pending_scalar))) {
-        rb_ivar_set(self, cumo_id_pending_scalar, Qnil);
-    }
+    cumo_na_drop_pending_scalar(self);
+    // From what the caller handed over: a copy of it is laid out the way a new
+    // array is, so it carries neither the byte order nor the major. Before the
+    // store, whose allocate is Ruby and can freeze this array between the two.
+    cumo_na_copy_flags(orig,self);
     if (old_ptr != NULL) {
         CUMO_NA_DATA_PTR(na_self) = NULL;
         cumo_na_free_data_ptr(self, old_ptr, old_byte_size);
     }
     cumo_na_store(self,src);
-    // From what the caller handed over: a copy of it is laid out the way a new
-    // array is, so it carries neither the byte order nor the major.
-    cumo_na_copy_flags(orig,self);
     return self;
 }
 
