@@ -8985,26 +8985,40 @@ class NArrayTest < Test::Unit::TestCase
   # it answered was taken apart without being looked at, so a short Array
   # handed back the words beyond it as Ruby objects.
   test "divmod on RObject checks what the element answered" do
-    answers = {
+    answers = lambda do |answer|
+      Class.new do
+        define_method(:divmod) { |_other| answer }
+      end
+    end
+    to_ary = ->(answer) { Class.new { define_method(:to_ary) { answer } }.new }
+
+    refused = {
       "scalar" => 12345,
       "short" => [1],
       "empty" => [],
       "string" => "ab",
-      "long" => [1, 2, 3]
+      "nil" => nil,
+      "to_ary of one" => to_ary.call([1]),
+      "to_ary of no Array" => to_ary.call(12345)
     }
-    answers.each do |what, answer|
-      klass = Class.new do
-        define_method(:divmod) { |_other| answer }
-      end
-      a = Cumo::RObject[klass.new, klass.new]
+    refused.each do |what, answer|
+      a = Cumo::RObject[answers.call(answer).new, answers.call(answer).new]
       assert_raise(TypeError, what) { a.divmod(1) }
     end
 
-    pair = Class.new do
-      def divmod(_other) = [7, 8]
+    taken = { "pair" => [7, 8], "longer" => [7, 8, 9], "to_ary" => to_ary.call([7, 8]) }
+    taken.each do |what, answer|
+      klass = answers.call(answer)
+      q, r = Cumo::RObject[klass.new, klass.new].divmod(1)
+      assert_equal([[7, 7], [8, 8]], [q.to_a, r.to_a], what)
     end
-    q, r = Cumo::RObject[pair.new, pair.new].divmod(1)
-    assert_equal([[7, 7], [8, 8]], [q.to_a, r.to_a])
+
+    # The length is of the converted Array, and an element that answered is not
+    # the last word on the ones after it.
+    pair = answers.call([7, 8]).new
+    short = answers.call(to_ary.call([9])).new
+    assert_raise(TypeError) { Cumo::RObject[pair, short].divmod(1) }
+
     assert_equal([[2, -3], [1, 2]], Cumo::RObject[7, -7].divmod(3).map(&:to_a))
     assert_equal([[3], [Rational(1, 2)]], Cumo::RObject[Rational(7, 2)].divmod(1).map(&:to_a))
   end

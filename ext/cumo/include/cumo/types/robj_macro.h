@@ -22,14 +22,27 @@
 #define m_mul(x,y)     rb_funcall(x,'*',1,y)
 #define m_div(x,y)     rb_funcall(x,'/',1,y)
 #define m_mod(x,y)     rb_funcall(x,'%',1,y)
-// divmod is whatever the element's class defines, so the pair it is supposed
-// to answer has to be looked at before it is taken apart.
+// divmod is whatever the element's class defines, so what it answers has to be
+// looked at before it is taken apart. Ruby's own time.c takes a pair this way,
+// bar the refusal of fewer than two. The local is what holds the pair against
+// the GC while the two are read out of it.
 #define m_divmod(x,y,a,b)                                               \
-    {x = rb_funcall(x,cumo_id_divmod,1,y);                              \
-     if (!RB_TYPE_P(x, T_ARRAY) || RARRAY_LEN(x) != 2) {                \
-         rb_raise(rb_eTypeError, "divmod must return a 2-element Array");\
-     }                                                                  \
-     a = RARRAY_AREF(x,0); b = RARRAY_AREF(x,1);}
+    do {                                                                \
+        VALUE cumo_divmod_answer = rb_funcall(x,cumo_id_divmod,1,y);    \
+        VALUE cumo_divmod_pair = rb_check_array_type(cumo_divmod_answer); \
+        if (NIL_P(cumo_divmod_pair)) {                                  \
+            rb_raise(rb_eTypeError,                                     \
+                     "divmod must return a quotient and a remainder, not %s", \
+                     rb_obj_classname(cumo_divmod_answer));             \
+        }                                                               \
+        if (RARRAY_LEN(cumo_divmod_pair) < 2) {                         \
+            rb_raise(rb_eTypeError,                                     \
+                     "divmod must return a quotient and a remainder, not %ld of them", \
+                     RARRAY_LEN(cumo_divmod_pair));                     \
+        }                                                               \
+        a = RARRAY_AREF(cumo_divmod_pair,0);                            \
+        b = RARRAY_AREF(cumo_divmod_pair,1);                            \
+    } while (0)
 #define m_pow(x,y)     rb_funcall(x,cumo_id_pow,1,y)
 #define m_pow_int(x,y) rb_funcall(x,cumo_id_pow,1,y)
 
