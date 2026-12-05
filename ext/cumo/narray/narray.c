@@ -396,6 +396,13 @@ cumo_na_initialize(VALUE self, VALUE args)
     if (CUMO_NA_TYPE(na) != CUMO_NARRAY_DATA_T) {
         rb_raise(rb_eArgError,"cannot reinitialize a view");
     }
+    // A loop reads this buffer through a pointer it took before the first
+    // element, and the elements of an RObject array run Ruby. Giving the array
+    // another shape here lets that buffer go while the loop is still walking
+    // it.
+    if (CUMO_TEST_LOCK(self)) {
+        rb_raise(rb_eRuntimeError,"cannot reinitialize an NArray in use by an operation");
+    }
 
     if (RARRAY_LEN(args) == 1) {
         v = RARRAY_AREF(args,0);
@@ -922,6 +929,36 @@ cumo_na_has_pending_scalar(VALUE self)
     return !NIL_P(rb_attr_get(self, cumo_id_pending_scalar));
 }
 
+
+// The buffer belongs to the array that holds the data, so that is where the
+// lock goes: every view of it reads the same buffer.
+static VALUE
+cumo_na_data_holder(VALUE self)
+{
+    cumo_narray_t *na;
+
+    for (;;) {
+        CumoGetNArray(self,na);
+        if (CUMO_NA_TYPE(na) != CUMO_NARRAY_VIEW_T) {
+            return self;
+        }
+        self = CUMO_NA_VIEW_DATA(na);
+    }
+}
+
+int
+cumo_na_take_lock(VALUE self)
+{
+    VALUE data = cumo_na_data_holder(self);
+
+    // Loops nest, and two arguments of one loop can be the same array, so the
+    // answer is what tells the caller whether it is the one to let go.
+    if (CUMO_TEST_LOCK(data)) {
+        return 0;
+    }
+    CUMO_SET_LOCK(data);
+    return 1;
+}
 
 void
 cumo_na_release_lock(VALUE self)
@@ -2757,6 +2794,11 @@ cumo_na_free_data(VALUE self)
             // frozen array refuses, so freeing one would leave it unusable.
             if (OBJ_FROZEN(self)) {
                 rb_raise(rb_eRuntimeError, "cannot write to frozen NArray.");
+            }
+            // The same as reinitializing: a loop holding a pointer into this
+            // buffer is still walking it.
+            if (CUMO_TEST_LOCK(self)) {
+                rb_raise(rb_eRuntimeError, "cannot free an NArray in use by an operation");
             }
             // Let go of the pointer first: releasing it can raise, and the
             // array would keep a buffer the pool has taken back.

@@ -9167,6 +9167,145 @@ class NArrayTest < Test::Unit::TestCase
     assert_equal(want.join(","), reader.value)
   end
 
+  # A host loop takes a pointer into each array it walks before it reads the
+  # first element, and the elements of an RObject array are Ruby objects whose
+  # methods the loop calls. Freeing or reshaping the receiver from in there
+  # left the loop walking memory the pool had taken back. The cases below also
+  # hold the line between that and what stays allowed: another array, and the
+  # same one once the loop is over. Runs in a child process because a
+  # regression here takes the process down rather than failing a test.
+  test "an array a loop is walking cannot be freed from inside the loop" do
+    script = <<~RUBY
+      require "cumo/narray"
+
+      N = 300
+
+      # What the element's method tries: pull the buffer out from under the loop
+      # that is walking it, and keep what the attempt answered.
+      def wreck(how, target)
+        case how
+        when :free then target.free
+        when :marshal then target.marshal_load(Cumo::RObject[1].marshal_dump)
+        when :init then target.send(:initialize, [1])
+        end
+        $got ||= "allowed"
+      rescue StandardError => e
+        $got ||= e.class.to_s
+      end
+
+      def elements(meth, how, answer)
+        klass = Class.new
+        target = nil
+        klass.send(:define_method, meth) { |*| wreck(how, target); answer }
+        a = Cumo::RObject.cast(Array.new(N) { klass.new })
+        target = a
+        a
+      end
+
+      cases = {
+        "divmod/free" => -> { elements(:divmod, :free, [1, 2]).divmod(1).map { |x| x.to_a.first }.join("") },
+        "divmod/marshal" => -> { elements(:divmod, :marshal, [1, 2]).divmod(1).map { |x| x.to_a.first }.join("") },
+        "divmod/init" => -> { elements(:divmod, :init, [1, 2]).divmod(1).map { |x| x.to_a.first }.join("") },
+        "plus/free" => -> { (elements(:+, :free, 1) + 1).to_a.first },
+        "abs/free" => -> { elements(:abs, :free, 2).abs.to_a.first },
+        "sum/free" => -> { elements(:+, :free, 1).sum.to_a },
+        "inspect/free" => -> { elements(:inspect, :free, "x").inspect.include?("x") },
+        "eq/free" => -> { elements(:==, :free, true).eq(1).count_true_cpu },
+        "each/free" => lambda {
+          a = Cumo::RObject.cast(Array.new(N, 1))
+          a.each { wreck(:free, a) }
+          a.to_a.first
+        },
+        "map/free" => lambda {
+          a = Cumo::RObject.cast(Array.new(N, 1))
+          a.map { wreck(:free, a) }.to_a.size
+        },
+        "view/free" => lambda {
+          a = Cumo::RObject.cast(Array.new(N, 1))
+          a[2..5].map { wreck(:free, a) }.to_a.size
+        },
+        "nested/free" => lambda {
+          a = Cumo::RObject.cast(Array.new(N, 1))
+          a.each { a.sum; wreck(:free, a) }
+          a.to_a.first
+        },
+        "output/free" => lambda {
+          all = []
+          orig = Cumo::RObject.method(:allocate)
+          Cumo::RObject.define_singleton_method(:allocate) { (o = orig.call).tap { all << o } }
+          begin
+            a = elements(:+, :free, 1)
+            all.clear
+            klass = Class.new
+            klass.send(:define_method, :+) { |*| wreck(:free, all.last); 1 }
+            b = Cumo::RObject.cast(Array.new(N) { klass.new })
+            all.clear
+            r = b + 1
+            [r.equal?(all.last), r.to_a.first]
+          ensure
+            Cumo::RObject.singleton_class.send(:remove_method, :allocate)
+          end
+        },
+        "other/free" => lambda {
+          a = Cumo::RObject.cast(Array.new(N, 1))
+          b = Cumo::RObject.cast(Array.new(N, 2))
+          a.map { wreck(:free, b) }
+          a.to_a.first
+        },
+        "after/free" => lambda {
+          a = Cumo::RObject.cast(Array.new(N, 1))
+          a.sum
+          wreck(:free, a)
+          a.free
+        }
+      }
+      got = cases.map do |name, c|
+        $got = nil
+        begin
+          r = c.call
+          "\#{name}=\#{$got}/\#{r}"
+        rescue StandardError => e
+          "\#{name}=\#{$got}/raised \#{e.class}"
+        end
+      end
+      print got.join(",")
+    RUBY
+    lib = File.expand_path("../lib", __dir__)
+    r, w = IO.pipe
+    pid = Process.spawn(RbConfig.ruby, "-I#{lib}", "-e", script, out: w, err: File::NULL)
+    w.close
+    reader = Thread.new { r.read }
+    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 120
+    until Process.waitpid(pid, Process::WNOHANG)
+      if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+        Process.kill("KILL", pid)
+        Process.waitpid(pid)
+        reader.kill
+        flunk("the loop-and-free cases did not finish in 120 seconds")
+      end
+      sleep 0.05
+    end
+    assert { Process.last_status.success? }
+    want = [
+      "divmod/free=RuntimeError/12",
+      "divmod/marshal=RuntimeError/12",
+      "divmod/init=RuntimeError/12",
+      "plus/free=RuntimeError/1",
+      "abs/free=RuntimeError/2",
+      "sum/free=RuntimeError/[1]",
+      "inspect/free=RuntimeError/true",
+      "eq/free=RuntimeError/300",
+      "each/free=RuntimeError/1",
+      "map/free=RuntimeError/300",
+      "view/free=RuntimeError/4",
+      "nested/free=RuntimeError/1",
+      "output/free=RuntimeError/[true, 1]",
+      "other/free=allowed/1",
+      "after/free=allowed/false"
+    ]
+    assert_equal(want.join(","), reader.value)
+  end
+
   # The sizes below are the ones where the operand and the output actually
   # race. Smaller ones answer right even with the copy taken out. A race does
   # not always land the wrong way, so each runs a few rounds.

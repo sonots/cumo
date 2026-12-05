@@ -35,6 +35,10 @@ typedef struct CUMO_NA_LOOP_XARGS {
     cumo_na_buffer_copy_t *bufcp;  // copy data to buffer
     int flag;                 // CUMO_NDL_READ CUMO_NDL_WRITE
     bool free_user_iter;   // alloc LARG(lp,j).iter=lp->xargs[j].iter
+    VALUE lock;            // the array this loop took the data lock on, or Qnil.
+                           // Kept here because some loops move the arg's value
+                           // from row to row, and the lock has to go back to
+                           // the array it was taken on.
 } cumo_na_loop_xargs_t;
 
 typedef struct CUMO_NA_MD_LOOP {
@@ -439,6 +443,7 @@ ndloop_alloc(cumo_na_md_loop_t *lp, cumo_ndfunc_t *nf, VALUE args,
         lp->xargs[j].bufcp = NULL;
         lp->xargs[j].flag = (j<lp->nin) ? CUMO_NDL_READ : CUMO_NDL_WRITE;
         lp->xargs[j].free_user_iter = 0;
+        lp->xargs[j].lock = Qnil;
     }
 
     for (i=0; i<=max_nd; i++) {
@@ -518,8 +523,8 @@ ndloop_release(VALUE vlp)
     }
     ndloop_unstage_host_reads(lp);
     for (j=0; j < lp->narg; j++) {
-        v = LARG(lp,j).value;
-        if (CumoIsNArray(v)) {
+        v = lp->xargs[j].lock;
+        if (!NIL_P(v)) {
             cumo_na_release_lock(v);
         }
     }
@@ -1766,6 +1771,28 @@ ndloop_copy_aliased_args(cumo_ndfunc_t *nf, VALUE args)
     }
 }
 
+// A host loop takes a pointer into each array it walks and then runs Ruby
+// between the elements: the element of an RObject array is a Ruby object, and
+// the loop calls its methods. The lock is what stops that Ruby from letting
+// the buffer go underneath the loop. ndloop_release gives it back, including
+// when the loop is left by a raise.
+static void
+ndloop_take_locks(cumo_na_md_loop_t *lp)
+{
+    int j;
+    VALUE v;
+
+    for (j=0; j < lp->narg; j++) {
+        if (!NIL_P(lp->xargs[j].lock)) {
+            continue;
+        }
+        v = LARG(lp,j).value;
+        if (CumoIsNArray(v) && cumo_na_take_lock(v)) {
+            lp->xargs[j].lock = v;
+        }
+    }
+}
+
 static VALUE
 ndloop_run(VALUE vlp)
 {
@@ -1783,7 +1810,12 @@ ndloop_run(VALUE vlp)
 
     // setup ndloop iterator with arguments
     ndloop_init_args(nf, lp, args);
+    // Twice: the inputs hold pointers from here on, and the outputs do not
+    // exist yet. Making one runs allocate, which is a Ruby method the output's
+    // class can define.
+    ndloop_take_locks(lp);
     results = ndloop_set_output(nf, lp, args);
+    ndloop_take_locks(lp);
     //if (cumo_na_debug_flag) {
     //    printf("-- ndloop_set_output --\n");
     //    print_ndloop(lp);
