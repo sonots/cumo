@@ -9581,6 +9581,13 @@ class NArrayTest < Test::Unit::TestCase
           d.send(:initialize_copy, d[[0, 0, 1, 1, 0]])
           [c.to_a, d.to_a]
         },
+        # The byte order comes from what the caller handed over, not from the
+        # copy taken of it when it shares the buffer.
+        "flags of own view" => lambda {
+          b = Cumo::Int32[1, 2, 3, 4].swap_byte
+          b.send(:initialize_copy, b[0..3])
+          [b.byte_swapped?, b.to_host.to_a]
+        },
         "other view" => lambda {
           e = Cumo::DFloat.new(3).seq
           e.send(:initialize_copy, Cumo::DFloat.new(8).seq[2..5])
@@ -9639,6 +9646,7 @@ class NArrayTest < Test::Unit::TestCase
       "frozen=[\"RuntimeError\", [8], 28.0]",
       "self=[true, [2, 3], [[0.0, 1.0, 2.0], [3.0, 4.0, 5.0]]]",
       "own view=[[0.0, 1.0], [0.0, 0.0, 1.0, 1.0, 0.0]]",
+      "flags of own view=[true, [1, 2, 3, 4]]",
       "other view=[2.0, 3.0, 4.0, 5.0]",
       "into a view=ArgumentError",
       "number source=TypeError",

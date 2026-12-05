@@ -491,6 +491,7 @@ cumo_na_initialize_copy(VALUE self, VALUE orig)
     cumo_narray_t *na_self;
     void *old_ptr;
     size_t old_byte_size;
+    VALUE src;
 
     // Copying an array onto itself has nothing to do, and the shape the setup
     // below reads is the one it lets go of first.
@@ -500,9 +501,12 @@ cumo_na_initialize_copy(VALUE self, VALUE orig)
     CumoGetNArray(self,na_self);
     // The source can be a view of this very buffer, which is let go of below
     // before the store reads it. Copied here, before anything is checked,
-    // because taking a copy runs Ruby of its own.
+    // because taking a copy runs Ruby of its own. The byte order and the
+    // major still come from what the caller handed over: a copy is laid out
+    // the way a new array is, so it does not carry them.
+    src = orig;
     if (CumoIsNArray(orig) && cumo_na_data_holder(orig) == na_self) {
-        orig = cumo_na_copy(orig);
+        src = cumo_na_copy(orig);
     }
     // Taking a shape lets go of what is held now, which is a write by any
     // other name.
@@ -521,7 +525,7 @@ cumo_na_initialize_copy(VALUE self, VALUE orig)
     if (cumo_na_locked_p(self)) {
         rb_raise(rb_eRuntimeError,"cannot reinitialize an NArray in use by an operation");
     }
-    CumoGetNArray(orig,na);
+    CumoGetNArray(src,na);
 
     // The buffer here was sized for the shape being replaced, and the store
     // below writes by the new one: letting it go is what makes the store take
@@ -535,7 +539,7 @@ cumo_na_initialize_copy(VALUE self, VALUE orig)
         CUMO_NA_DATA_PTR(na_self) = NULL;
         cumo_na_free_data_ptr(self, old_ptr, old_byte_size);
     }
-    cumo_na_store(self,orig);
+    cumo_na_store(self,src);
     cumo_na_copy_flags(orig,self);
     return self;
 }
