@@ -9713,6 +9713,27 @@ class NArrayTest < Test::Unit::TestCase
           end
           [got, u.shape, got2, ba.shape, ba.to_a.uniq]
         },
+        # A source of another class is read first as well: converting it is
+        # what fails halfway, and the receiver is untouched when it does.
+        "other class fails" => lambda {
+          u = Cumo::DFloat.new(2)
+          got = begin
+            u.send(:initialize_copy, Cumo::RObject.cast([10.0, 20.0, "bad", 40.0]))
+            "allowed"
+          rescue StandardError => e
+            e.class.to_s
+          end
+          [got, u.shape, u.inspect.include?("(empty)")]
+        },
+        # Empty and of a class the receiver cannot take: the same answer
+        # whether or not the receiver holds a buffer.
+        "empty other class" => lambda {
+          a = Cumo::DFloat.new(2)
+          b = Cumo::DFloat[1.0, 2.0]
+          b.sum
+          [a.send(:initialize_copy, Cumo::DComplex.new(0)).shape,
+           b.send(:initialize_copy, Cumo::DComplex.new(0)).shape]
+        },
         # What calls initialize_copy for a living.
         "dup and clone" => lambda {
           a = Cumo::DFloat.new(2, 3).seq
@@ -9760,6 +9781,8 @@ class NArrayTest < Test::Unit::TestCase
       "pending scalar source=[[5.0], [5.0]]",
       "subclass=[[1.0, 2.0, 3.0, 4.0], [0, 0, 0, 0]]",
       "unreadable source=[\"RuntimeError\", [2], \"RuntimeError\", [4], [0]]",
+      "other class fails=[\"TypeError\", [2], true]",
+      "empty other class=[[0], [0]]",
       "dup and clone=[true, true, true, true, true, true]"
     ]
     assert_equal(want.join(","), reader.value)

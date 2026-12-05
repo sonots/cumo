@@ -534,10 +534,16 @@ cumo_na_initialize_copy(VALUE self, VALUE orig)
     // Everything the source has to say is read here, while what this array
     // holds is still there to be read: the source can be a view of this
     // buffer, or an RObject array whose elements read one, and a number this
-    // array was lazily given is let go of below. Taking a copy is Ruby
-    // itself, so what it answers is looked at, and what it may have done to
-    // this array is asked again.
-    if ((old_ptr != NULL || cumo_na_has_pending_scalar(self)) && CumoIsNArray(orig)) {
+    // array was lazily given is let go of below. A source of another class is
+    // read here too, since converting it is what fails halfway and would
+    // leave the shape taken and the data not. Taking a copy is Ruby itself,
+    // so what it answers is looked at, and what it may have done to this
+    // array is asked again. dup, clone and Marshal hand over an array of this
+    // one's own class and find nothing here to lose, so they read nothing
+    // twice.
+    if (CumoIsNArray(orig) &&
+            (old_ptr != NULL || cumo_na_has_pending_scalar(self) ||
+             rb_obj_class(orig) != rb_obj_class(self))) {
         if (rb_obj_class(orig) == rb_obj_class(self)) {
             src = cumo_na_copy(orig);
         } else {
