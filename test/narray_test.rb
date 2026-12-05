@@ -9323,6 +9323,25 @@ class NArrayTest < Test::Unit::TestCase
           wreck(:free, a)
           a.to_a.first
         },
+        # Refused, and then Ruby runs: the shape's own to_int can put a loop
+        # on this array, and the buffer let go below is the one it walks.
+        "reinit/after_to_int" => lambda {
+          a = Cumo::RObject.cast(Array.new(N) { |i| "s\#{i}" })
+          e = nil
+          o = Object.new
+          o.define_singleton_method(:to_int) do
+            e = Enumerator.new { |y| a.each { |x| y << x } }
+            e.next
+            3
+          end
+          $got = begin
+            a.send(:initialize, [o])
+            "allowed"
+          rescue StandardError => ex
+            ex.class.to_s
+          end
+          [a.shape, e.next]
+        },
         "other/free" => lambda {
           a = Cumo::RObject.cast(Array.new(N, 1))
           b = Cumo::RObject.cast(Array.new(N, 2))
@@ -9384,6 +9403,7 @@ class NArrayTest < Test::Unit::TestCase
       "subnarray/after=allowed/[[[1, 2], [3, 4]], true]",
       "viewcopy=ArgumentError/[[1, 1, 1, 1], 8, 4]",
       "fiber/abandoned=RuntimeError/1",
+      'reinit/after_to_int=RuntimeError/[[300], "s1"]',
       "other/free=allowed/1",
       "after/free=allowed/false"
     ]

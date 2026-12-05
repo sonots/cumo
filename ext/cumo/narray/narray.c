@@ -397,14 +397,6 @@ cumo_na_initialize(VALUE self, VALUE args)
     if (CUMO_NA_TYPE(na) != CUMO_NARRAY_DATA_T) {
         rb_raise(rb_eArgError,"cannot reinitialize a view");
     }
-    // A loop reads this buffer through a pointer it took before the first
-    // element, and the elements of an RObject array run Ruby. Giving the array
-    // another shape here lets that buffer go while the loop is still walking
-    // it.
-    if (cumo_na_locked_p(self)) {
-        rb_raise(rb_eRuntimeError,"cannot reinitialize an NArray in use by an operation");
-    }
-
     if (RARRAY_LEN(args) == 1) {
         v = RARRAY_AREF(args,0);
         if (TYPE(v) != T_ARRAY) {
@@ -420,6 +412,15 @@ cumo_na_initialize(VALUE self, VALUE args)
     shape = ALLOCA_N(size_t, ndim);
     // setup size_t shape[] from VALUE shape argument
     cumo_na_array_to_internal_shape(self, v, shape);
+
+    // A loop reads this buffer through a pointer it took before the first
+    // element, and the elements of an RObject array run Ruby. Giving the array
+    // another shape here lets that buffer go while the loop is still walking
+    // it. Asked here and not at the top of the function: the shape's own
+    // to_int is Ruby too, and it can put a loop on this array between the two.
+    if (cumo_na_locked_p(self)) {
+        rb_raise(rb_eRuntimeError,"cannot reinitialize an NArray in use by an operation");
+    }
 
     // Any buffer here was sized for the shape being replaced, and every read
     // that follows goes by the new one. Note it once the conversions above
