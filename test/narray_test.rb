@@ -9183,8 +9183,13 @@ class NArrayTest < Test::Unit::TestCase
       # What the element's method tries: pull the buffer out from under the loop
       # that is walking it, and keep what the attempt answered.
       def wreck(how, target)
+        # free answers whether it freed anything rather than raising, so what
+        # it answered is the outcome.
+        if how == :free
+          $got ||= (target.free ? "freed" : "not freed")
+          return
+        end
         case how
-        when :free then target.free
         when :marshal then target.marshal_load(Cumo::RObject[1].marshal_dump)
         when :init then target.send(:initialize, [1])
         when :initcopy then target.send(:initialize_copy, Cumo::RObject.cast(Array.new(4000, 7)))
@@ -9356,6 +9361,95 @@ class NArrayTest < Test::Unit::TestCase
           end
           [a.shape, a.to_a.first]
         },
+        # A compacting GC moves the wrapper objects of the arrays a loop
+        # walks, so what the loop keeps of them cannot be a VALUE.
+        "compaction" => lambda {
+          klass = Class.new
+          klass.send(:define_method, :+) do |*|
+            GC.verify_compaction_references(expand_heap: true, toward: :empty)
+            1
+          end
+          a = Cumo::RObject.cast([klass.new, 2, 3, 4])
+          (a + 1).to_a
+        },
+        # reshape! keeps the buffer but rewrites the shape a loop walks by, and
+        # the loop keeps a pointer into that shape. Reached from allocate,
+        # which a loop calls to give an argument its buffer.
+        "reshape/grow" => lambda {
+          b = Cumo::DFloat.new(2)
+          b.define_singleton_method(:allocate) { super(); reshape!(1, 1, 2) }
+          $got = begin
+            b.fill(1.0)
+            "allowed"
+          rescue StandardError => ex
+            ex.class.to_s
+          end
+          b.shape
+        },
+        "reshape/shrink" => lambda {
+          a = Cumo::RObject.new(2, 3)
+          a.define_singleton_method(:allocate) { super(); reshape!(6) }
+          $got = begin
+            a.eye
+            "allowed"
+          rescue StandardError => ex
+            ex.class.to_s
+          end
+          a.shape
+        },
+        # reshape writes the shape over whatever dup answered, which is Ruby
+        # and can answer the array a loop is walking.
+        "reshape/dup" => lambda {
+          a = nil
+          klass = Class.new
+          klass.send(:define_method, :+) do |*|
+            $got ||= begin
+              a.reshape(2, 2)
+              "allowed"
+            rescue StandardError => ex
+              ex.class.to_s
+            end
+            1
+          end
+          a = Cumo::RObject.cast(Array.new(4) { klass.new })
+          a.define_singleton_method(:dup) { a }
+          [(a + 1).to_a.size, a.shape]
+        },
+        # Taking an argument's buffer runs allocate, and what allocate answers
+        # is given the shape of a new array. It can answer the very array the
+        # loop is walking, which has no buffer yet at that point.
+        "new/allocate" => lambda {
+          sub = Class.new(Cumo::DFloat)
+          x = sub.new(2)
+          first = true
+          give_x = false
+          x.define_singleton_method(:allocate) do
+            if first
+              first = false
+              give_x = true
+              sub.define_singleton_method(:allocate) { give_x ? (give_x = false; x) : super() }
+              $got = begin
+                sub.from_binary("a" * 16, [1, 1, 1, 1, 1, 1, 1, 1, 2])
+                "allowed"
+              rescue StandardError => ex
+                ex.class.to_s
+              end
+            end
+            super()
+          end
+          x.fill(1.0)
+          [x.shape, x.to_a.first]
+        },
+        # The hold on a row of a store comes back when that row is done, not
+        # when the whole store is: the next row can free it.
+        "subnarray/next_row" => lambda {
+          r0 = Cumo::DFloat[1, 2]
+          o = Object.new
+          o.define_singleton_method(:to_f) { wreck(:free, r0); 3.0 }
+          d = Cumo::DFloat.new(2, 2)
+          d.store([r0, [o, 4.0]])
+          d.to_a
+        },
         "other/free" => lambda {
           a = Cumo::RObject.cast(Array.new(N, 1))
           b = Cumo::RObject.cast(Array.new(N, 2))
@@ -9397,30 +9491,36 @@ class NArrayTest < Test::Unit::TestCase
     end
     assert { Process.last_status.success? }
     want = [
-      "divmod/free=RuntimeError/12",
+      "divmod/free=not freed/12",
       "divmod/marshal=RuntimeError/12",
       "divmod/init=RuntimeError/12",
-      "plus/free=RuntimeError/1",
-      "abs/free=RuntimeError/2",
-      "sum/free=RuntimeError/[1]",
-      "inspect/free=RuntimeError/true",
-      "eq/free=RuntimeError/300",
-      "each/free=RuntimeError/1",
-      "map/free=RuntimeError/300",
-      "view/free=RuntimeError/4",
-      "nested/free=RuntimeError/1",
-      "output/free=RuntimeError/[true, 1]",
-      "extract0/free=RuntimeError/[1]",
-      "pending/free=RuntimeError/5.0",
-      "threads/free=RuntimeError/1",
+      "plus/free=not freed/1",
+      "abs/free=not freed/2",
+      "sum/free=not freed/[1]",
+      "inspect/free=not freed/true",
+      "eq/free=not freed/300",
+      "each/free=not freed/1",
+      "map/free=not freed/300",
+      "view/free=not freed/4",
+      "nested/free=not freed/1",
+      "output/free=not freed/[true, 1]",
+      "extract0/free=not freed/[1]",
+      "pending/free=not freed/5.0",
+      "threads/free=not freed/1",
       "initcopy/free=RuntimeError/8",
-      "subnarray/after=allowed/[[[1, 2], [3, 4]], true]",
+      "subnarray/after=freed/[[[1, 2], [3, 4]], true]",
       "viewcopy=ArgumentError/[[1, 1, 1, 1], 8, 4]",
-      "fiber/abandoned=RuntimeError/1",
+      "fiber/abandoned=not freed/1",
       'reinit/after_to_int=RuntimeError/[[300], "s1"]',
       "reinit/frozen_in_to_int=RuntimeError/[[8], 1]",
-      "other/free=allowed/1",
-      "after/free=allowed/false"
+      "compaction=/[1, 3, 4, 5]",
+      "reshape/grow=RuntimeError/[2]",
+      "reshape/shrink=RuntimeError/[2, 3]",
+      "reshape/dup=RuntimeError/[4, [4]]",
+      "new/allocate=RuntimeError/[[2], 1.0]",
+      "subnarray/next_row=freed/[[1.0, 2.0], [3.0, 4.0]]",
+      "other/free=freed/1",
+      "after/free=freed/false"
     ]
     assert_equal(want.join(","), reader.value)
   end

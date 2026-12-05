@@ -3,6 +3,7 @@
 #include <assert.h>
 #include "cumo.h"
 #include "cumo/narray.h"
+#include "cumo/atomic.h"
 #include "cumo/cuda/memory_pool.h"
 #include "cumo/cuda/runtime.h"
 
@@ -454,9 +455,10 @@ cumo_na_new(VALUE klass, int ndim, size_t *shape)
     obj = rb_funcall(klass, cumo_id_allocate, 0);
     // allocate is a Ruby method and can hand back an array that already holds
     // data. Taking a shape only rewrites the size, so that one would keep a
-    // buffer laid out for the shape it had.
+    // buffer laid out for the shape it had. An array a loop is walking is
+    // refused for the same reason: the loop reads the shape it had.
     if (!CumoIsNArray(obj) || CUMO_RNARRAY_TYPE(obj) != CUMO_NARRAY_DATA_T ||
-        CUMO_NA_DATA_PTR(CUMO_RNARRAY(obj)) != NULL) {
+        CUMO_NA_DATA_PTR(CUMO_RNARRAY(obj)) != NULL || cumo_na_locked_p(obj)) {
         rb_raise(rb_eRuntimeError, "allocate did not return a new NArray");
     }
     cumo_na_setup(obj, ndim, shape);
@@ -955,8 +957,8 @@ cumo_na_has_pending_scalar(VALUE self)
 
 
 // The buffer belongs to the array that holds the data, so that is where the
-// lock goes: every view of it reads the same buffer.
-static VALUE
+// holds are counted: every view of it reads the same buffer.
+cumo_narray_t *
 cumo_na_data_holder(VALUE self)
 {
     cumo_narray_t *na;
@@ -964,40 +966,34 @@ cumo_na_data_holder(VALUE self)
     for (;;) {
         CumoGetNArray(self,na);
         if (CUMO_NA_TYPE(na) != CUMO_NARRAY_VIEW_T) {
-            return self;
+            return na;
         }
         self = CUMO_NA_VIEW_DATA(na);
     }
 }
 
-// Asked of the array a buffer is about to be let go of, which can be a view:
-// the holds are counted on the array the buffer belongs to.
+// Asked of the array whose buffer or shape is about to be replaced, which can
+// be a view: the holds are counted on the array the buffer belongs to.
 int
 cumo_na_locked_p(VALUE self)
 {
-    cumo_narray_t *na;
-
-    CumoGetNArray(cumo_na_data_holder(self),na);
-    return na->lock > 0;
+    return cumo_atomic_uint_load(&cumo_na_data_holder(self)->lock) > 0;
 }
 
 void
-cumo_na_lock(VALUE self)
+cumo_na_lock(cumo_narray_t *na)
 {
-    cumo_narray_t *na;
-
-    CumoGetNArray(cumo_na_data_holder(self),na);
-    na->lock++;
+    cumo_atomic_uint_fetch_add(&na->lock, 1);
 }
 
 void
-cumo_na_unlock(VALUE self)
+cumo_na_unlock(cumo_narray_t *na)
 {
-    cumo_narray_t *na;
-
-    CumoGetNArray(cumo_na_data_holder(self),na);
-    if (na->lock > 0) {
-        na->lock--;
+    // Taking a hold and giving it back are one to one by construction, and a
+    // hold given back twice is what takes the protection off an array another
+    // loop is still walking.
+    if (cumo_atomic_uint_fetch_sub(&na->lock, 1) == 0) {
+        rb_bug("cumo_na_unlock on an NArray no loop is holding");
     }
 }
 
@@ -2803,10 +2799,10 @@ cumo_na_equal(VALUE self, volatile VALUE other)
 /*
   Free data memory explicitly without waiting GC.
 
-  An operation walking this array holds its buffer, so this raises while one
-  is running, and an operation left suspended inside a Fiber never ends: an
-  array it was walking refuses this for the rest of its life. The GC still
-  collects it.
+  An operation walking this array holds its buffer, so this frees nothing and
+  answers false while one is running. An operation left suspended inside a
+  Fiber never ends, so an array it was walking answers false for the rest of
+  its life. The GC still collects it.
 
   @return [Boolean] true if free
 */
@@ -2826,10 +2822,12 @@ cumo_na_free_data(VALUE self)
             if (OBJ_FROZEN(self)) {
                 rb_raise(rb_eRuntimeError, "cannot write to frozen NArray.");
             }
-            // The same as reinitializing: a loop holding a pointer into this
-            // buffer is still walking it.
+            // A loop holding a pointer into this buffer is still walking it.
+            // Answered rather than raised: the array is told to let the memory
+            // go, and what a loop of its own, or one abandoned inside a Fiber,
+            // leaves behind is a hold nobody can take off.
             if (cumo_na_locked_p(self)) {
-                rb_raise(rb_eRuntimeError, "cannot free an NArray in use by an operation");
+                return Qfalse;
             }
             // Let go of the pointer first: releasing it can raise, and the
             // array would keep a buffer the pool has taken back.

@@ -35,10 +35,12 @@ typedef struct CUMO_NA_LOOP_XARGS {
     cumo_na_buffer_copy_t *bufcp;  // copy data to buffer
     int flag;                 // CUMO_NDL_READ CUMO_NDL_WRITE
     bool free_user_iter;   // alloc LARG(lp,j).iter=lp->xargs[j].iter
-    VALUE lock;            // the array this loop took the data lock on, or Qnil.
-                           // Kept here because some loops move the arg's value
-                           // from row to row, and the lock has to go back to
-                           // the array it was taken on.
+    cumo_narray_t *lock;   // what this slot's hold is on, or NULL. The struct
+                           // and not the VALUE: this buffer is not a root the
+                           // GC walks, and a compacting GC moves the wrapper.
+                           // Kept because some loops move the arg's value from
+                           // row to row, and the hold has to go back to the
+                           // array it was taken on.
 } cumo_na_loop_xargs_t;
 
 typedef struct CUMO_NA_MD_LOOP {
@@ -413,6 +415,7 @@ ndloop_alloc(cumo_na_md_loop_t *lp, cumo_ndfunc_t *nf, VALUE args,
     lp->ptr = NULL;
     lp->user.n = NULL;
     lp->hs = NULL;
+    lp->sub_narray = Qnil;
 
     ndloop_find_max_dimension(lp, nf, args);
     narg = lp->nin + nf->nout;
@@ -443,7 +446,7 @@ ndloop_alloc(cumo_na_md_loop_t *lp, cumo_ndfunc_t *nf, VALUE args,
         lp->xargs[j].bufcp = NULL;
         lp->xargs[j].flag = (j<lp->nin) ? CUMO_NDL_READ : CUMO_NDL_WRITE;
         lp->xargs[j].free_user_iter = 0;
-        lp->xargs[j].lock = Qnil;
+        lp->xargs[j].lock = NULL;
     }
 
     for (i=0; i<=max_nd; i++) {
@@ -507,6 +510,39 @@ ndloop_writes_existing(cumo_na_md_loop_t *lp)
     return 0;
 }
 
+// A host loop takes a pointer into each array it walks and then runs Ruby
+// between the elements: the element of an RObject array is a Ruby object, and
+// the loop calls its methods. The lock is what stops that Ruby from letting
+// the buffer go underneath the loop. Taken here, where an array becomes an
+// argument, because reading its pointer runs allocate, which is Ruby too.
+// ndloop_release gives the lock back, including when the loop is left by a
+// raise.
+static void
+ndloop_unlock_arg(cumo_na_md_loop_t *lp, int j)
+{
+    if (lp->xargs[j].lock != NULL) {
+        cumo_na_unlock(lp->xargs[j].lock);
+        lp->xargs[j].lock = NULL;
+    }
+}
+
+static void
+ndloop_lock_arg(cumo_na_md_loop_t *lp, int j, VALUE vna)
+{
+    cumo_narray_t *holder = CumoIsNArray(vna) ? cumo_na_data_holder(vna) : NULL;
+
+    // The same buffer as the slot already holds, or neither: a row of a store
+    // can be another view of the array the row before it came from.
+    if (lp->xargs[j].lock == holder) {
+        return;
+    }
+    ndloop_unlock_arg(lp, j);
+    if (holder != NULL) {
+        cumo_na_lock(holder);
+        lp->xargs[j].lock = holder;
+    }
+}
+
 static VALUE
 ndloop_release(VALUE vlp)
 {
@@ -523,10 +559,7 @@ ndloop_release(VALUE vlp)
     }
     ndloop_unstage_host_reads(lp);
     for (j=0; j < lp->narg; j++) {
-        v = lp->xargs[j].lock;
-        if (!NIL_P(v)) {
-            cumo_na_unlock(v);
-        }
+        ndloop_unlock_arg(lp, j);
     }
     for (j=0; j<lp->narg; j++) {
         //printf("lp->xargs[%d].bufcp=%lx\n",j,(size_t)(lp->xargs[j].bufcp));
@@ -551,35 +584,6 @@ ndloop_release(VALUE vlp)
     return Qnil;
 }
 
-
-// A host loop takes a pointer into each array it walks and then runs Ruby
-// between the elements: the element of an RObject array is a Ruby object, and
-// the loop calls its methods. The lock is what stops that Ruby from letting
-// the buffer go underneath the loop. Taken here, where an array becomes an
-// argument, because reading its pointer runs allocate, which is Ruby too.
-// ndloop_release gives the lock back, including when the loop is left by a
-// raise.
-static void
-ndloop_unlock_arg(cumo_na_md_loop_t *lp, int j)
-{
-    if (!NIL_P(lp->xargs[j].lock)) {
-        cumo_na_unlock(lp->xargs[j].lock);
-        lp->xargs[j].lock = Qnil;
-    }
-}
-
-static void
-ndloop_lock_arg(cumo_na_md_loop_t *lp, int j, VALUE vna)
-{
-    if (lp->xargs[j].lock == vna) {
-        return;
-    }
-    ndloop_unlock_arg(lp, j);
-    if (CumoIsNArray(vna)) {
-        cumo_na_lock(vna);
-        lp->xargs[j].lock = vna;
-    }
-}
 
 /*
   set lp->n[i] (shape of n-d iteration) here
@@ -2644,6 +2648,10 @@ loop_store_subnarray(cumo_ndfunc_t *nf, cumo_na_md_loop_t *lp, int i0, size_t *c
         }
     }
  loop_end:
+    // Done with this row: the hold goes back here rather than at release, so
+    // that a row already copied can be freed from inside the next one.
+    ndloop_unlock_arg(lp, 1);
+    lp->sub_narray = Qnil;
     LARG(lp,1).value = Qnil;
     LARG(lp,1).ptr = NULL;
     LARG(lp,1).shape = saved_shape;

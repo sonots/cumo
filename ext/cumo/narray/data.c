@@ -537,6 +537,18 @@ cumo_na_reshape_bang(int argc, VALUE *argv, VALUE self)
     shape = RB_ALLOCV_N(size_t, tmp, argc);
     cumo_na_check_reshape(argc, argv, self, shape);
 
+    // A loop walks by the shape and the strides it read before the first
+    // element, and keeps a pointer into the shape itself, so neither can be
+    // rewritten while it does. Asked here and not at the top of the function:
+    // the shape above is converted by Ruby, which can both start such a loop
+    // and freeze this array.
+    if (cumo_na_locked_p(self)) {
+        rb_raise(rb_eRuntimeError, "cannot reshape an NArray in use by an operation");
+    }
+    if (OBJ_FROZEN(self)) {
+        rb_raise(rb_eRuntimeError, "cannot write to frozen NArray.");
+    }
+
     CumoGetNArray(self, na);
     if (na->type == CUMO_NARRAY_VIEW_T) {
         CumoGetNArrayView(self, na2);
@@ -599,6 +611,11 @@ cumo_na_reshape(int argc, VALUE *argv, VALUE self)
     CumoGetNArray(copy, na);
     if (CUMO_NA_TYPE(na) != CUMO_NARRAY_DATA_T) {
         rb_raise(rb_eRuntimeError, "dup did not answer an array holding its own data");
+    }
+    // dup is free to answer an array a loop is walking, and the shape below is
+    // written straight over it.
+    if (cumo_na_locked_p(copy)) {
+        rb_raise(rb_eRuntimeError, "cannot reshape an NArray in use by an operation");
     }
     for (i=0, total=1; i<argc; ++i) {
         total *= shape[i];

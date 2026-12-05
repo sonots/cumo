@@ -134,6 +134,37 @@ class NArrayRactorTest < CumoTestBase
       assert_equal(result1, result2)
     end
 
+    # Every type but RObject is shareable once frozen, so loops in two Ractors
+    # reach the hold count of the same array with no lock between them. A
+    # dropped increment takes the protection off an array a loop is still
+    # walking; a dropped decrement leaves a hold nobody can take off.
+    def test_the_hold_count_survives_loops_in_four_ractors
+      a = Ractor.make_shareable(Cumo::DFloat.new(0))
+      Timeout.timeout(120) do
+        20.times do |round|
+          rs = 4.times.map { Ractor.new(a) { |x| 2000.times { x + x } } }
+          rs.each { |r| r.respond_to?(:take) ? r.take : r.value }
+          begin
+            a.__send__(:initialize_copy, a)
+          rescue StandardError => e
+            assert(!e.message.include?("in use"), "round #{round}: #{e.message}")
+          end
+        end
+      end
+    end
+
+    def test_a_live_hold_is_not_lost_to_loops_in_four_ractors
+      b = Ractor.make_shareable(Cumo::DFloat.new(4).seq)
+      enum = Enumerator.new { |y| b.each { |x| y << x } }
+      enum.next
+      Timeout.timeout(120) do
+        rs = 4.times.map { Ractor.new(b) { |x| 2000.times { x + x } } }
+        rs.each { |r| r.respond_to?(:take) ? r.take : r.value }
+      end
+      e = assert_raise(RuntimeError) { b.__send__(:initialize_copy, b) }
+      assert_match(/in use by an operation/, e.message)
+    end
+
     def random_array(dtype, n=1000)
       case dtype
       when Cumo::DFloat, Cumo::SFloat, Cumo::DComplex, Cumo::SComplex
