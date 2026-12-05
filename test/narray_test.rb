@@ -3951,9 +3951,11 @@ class NArrayTest < Test::Unit::TestCase
   # runs allocate.
   test "to_binary refuses an array its own allocate left without data" do
     assert_child_raises("allocate left the NArray without data", <<~RUBY)
+      # A number cast lazily is what reaches allocate on a read at all: an
+      # array with neither a buffer nor a number to put in one is refused
+      # before that. Read through a view, which is the other way in.
       x = Cumo::DFloat.cast(1.0)
-      x.send(:initialize, 4)
-      v = x[1..2]
+      v = x.view
       def x.allocate; self; end
       v.to_a
     RUBY
@@ -9521,6 +9523,300 @@ class NArrayTest < Test::Unit::TestCase
       "subnarray/next_row=freed/[[1.0, 2.0], [3.0, 4.0]]",
       "other/free=freed/1",
       "after/free=freed/false"
+    ]
+    assert_equal(want.join(","), reader.value)
+  end
+
+  # initialize_copy took the shape of what it copies and kept the buffer it
+  # had, so the store wrote past it: over the array allocated next to it on
+  # the device, and over the heap for RObject. A frozen receiver got the new
+  # shape before the store refused to write, and copying an array onto itself
+  # read the shape the setup had just let go of. Runs in a child process
+  # because a regression here takes the process down rather than failing a
+  # test.
+  test "initialize_copy takes a buffer for the shape it copies" do
+    script = <<~RUBY
+      require "cumo/narray"
+
+      cases = {
+        # The receiver held 8 elements and the source has 4000.
+        "grow" => lambda {
+          a = Cumo::RObject.cast(Array.new(8, 1))
+          a.send(:initialize_copy, Cumo::RObject.cast(Array.new(4000, 7)))
+          GC.start
+          [a.shape, a.to_a.uniq]
+        },
+        # The array allocated next to the receiver on the device is what the
+        # write went over.
+        "neighbour" => lambda {
+          small = Cumo::DFloat.new(2).seq
+          victim = Cumo::DFloat.new(256).fill(7)
+          victim.sum
+          small.send(:initialize_copy, Cumo::DFloat.new(65536).seq)
+          [small.shape, victim.eq(7).count_true_cpu]
+        },
+        # The store is the write a frozen array refuses, and the shape was
+        # taken before it.
+        "frozen" => lambda {
+          a = Cumo::DFloat.new(8).seq
+          a.sum
+          a.freeze
+          got = begin
+            a.send(:initialize_copy, Cumo::DFloat.new(65536).seq)
+            "allowed"
+          rescue StandardError => e
+            e.class.to_s
+          end
+          [got, a.shape, Float(a.sum)]
+        },
+        "self" => lambda {
+          b = Cumo::DFloat.new(2, 3).seq
+          r = b.send(:initialize_copy, b)
+          GC.start
+          [r.equal?(b), b.shape, b.to_a]
+        },
+        # The source reads the buffer the receiver is about to let go of.
+        "own view" => lambda {
+          c = Cumo::DFloat.new(6).seq
+          c.send(:initialize_copy, c[0..1])
+          d = Cumo::DFloat.new(2).seq
+          d.send(:initialize_copy, d[[0, 0, 1, 1, 0]])
+          [c.to_a, d.to_a]
+        },
+        # The byte order comes from what the caller handed over, not from the
+        # copy taken of it when it shares the buffer.
+        "flags of own view" => lambda {
+          b = Cumo::Int32[1, 2, 3, 4].swap_byte
+          b.send(:initialize_copy, b[0..3])
+          [b.byte_swapped?, b.to_host.to_a]
+        },
+        "other view" => lambda {
+          e = Cumo::DFloat.new(3).seq
+          e.send(:initialize_copy, Cumo::DFloat.new(8).seq[2..5])
+          e.to_a
+        },
+        "into a view" => lambda {
+          g = Cumo::DFloat.new(4).seq
+          begin
+            g[0..1].send(:initialize_copy, g)
+            "allowed"
+          rescue StandardError => e
+            e.class.to_s
+          end
+        },
+        "number source" => lambda {
+          g = Cumo::DFloat.new(4).seq
+          begin
+            g.send(:initialize_copy, 5)
+            "allowed"
+          rescue StandardError => e
+            e.class.to_s
+          end
+        },
+        # The source is read into an array of its own while the buffer it may
+        # be reading is still there: here its elements read views of the
+        # receiver, which the free would have taken away.
+        "robject source" => lambda {
+          box = Struct.new(:v) { def to_f = v.to_f }
+          a = Cumo::DFloat[10.0, 20.0, 30.0, 40.0]
+          a.send(:initialize_copy,
+                 Cumo::RObject.cast([box.new(a[3..3]), box.new(a[2..2]),
+                                     box.new(a[1..1]), box.new(a[0..0])]))
+          a.to_a
+        },
+        # copy is a Ruby method on Bit, so what it answers is looked at.
+        "bit copy answers self" => lambda {
+          a = Cumo::Bit.new(2, 3, 4).fill(1)
+          v = a[0..0, true, true]
+          v.define_singleton_method(:copy) { a }
+          got = begin
+            a.send(:initialize_copy, v)
+            "allowed"
+          rescue StandardError => e
+            e.class.to_s
+          end
+          [got, a.shape]
+        },
+        # A source that cannot be read leaves the receiver as it was.
+        "source cannot be read" => lambda {
+          a = Cumo::DFloat[1.0, 2.0]
+          got = begin
+            a.send(:initialize_copy, Cumo::DFloat.new(4))
+            "allowed"
+          rescue StandardError => e
+            e.class.to_s
+          end
+          [got, a.shape, a.to_a]
+        },
+        # The number a 0-dimensional cast was told to hold belonged to the
+        # shape it had.
+        "pending scalar" => lambda {
+          s = Cumo::DFloat.cast(5)
+          s.send(:initialize_copy, Cumo::DFloat[])
+          s.inspect.split("#").last
+        },
+        # Copying an array onto itself does not skip what the refusals answer.
+        "self when refused" => lambda {
+          a = Cumo::DFloat[1.0, 2.0].freeze
+          v = Cumo::DFloat[1.0, 2.0][0..0]
+          [(begin
+              a.send(:initialize_copy, a)
+              "allowed"
+            rescue StandardError => e
+              e.class.to_s
+            end),
+           (begin
+              v.send(:initialize_copy, v)
+              "allowed"
+            rescue StandardError => e
+              e.class.to_s
+            end)]
+        },
+        # A number this array was lazily given is what the source reads, and
+        # it is let go of with the shape, so the source is read first.
+        "pending scalar source" => lambda {
+          s = Cumo::DFloat.cast(5.0)
+          s.send(:initialize_copy, s.view)
+          t = Cumo::DFloat.cast(5.0)
+          t.send(:initialize_copy, t[:new])
+          [s.to_a, t.to_a]
+        },
+        # The cast of a subclass answers the class the dtype is named by, and
+        # the copy of a Bit subclass does the same.
+        "subclass" => lambda {
+          subf = Class.new(Cumo::DFloat)
+          a = subf.new(4).seq
+          a.sum
+          subb = Class.new(Cumo::Bit)
+          b = subb.new(4).fill(1)
+          [a.send(:initialize_copy, Cumo::Int32[1, 2, 3, 4]).to_a,
+           b.send(:initialize_copy, subb.new(4).fill(0)).to_a]
+        },
+        # Nothing of the receiver is touched when the source cannot be read,
+        # whether or not the receiver holds a buffer of its own.
+        "unreadable source" => lambda {
+          u = Cumo::DFloat.new(2)
+          got = begin
+            u.send(:initialize_copy, Cumo::DFloat.new(4))
+            "allowed"
+          rescue StandardError => e
+            e.class.to_s
+          end
+          ba = Cumo::Bit.new(4).fill(0)
+          bv = ba[0..1]
+          bv.define_singleton_method(:copy) { Cumo::Bit.new(64) }
+          got2 = begin
+            ba.send(:initialize_copy, bv)
+            "allowed"
+          rescue StandardError => e
+            e.class.to_s
+          end
+          [got, u.shape, got2, ba.shape, ba.to_a.uniq]
+        },
+        # A source of another class is read first as well: converting it is
+        # what fails halfway, and the receiver is untouched when it does.
+        "other class fails" => lambda {
+          u = Cumo::DFloat.new(2)
+          got = begin
+            u.send(:initialize_copy, Cumo::RObject.cast([10.0, 20.0, "bad", 40.0]))
+            "allowed"
+          rescue StandardError => e
+            e.class.to_s
+          end
+          [got, u.shape, u.inspect.include?("(empty)")]
+        },
+        # Empty and of a class the receiver cannot take: the same answer
+        # whether or not the receiver holds a buffer.
+        "empty other class" => lambda {
+          a = Cumo::DFloat.new(2)
+          b = Cumo::DFloat[1.0, 2.0]
+          b.sum
+          [a.send(:initialize_copy, Cumo::DComplex.new(0)).shape,
+           b.send(:initialize_copy, Cumo::DComplex.new(0)).shape]
+        },
+        # initialize lets the number go with the shape as well, and the
+        # branch that would have put it in element zero reaches a buffer
+        # nobody took when the new shape is empty.
+        "initialize drops it too" => lambda {
+          x = Cumo::DFloat.cast(1.0)
+          x.send(:initialize, 0)
+          x.allocate
+          y = Cumo::DFloat.cast(1.0)
+          y.send(:initialize, 4)
+          [x.shape, x.inspect.include?("(empty)"), y.inspect.include?("(empty)")]
+        },
+        # The cast of a subclass answers the source itself when the dtype
+        # already matches, so what is read is a copy taken here instead.
+        "subclass of the dtype" => lambda {
+          subf = Class.new(Cumo::DFloat)
+          a = subf.new(3).seq
+          a.sum
+          a.send(:initialize_copy, Cumo::DFloat[7.0, 8.0])
+          [a.instance_of?(subf), a.shape, a.to_a]
+        },
+        # allocate is Ruby and can answer an array that was lazily given a
+        # number, which is the third way a shape gets replaced.
+        "new drops it too" => lambda {
+          lazy = Cumo::DFloat.cast(1.0)
+          k = Class.new(Cumo::DFloat)
+          k.define_singleton_method(:allocate) { lazy }
+          r = k.new(0).copy
+          r.allocate
+          [r.equal?(lazy), r.shape, r.inspect.include?("(empty)")]
+        },
+        # What calls initialize_copy for a living.
+        "dup and clone" => lambda {
+          a = Cumo::DFloat.new(2, 3).seq
+          v = a[true, 0..1]
+          b = Cumo::Bit[1, 0, 1, 1]
+          r = Cumo::RObject.cast(["a", :b, 3])
+          [a.dup.to_a == a.to_a, a.clone.to_a == a.to_a, v.dup.to_a == v.to_a,
+           b.dup.to_a == b.to_a, r.dup.to_a == r.to_a,
+           Marshal.load(Marshal.dump(a)).to_a == a.to_a]
+        }
+      }
+      print cases.map { |name, c| "\#{name}=\#{c.call}" }.join(",")
+    RUBY
+    lib = File.expand_path("../lib", __dir__)
+    r, w = IO.pipe
+    pid = Process.spawn(RbConfig.ruby, "-I#{lib}", "-e", script, out: w, err: File::NULL)
+    w.close
+    reader = Thread.new { r.read }
+    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 120
+    until Process.waitpid(pid, Process::WNOHANG)
+      if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+        Process.kill("KILL", pid)
+        Process.waitpid(pid)
+        reader.kill
+        flunk("the initialize_copy cases did not finish in 120 seconds")
+      end
+      sleep 0.05
+    end
+    assert { Process.last_status.success? }
+    want = [
+      "grow=[[4000], [7]]",
+      "neighbour=[[65536], 256]",
+      "frozen=[\"RuntimeError\", [8], 28.0]",
+      "self=[true, [2, 3], [[0.0, 1.0, 2.0], [3.0, 4.0, 5.0]]]",
+      "own view=[[0.0, 1.0], [0.0, 0.0, 1.0, 1.0, 0.0]]",
+      "flags of own view=[true, [1, 2, 3, 4]]",
+      "other view=[2.0, 3.0, 4.0, 5.0]",
+      "into a view=ArgumentError",
+      "number source=TypeError",
+      "robject source=[40.0, 30.0, 20.0, 10.0]",
+      "bit copy answers self=[\"RuntimeError\", [2, 3, 4]]",
+      "source cannot be read=[\"RuntimeError\", [2], [1.0, 2.0]]",
+      "pending scalar=shape=[0](empty)",
+      "self when refused=[\"RuntimeError\", \"ArgumentError\"]",
+      "pending scalar source=[[5.0], [5.0]]",
+      "subclass=[[1.0, 2.0, 3.0, 4.0], [0, 0, 0, 0]]",
+      "unreadable source=[\"RuntimeError\", [2], \"RuntimeError\", [4], [0]]",
+      "other class fails=[\"TypeError\", [2], true]",
+      "empty other class=[[0], [0]]",
+      "initialize drops it too=[[0], true, true]",
+      "subclass of the dtype=[true, [2], [7.0, 8.0]]",
+      "new drops it too=[true, [0], true]",
+      "dup and clone=[true, true, true, true, true, true]"
     ]
     assert_equal(want.join(","), reader.value)
   end
