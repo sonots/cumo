@@ -9525,6 +9525,128 @@ class NArrayTest < Test::Unit::TestCase
     assert_equal(want.join(","), reader.value)
   end
 
+  # initialize_copy took the shape of what it copies and kept the buffer it
+  # had, so the store wrote past it: over the array allocated next to it on
+  # the device, and over the heap for RObject. A frozen receiver got the new
+  # shape before the store refused to write, and copying an array onto itself
+  # read the shape the setup had just let go of. Runs in a child process
+  # because a regression here takes the process down rather than failing a
+  # test.
+  test "initialize_copy takes a buffer for the shape it copies" do
+    script = <<~RUBY
+      require "cumo/narray"
+
+      cases = {
+        # The receiver held 8 elements and the source has 4000.
+        "grow" => lambda {
+          a = Cumo::RObject.cast(Array.new(8, 1))
+          a.send(:initialize_copy, Cumo::RObject.cast(Array.new(4000, 7)))
+          GC.start
+          [a.shape, a.to_a.uniq]
+        },
+        # The array allocated next to the receiver on the device is what the
+        # write went over.
+        "neighbour" => lambda {
+          small = Cumo::DFloat.new(2).seq
+          victim = Cumo::DFloat.new(256).fill(7)
+          victim.sum
+          small.send(:initialize_copy, Cumo::DFloat.new(65536).seq)
+          [small.shape, victim.eq(7).count_true_cpu]
+        },
+        # The store is the write a frozen array refuses, and the shape was
+        # taken before it.
+        "frozen" => lambda {
+          a = Cumo::DFloat.new(8).seq
+          a.sum
+          a.freeze
+          got = begin
+            a.send(:initialize_copy, Cumo::DFloat.new(65536).seq)
+            "allowed"
+          rescue StandardError => e
+            e.class.to_s
+          end
+          [got, a.shape, Float(a.sum)]
+        },
+        "self" => lambda {
+          b = Cumo::DFloat.new(2, 3).seq
+          r = b.send(:initialize_copy, b)
+          GC.start
+          [r.equal?(b), b.shape, b.to_a]
+        },
+        # The source reads the buffer the receiver is about to let go of.
+        "own view" => lambda {
+          c = Cumo::DFloat.new(6).seq
+          c.send(:initialize_copy, c[0..1])
+          d = Cumo::DFloat.new(2).seq
+          d.send(:initialize_copy, d[[0, 0, 1, 1, 0]])
+          [c.to_a, d.to_a]
+        },
+        "other view" => lambda {
+          e = Cumo::DFloat.new(3).seq
+          e.send(:initialize_copy, Cumo::DFloat.new(8).seq[2..5])
+          e.to_a
+        },
+        "into a view" => lambda {
+          g = Cumo::DFloat.new(4).seq
+          begin
+            g[0..1].send(:initialize_copy, g)
+            "allowed"
+          rescue StandardError => e
+            e.class.to_s
+          end
+        },
+        "number source" => lambda {
+          g = Cumo::DFloat.new(4).seq
+          begin
+            g.send(:initialize_copy, 5)
+            "allowed"
+          rescue StandardError => e
+            e.class.to_s
+          end
+        },
+        # What calls initialize_copy for a living.
+        "dup and clone" => lambda {
+          a = Cumo::DFloat.new(2, 3).seq
+          v = a[true, 0..1]
+          b = Cumo::Bit[1, 0, 1, 1]
+          r = Cumo::RObject.cast(["a", :b, 3])
+          [a.dup.to_a == a.to_a, a.clone.to_a == a.to_a, v.dup.to_a == v.to_a,
+           b.dup.to_a == b.to_a, r.dup.to_a == r.to_a,
+           Marshal.load(Marshal.dump(a)).to_a == a.to_a]
+        }
+      }
+      print cases.map { |name, c| "\#{name}=\#{c.call}" }.join(",")
+    RUBY
+    lib = File.expand_path("../lib", __dir__)
+    r, w = IO.pipe
+    pid = Process.spawn(RbConfig.ruby, "-I#{lib}", "-e", script, out: w, err: File::NULL)
+    w.close
+    reader = Thread.new { r.read }
+    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 120
+    until Process.waitpid(pid, Process::WNOHANG)
+      if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+        Process.kill("KILL", pid)
+        Process.waitpid(pid)
+        reader.kill
+        flunk("the initialize_copy cases did not finish in 120 seconds")
+      end
+      sleep 0.05
+    end
+    assert { Process.last_status.success? }
+    want = [
+      "grow=[[4000], [7]]",
+      "neighbour=[[65536], 256]",
+      "frozen=[\"RuntimeError\", [8], 28.0]",
+      "self=[true, [2, 3], [[0.0, 1.0, 2.0], [3.0, 4.0, 5.0]]]",
+      "own view=[[0.0, 1.0], [0.0, 0.0, 1.0, 1.0, 0.0]]",
+      "other view=[2.0, 3.0, 4.0, 5.0]",
+      "into a view=ArgumentError",
+      "number source=TypeError",
+      "dup and clone=[true, true, true, true, true, true]"
+    ]
+    assert_equal(want.join(","), reader.value)
+  end
+
   # The sizes below are the ones where the operand and the output actually
   # race. Smaller ones answer right even with the copy taken out. A race does
   # not always land the wrong way, so each runs a few rounds.

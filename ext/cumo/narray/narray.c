@@ -489,12 +489,30 @@ cumo_na_initialize_copy(VALUE self, VALUE orig)
 {
     cumo_narray_t *na;
     cumo_narray_t *na_self;
+    void *old_ptr;
+    size_t old_byte_size;
 
+    // Copying an array onto itself has nothing to do, and the shape the setup
+    // below reads is the one it lets go of first.
+    if (self == orig) {
+        return self;
+    }
+    CumoGetNArray(self,na_self);
+    // The source can be a view of this very buffer, which is let go of below
+    // before the store reads it. Copied here, before anything is checked,
+    // because taking a copy runs Ruby of its own.
+    if (CumoIsNArray(orig) && cumo_na_data_holder(orig) == na_self) {
+        orig = cumo_na_copy(orig);
+    }
+    // Taking a shape lets go of what is held now, which is a write by any
+    // other name.
+    if (OBJ_FROZEN(self)) {
+        rb_raise(rb_eRuntimeError, "cannot write to frozen NArray.");
+    }
     // A view reads through strides laid out for the shape it has, and the
     // store below goes by the new one, so it writes past them. initialize
     // refuses this; this function did not. dup and clone are unaffected: they
     // allocate an array that holds its own data.
-    CumoGetNArray(self,na_self);
     if (CUMO_NA_TYPE(na_self) != CUMO_NARRAY_DATA_T) {
         rb_raise(rb_eArgError,"cannot reinitialize a view");
     }
@@ -505,7 +523,18 @@ cumo_na_initialize_copy(VALUE self, VALUE orig)
     }
     CumoGetNArray(orig,na);
 
+    // The buffer here was sized for the shape being replaced, and the store
+    // below writes by the new one: letting it go is what makes the store take
+    // one that fits. Measured before the new shape is accepted, and let go
+    // after, as initialize does. No Ruby runs between the two.
+    old_ptr = CUMO_NA_DATA_PTR(na_self);
+    old_byte_size = cumo_na_data_byte_size(self);
+
     cumo_na_setup(self,CUMO_NA_NDIM(na),CUMO_NA_SHAPE(na));
+    if (old_ptr != NULL) {
+        CUMO_NA_DATA_PTR(na_self) = NULL;
+        cumo_na_free_data_ptr(self, old_ptr, old_byte_size);
+    }
     cumo_na_store(self,orig);
     cumo_na_copy_flags(orig,self);
     return self;
