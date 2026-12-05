@@ -529,26 +529,29 @@ ndloop_unlock_arg(cumo_na_md_loop_t *lp, int j)
 static void
 ndloop_lock_arg(cumo_na_md_loop_t *lp, int j, VALUE vna)
 {
-    cumo_narray_t *holder = CumoIsNArray(vna) ? cumo_na_data_holder(vna) : NULL;
-
-    // The same buffer as the slot already holds, or neither: a row of a store
-    // can be another view of the array the row before it came from.
-    if (lp->xargs[j].lock == holder) {
+    if (!CumoIsNArray(vna)) {
         return;
     }
+    // The slot holds nothing by the time it gets here: the inputs and the
+    // outputs are new, and a row of a store gives its hold back as soon as
+    // that row is done. Asked anyway, since what it would hold is a hold to
+    // give back.
     ndloop_unlock_arg(lp, j);
-    if (holder != NULL) {
-        cumo_na_lock(holder);
-        lp->xargs[j].lock = holder;
-    }
+    lp->xargs[j].lock = cumo_na_data_holder(vna);
+    cumo_na_lock(lp->xargs[j].lock);
 }
 
 static VALUE
 ndloop_release(VALUE vlp)
 {
     int j;
-    VALUE v;
     cumo_na_md_loop_t *lp = (cumo_na_md_loop_t*)(vlp);
+
+    // Before anything that could raise and leave a hold standing, which is one
+    // nobody can take off afterwards.
+    for (j=0; j < lp->narg; j++) {
+        ndloop_unlock_arg(lp, j);
+    }
 
     // A host loop, and a library call such as the scan of cumsum, writes
     // device memory without a launch to count it, and a host loop reading a
@@ -558,9 +561,6 @@ ndloop_release(VALUE vlp)
         cumo_cuda_runtime_note_device_write();
     }
     ndloop_unstage_host_reads(lp);
-    for (j=0; j < lp->narg; j++) {
-        ndloop_unlock_arg(lp, j);
-    }
     for (j=0; j<lp->narg; j++) {
         //printf("lp->xargs[%d].bufcp=%lx\n",j,(size_t)(lp->xargs[j].bufcp));
         if (lp->xargs[j].bufcp) {

@@ -137,17 +137,19 @@ class NArrayRactorTest < CumoTestBase
     # Every type but RObject is shareable once frozen, so loops in two Ractors
     # reach the hold count of the same array with no lock between them. A
     # dropped increment takes the protection off an array a loop is still
-    # walking; a dropped decrement leaves a hold nobody can take off.
+    # walking; a dropped decrement leaves a hold nobody can take off. The
+    # reshape! of a view is what asks the count: a frozen array refuses every
+    # other way in before it ever looks.
     def test_the_hold_count_survives_loops_in_four_ractors
-      a = Ractor.make_shareable(Cumo::DFloat.new(0))
+      a = Ractor.make_shareable(Cumo::DFloat.new(4).seq)
       Timeout.timeout(120) do
         20.times do |round|
           rs = 4.times.map { Ractor.new(a) { |x| 2000.times { x + x } } }
           rs.each { |r| r.respond_to?(:take) ? r.take : r.value }
           begin
-            a.__send__(:initialize_copy, a)
+            a[0..3].reshape!(4)
           rescue StandardError => e
-            assert(!e.message.include?("in use"), "round #{round}: #{e.message}")
+            flunk("round #{round}: #{e.message}")
           end
         end
       end
@@ -161,7 +163,7 @@ class NArrayRactorTest < CumoTestBase
         rs = 4.times.map { Ractor.new(b) { |x| 2000.times { x + x } } }
         rs.each { |r| r.respond_to?(:take) ? r.take : r.value }
       end
-      e = assert_raise(RuntimeError) { b.__send__(:initialize_copy, b) }
+      e = assert_raise(RuntimeError) { b[0..3].reshape!(4) }
       assert_match(/in use by an operation/, e.message)
     end
 
