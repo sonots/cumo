@@ -220,6 +220,11 @@ typedef struct {
     unsigned char ndim;     // # of dimensions
     unsigned char type;
     unsigned char flag[2];  // flags
+    // How many loops are holding pointers into the buffer, counted on the
+    // array that owns it. A count and not a flag: loops nest, and two threads
+    // can walk the same array, so the one that ends first has to leave the
+    // hold of the others standing. See cumo_na_take_lock.
+    unsigned int lock;
     size_t   size;          // # of total elements
     size_t  *shape;         // # of elements for each dimension
     VALUE    reduce;
@@ -414,7 +419,6 @@ _cumo_na_get_narray_t(VALUE obj, unsigned char cumo_na_type)
 
 #define CUMO_NA_FL0_BIG_ENDIAN     (0x1<<0)
 #define CUMO_NA_FL0_COLUMN_MAJOR   (0x1<<1)
-#define CUMO_NA_FL1_LOCK           (0x1<<0)
 #define CUMO_NA_FL1_INPLACE        (0x1<<1)
 // Set once an array has been given a shape smaller than one it has had. Views
 // made under the larger shape reach past what it holds now, so that is when
@@ -438,10 +442,6 @@ _cumo_na_get_narray_t(VALUE obj, unsigned char cumo_na_type)
 #define CUMO_UNSET_LITTLE_ENDIAN(x) CUMO_SET_BIG_ENDIAN(x)
 
 #define CUMO_REVERSE_ENDIAN(x)      CUMO_NA_FL0_REVERSE((x),CUMO_NA_FL0_BIG_ENDIAN)
-
-#define CUMO_TEST_LOCK(x)           CUMO_NA_FL1_TEST(x,CUMO_NA_FL1_LOCK)
-#define CUMO_SET_LOCK(x)            CUMO_NA_FL1_SET(x,CUMO_NA_FL1_LOCK)
-#define CUMO_UNCUMO_SET_LOCK(x)          CUMO_NA_FL1_UNSET(x,CUMO_NA_FL1_LOCK)
 
 #define CUMO_TEST_INPLACE(x)        CUMO_NA_FL1_TEST(x,CUMO_NA_FL1_INPLACE)
 #define CUMO_SET_INPLACE(x)         CUMO_NA_FL1_SET(x,CUMO_NA_FL1_INPLACE)

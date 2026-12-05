@@ -9187,6 +9187,7 @@ class NArrayTest < Test::Unit::TestCase
         when :free then target.free
         when :marshal then target.marshal_load(Cumo::RObject[1].marshal_dump)
         when :init then target.send(:initialize, [1])
+        when :initcopy then target.send(:initialize_copy, Cumo::RObject.cast(Array.new(4000, 7)))
         end
         $got ||= "allowed"
       rescue StandardError => e
@@ -9246,6 +9247,60 @@ class NArrayTest < Test::Unit::TestCase
             Cumo::RObject.singleton_class.send(:remove_method, :allocate)
           end
         },
+        "extract0/free" => lambda {
+          a = nil
+          klass = Class.new
+          klass.send(:define_method, :+) { |*| a.extract_cpu; wreck(:free, a); 1 }
+          a = Cumo::RObject.cast(klass.new)
+          (a + 1).to_a
+        },
+        # Not only the host loops: taking the pointer of one argument runs
+        # allocate, and the kernel is launched on what the others handed over.
+        "pending/free" => lambda {
+          a = Cumo::DFloat.new(2048).seq
+          b = Cumo::DFloat.cast(5.0)
+          b.define_singleton_method(:allocate) { wreck(:free, a); super() }
+          (a + b).to_a[0]
+        },
+        # Two loops can walk the same array at once, so the hold is counted:
+        # the one that ends first leaves the other's standing.
+        "threads/free" => lambda {
+          a = Cumo::RObject.cast(Array.new(N, 1))
+          q1 = Queue.new
+          q2 = Queue.new
+          t = Thread.new do
+            first = true
+            a.each { next unless first; first = false; q1.push(:in); q2.pop }
+            q1.push(:done)
+          end
+          q1.pop
+          first = true
+          a.each do
+            next unless first
+            first = false
+            q2.push(:go)
+            q1.pop
+            wreck(:free, a)
+          end
+          t.join
+          a.to_a.first
+        },
+        "initcopy/free" => lambda {
+          a = nil
+          klass = Class.new
+          klass.send(:define_method, :+) { |*| wreck(:initcopy, a); 1 }
+          a = Cumo::RObject.cast(Array.new(8) { klass.new })
+          (a + 1).to_a.size
+        },
+        # store walks a row at a time, so the hold on each row has to come
+        # back, or the row stays unfreeable for the rest of the process.
+        "subnarray/after" => lambda {
+          rows = [Cumo::RObject.cast([1, 2]), Cumo::RObject.cast([3, 4])]
+          dst = Cumo::RObject.new(2, 2)
+          dst.store(rows)
+          wreck(:free, rows[0])
+          [dst.to_a, rows[1].free]
+        },
         "other/free" => lambda {
           a = Cumo::RObject.cast(Array.new(N, 1))
           b = Cumo::RObject.cast(Array.new(N, 2))
@@ -9300,6 +9355,11 @@ class NArrayTest < Test::Unit::TestCase
       "view/free=RuntimeError/4",
       "nested/free=RuntimeError/1",
       "output/free=RuntimeError/[true, 1]",
+      "extract0/free=RuntimeError/[1]",
+      "pending/free=RuntimeError/5.0",
+      "threads/free=RuntimeError/1",
+      "initcopy/free=RuntimeError/8",
+      "subnarray/after=allowed/[[[1, 2], [3, 4]], true]",
       "other/free=allowed/1",
       "after/free=allowed/false"
     ]

@@ -27,7 +27,6 @@ static VALUE
             cumo_cuda_runtime_check_status(cumo_cuda_runtime_memcpy_to_host(&word, ptr+(pos)/CUMO_NB, sizeof(CUMO_BIT_DIGIT)));
             val = (word >> ((pos)%CUMO_NB)) & 1u;
         }
-        cumo_na_release_lock(self);
         return INT2FIX(val);
     }
     return self;

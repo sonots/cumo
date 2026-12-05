@@ -217,6 +217,7 @@ cumo_na_s_allocate_view(VALUE klass)
     na->base.type = CUMO_NARRAY_VIEW_T;
     na->base.flag[0] = CUMO_NA_FL0_INIT;
     na->base.flag[1] = CUMO_NA_FL1_INIT;
+    na->base.lock = 0;
     na->base.size = 0;
     na->base.shape = NULL;
     na->base.reduce = INT2FIX(0);
@@ -400,7 +401,7 @@ cumo_na_initialize(VALUE self, VALUE args)
     // element, and the elements of an RObject array run Ruby. Giving the array
     // another shape here lets that buffer go while the loop is still walking
     // it.
-    if (CUMO_TEST_LOCK(self)) {
+    if (na->lock > 0) {
         rb_raise(rb_eRuntimeError,"cannot reinitialize an NArray in use by an operation");
     }
 
@@ -477,6 +478,14 @@ static VALUE
 cumo_na_initialize_copy(VALUE self, VALUE orig)
 {
     cumo_narray_t *na;
+    cumo_narray_t *na_self;
+
+    // The same as reinitializing: the shape a loop is walking by cannot be
+    // replaced while it holds pointers laid out for the old one.
+    CumoGetNArray(self,na_self);
+    if (na_self->lock > 0) {
+        rb_raise(rb_eRuntimeError,"cannot reinitialize an NArray in use by an operation");
+    }
     CumoGetNArray(orig,na);
 
     cumo_na_setup(self,CUMO_NA_NDIM(na),CUMO_NA_SHAPE(na));
@@ -946,18 +955,13 @@ cumo_na_data_holder(VALUE self)
     }
 }
 
-int
+void
 cumo_na_take_lock(VALUE self)
 {
-    VALUE data = cumo_na_data_holder(self);
+    cumo_narray_t *na;
 
-    // Loops nest, and two arguments of one loop can be the same array, so the
-    // answer is what tells the caller whether it is the one to let go.
-    if (CUMO_TEST_LOCK(data)) {
-        return 0;
-    }
-    CUMO_SET_LOCK(data);
-    return 1;
+    CumoGetNArray(cumo_na_data_holder(self),na);
+    na->lock++;
 }
 
 void
@@ -965,13 +969,9 @@ cumo_na_release_lock(VALUE self)
 {
     cumo_narray_t *na;
 
-    CUMO_UNCUMO_SET_LOCK(self);
-    CumoGetNArray(self,na);
-
-    switch(CUMO_NA_TYPE(na)) {
-    case CUMO_NARRAY_VIEW_T:
-        cumo_na_release_lock(CUMO_NA_VIEW_DATA(na));
-        break;
+    CumoGetNArray(cumo_na_data_holder(self),na);
+    if (na->lock > 0) {
+        na->lock--;
     }
 }
 
@@ -2797,7 +2797,7 @@ cumo_na_free_data(VALUE self)
             }
             // The same as reinitializing: a loop holding a pointer into this
             // buffer is still walking it.
-            if (CUMO_TEST_LOCK(self)) {
+            if (na->lock > 0) {
                 rb_raise(rb_eRuntimeError, "cannot free an NArray in use by an operation");
             }
             // Let go of the pointer first: releasing it can raise, and the
