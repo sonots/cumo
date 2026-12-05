@@ -9167,6 +9167,364 @@ class NArrayTest < Test::Unit::TestCase
     assert_equal(want.join(","), reader.value)
   end
 
+  # A host loop takes a pointer into each array it walks before it reads the
+  # first element, and the elements of an RObject array are Ruby objects whose
+  # methods the loop calls. Freeing or reshaping the receiver from in there
+  # left the loop walking memory the pool had taken back. The cases below also
+  # hold the line between that and what stays allowed: another array, and the
+  # same one once the loop is over. Runs in a child process because a
+  # regression here takes the process down rather than failing a test.
+  test "an array a loop is walking cannot be freed from inside the loop" do
+    script = <<~RUBY
+      require "cumo/narray"
+
+      N = 300
+
+      # What the element's method tries: pull the buffer out from under the loop
+      # that is walking it, and keep what the attempt answered.
+      def wreck(how, target)
+        # free answers whether it freed anything rather than raising, so what
+        # it answered is the outcome.
+        if how == :free
+          $got ||= (target.free ? "freed" : "not freed")
+          return
+        end
+        case how
+        when :marshal then target.marshal_load(Cumo::RObject[1].marshal_dump)
+        when :init then target.send(:initialize, [1])
+        when :initcopy then target.send(:initialize_copy, Cumo::RObject.cast(Array.new(4000, 7)))
+        end
+        $got ||= "allowed"
+      rescue StandardError => e
+        $got ||= e.class.to_s
+      end
+
+      def elements(meth, how, answer)
+        klass = Class.new
+        target = nil
+        klass.send(:define_method, meth) { |*| wreck(how, target); answer }
+        a = Cumo::RObject.cast(Array.new(N) { klass.new })
+        target = a
+        a
+      end
+
+      cases = {
+        "divmod/free" => -> { elements(:divmod, :free, [1, 2]).divmod(1).map { |x| x.to_a.first }.join("") },
+        "divmod/marshal" => -> { elements(:divmod, :marshal, [1, 2]).divmod(1).map { |x| x.to_a.first }.join("") },
+        "divmod/init" => -> { elements(:divmod, :init, [1, 2]).divmod(1).map { |x| x.to_a.first }.join("") },
+        "plus/free" => -> { (elements(:+, :free, 1) + 1).to_a.first },
+        "abs/free" => -> { elements(:abs, :free, 2).abs.to_a.first },
+        "sum/free" => -> { elements(:+, :free, 1).sum.to_a },
+        "inspect/free" => -> { elements(:inspect, :free, "x").inspect.include?("x") },
+        "eq/free" => -> { elements(:==, :free, true).eq(1).count_true_cpu },
+        "each/free" => lambda {
+          a = Cumo::RObject.cast(Array.new(N, 1))
+          a.each { wreck(:free, a) }
+          a.to_a.first
+        },
+        "map/free" => lambda {
+          a = Cumo::RObject.cast(Array.new(N, 1))
+          a.map { wreck(:free, a) }.to_a.size
+        },
+        "view/free" => lambda {
+          a = Cumo::RObject.cast(Array.new(N, 1))
+          a[2..5].map { wreck(:free, a) }.to_a.size
+        },
+        "nested/free" => lambda {
+          a = Cumo::RObject.cast(Array.new(N, 1))
+          a.each { a.sum; wreck(:free, a) }
+          a.to_a.first
+        },
+        "output/free" => lambda {
+          all = []
+          orig = Cumo::RObject.method(:allocate)
+          Cumo::RObject.define_singleton_method(:allocate) { (o = orig.call).tap { all << o } }
+          begin
+            a = elements(:+, :free, 1)
+            all.clear
+            klass = Class.new
+            klass.send(:define_method, :+) { |*| wreck(:free, all.last); 1 }
+            b = Cumo::RObject.cast(Array.new(N) { klass.new })
+            all.clear
+            r = b + 1
+            [r.equal?(all.last), r.to_a.first]
+          ensure
+            Cumo::RObject.singleton_class.send(:remove_method, :allocate)
+          end
+        },
+        "extract0/free" => lambda {
+          a = nil
+          klass = Class.new
+          klass.send(:define_method, :+) { |*| a.extract_cpu; wreck(:free, a); 1 }
+          a = Cumo::RObject.cast(klass.new)
+          (a + 1).to_a
+        },
+        # Not only the host loops: taking the pointer of one argument runs
+        # allocate, and the kernel is launched on what the others handed over.
+        "pending/free" => lambda {
+          a = Cumo::DFloat.new(2048).seq
+          b = Cumo::DFloat.cast(5.0)
+          b.define_singleton_method(:allocate) { wreck(:free, a); super() }
+          (a + b).to_a[0]
+        },
+        # Two loops can walk the same array at once, so the hold is counted:
+        # the one that ends first leaves the other's standing.
+        "threads/free" => lambda {
+          a = Cumo::RObject.cast(Array.new(N, 1))
+          q1 = Queue.new
+          q2 = Queue.new
+          t = Thread.new do
+            first = true
+            a.each { next unless first; first = false; q1.push(:in); q2.pop }
+            q1.push(:done)
+          end
+          q1.pop
+          first = true
+          a.each do
+            next unless first
+            first = false
+            q2.push(:go)
+            q1.pop
+            wreck(:free, a)
+          end
+          t.join
+          a.to_a.first
+        },
+        "initcopy/free" => lambda {
+          a = nil
+          klass = Class.new
+          klass.send(:define_method, :+) { |*| wreck(:initcopy, a); 1 }
+          a = Cumo::RObject.cast(Array.new(8) { klass.new })
+          (a + 1).to_a.size
+        },
+        # store walks a row at a time, so the hold on each row has to come
+        # back, or the row stays unfreeable for the rest of the process.
+        "subnarray/after" => lambda {
+          rows = [Cumo::RObject.cast([1, 2]), Cumo::RObject.cast([3, 4])]
+          dst = Cumo::RObject.new(2, 2)
+          dst.store(rows)
+          wreck(:free, rows[0])
+          [dst.to_a, rows[1].free]
+        },
+        # A view has no buffer of its own to size again, which initialize
+        # says and this did not: the store went past what its strides cover.
+        "viewcopy" => lambda {
+          a = Cumo::RObject.cast(Array.new(8, 1))
+          v = a[2..5]
+          wreck(:initcopy, v)
+          [v.to_a, a.to_a.size, v.dup.to_a.size]
+        },
+        # An operation left suspended inside a Fiber never runs its ensure, so
+        # its hold stands and the array it was walking refuses to be rebuilt
+        # for the rest of its life. The GC still collects it. Giving that hold
+        # back instead costs an object for every loop, which is where this
+        # library's own measurements already put the GC in the way.
+        "fiber/abandoned" => lambda {
+          a = Cumo::RObject.cast(Array.new(N, 1))
+          e = Enumerator.new { |y| a.each { |x| y << x } }
+          e.next
+          e = nil
+          GC.start
+          wreck(:free, a)
+          a.to_a.first
+        },
+        # Refused, and then Ruby runs: the shape's own to_int can put a loop
+        # on this array, and the buffer let go below is the one it walks.
+        "reinit/after_to_int" => lambda {
+          a = Cumo::RObject.cast(Array.new(N) { |i| "s\#{i}" })
+          e = nil
+          o = Object.new
+          o.define_singleton_method(:to_int) do
+            e = Enumerator.new { |y| a.each { |x| y << x } }
+            e.next
+            3
+          end
+          $got = begin
+            a.send(:initialize, [o])
+            "allowed"
+          rescue StandardError => ex
+            ex.class.to_s
+          end
+          [a.shape, e.next]
+        },
+        # The shape's to_int can also freeze the array, and the buffer let
+        # go below is what a frozen array can no longer take back.
+        "reinit/frozen_in_to_int" => lambda {
+          a = Cumo::RObject.cast(Array.new(8, 1))
+          o = Object.new
+          o.define_singleton_method(:to_int) { a.freeze; 3 }
+          $got = begin
+            a.send(:initialize, [o])
+            "allowed"
+          rescue StandardError => ex
+            ex.class.to_s
+          end
+          [a.shape, a.to_a.first]
+        },
+        # A compacting GC moves the wrapper objects of the arrays a loop
+        # walks, so what the loop keeps of them cannot be a VALUE.
+        "compaction" => lambda {
+          klass = Class.new
+          klass.send(:define_method, :+) do |*|
+            GC.verify_compaction_references(expand_heap: true, toward: :empty)
+            1
+          end
+          a = Cumo::RObject.cast([klass.new, 2, 3, 4])
+          (a + 1).to_a
+        },
+        # reshape! keeps the buffer but rewrites the shape a loop walks by, and
+        # the loop keeps a pointer into that shape. Reached from allocate,
+        # which a loop calls to give an argument its buffer.
+        "reshape/grow" => lambda {
+          b = Cumo::DFloat.new(2)
+          b.define_singleton_method(:allocate) { super(); reshape!(1, 1, 2) }
+          $got = begin
+            b.fill(1.0)
+            "allowed"
+          rescue StandardError => ex
+            ex.class.to_s
+          end
+          b.shape
+        },
+        "reshape/shrink" => lambda {
+          a = Cumo::RObject.new(2, 3)
+          a.define_singleton_method(:allocate) { super(); reshape!(6) }
+          $got = begin
+            a.eye
+            "allowed"
+          rescue StandardError => ex
+            ex.class.to_s
+          end
+          a.shape
+        },
+        # reshape writes the shape over whatever dup answered, which is Ruby
+        # and can answer the array a loop is walking.
+        "reshape/dup" => lambda {
+          a = nil
+          klass = Class.new
+          klass.send(:define_method, :+) do |*|
+            $got ||= begin
+              a.reshape(2, 2)
+              "allowed"
+            rescue StandardError => ex
+              ex.class.to_s
+            end
+            1
+          end
+          a = Cumo::RObject.cast(Array.new(4) { klass.new })
+          a.define_singleton_method(:dup) { a }
+          [(a + 1).to_a.size, a.shape]
+        },
+        # Taking an argument's buffer runs allocate, and what allocate answers
+        # is given the shape of a new array. It can answer the very array the
+        # loop is walking, which has no buffer yet at that point.
+        "new/allocate" => lambda {
+          sub = Class.new(Cumo::DFloat)
+          x = sub.new(2)
+          first = true
+          give_x = false
+          x.define_singleton_method(:allocate) do
+            if first
+              first = false
+              give_x = true
+              sub.define_singleton_method(:allocate) { give_x ? (give_x = false; x) : super() }
+              $got = begin
+                sub.from_binary("a" * 16, [1, 1, 1, 1, 1, 1, 1, 1, 2])
+                "allowed"
+              rescue StandardError => ex
+                ex.class.to_s
+              end
+            end
+            super()
+          end
+          x.fill(1.0)
+          [x.shape, x.to_a.first]
+        },
+        # The hold on a row of a store comes back when that row is done, not
+        # when the whole store is: the next row can free it.
+        "subnarray/next_row" => lambda {
+          r0 = Cumo::DFloat[1, 2]
+          o = Object.new
+          o.define_singleton_method(:to_f) { wreck(:free, r0); 3.0 }
+          d = Cumo::DFloat.new(2, 2)
+          d.store([r0, [o, 4.0]])
+          d.to_a
+        },
+        "other/free" => lambda {
+          a = Cumo::RObject.cast(Array.new(N, 1))
+          b = Cumo::RObject.cast(Array.new(N, 2))
+          a.map { wreck(:free, b) }
+          a.to_a.first
+        },
+        "after/free" => lambda {
+          a = Cumo::RObject.cast(Array.new(N, 1))
+          a.sum
+          wreck(:free, a)
+          a.free
+        }
+      }
+      got = cases.map do |name, c|
+        $got = nil
+        begin
+          r = c.call
+          "\#{name}=\#{$got}/\#{r}"
+        rescue StandardError => e
+          "\#{name}=\#{$got}/raised \#{e.class}"
+        end
+      end
+      print got.join(",")
+    RUBY
+    lib = File.expand_path("../lib", __dir__)
+    r, w = IO.pipe
+    pid = Process.spawn(RbConfig.ruby, "-I#{lib}", "-e", script, out: w, err: File::NULL)
+    w.close
+    reader = Thread.new { r.read }
+    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 120
+    until Process.waitpid(pid, Process::WNOHANG)
+      if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+        Process.kill("KILL", pid)
+        Process.waitpid(pid)
+        reader.kill
+        flunk("the loop-and-free cases did not finish in 120 seconds")
+      end
+      sleep 0.05
+    end
+    assert { Process.last_status.success? }
+    want = [
+      "divmod/free=not freed/12",
+      "divmod/marshal=RuntimeError/12",
+      "divmod/init=RuntimeError/12",
+      "plus/free=not freed/1",
+      "abs/free=not freed/2",
+      "sum/free=not freed/[1]",
+      "inspect/free=not freed/true",
+      "eq/free=not freed/300",
+      "each/free=not freed/1",
+      "map/free=not freed/300",
+      "view/free=not freed/4",
+      "nested/free=not freed/1",
+      "output/free=not freed/[true, 1]",
+      "extract0/free=not freed/[1]",
+      "pending/free=not freed/5.0",
+      "threads/free=not freed/1",
+      "initcopy/free=RuntimeError/8",
+      "subnarray/after=freed/[[[1, 2], [3, 4]], true]",
+      "viewcopy=ArgumentError/[[1, 1, 1, 1], 8, 4]",
+      "fiber/abandoned=not freed/1",
+      'reinit/after_to_int=RuntimeError/[[300], "s1"]',
+      "reinit/frozen_in_to_int=RuntimeError/[[8], 1]",
+      "compaction=/[1, 3, 4, 5]",
+      "reshape/grow=RuntimeError/[2]",
+      "reshape/shrink=RuntimeError/[2, 3]",
+      "reshape/dup=RuntimeError/[4, [4]]",
+      "new/allocate=RuntimeError/[[2], 1.0]",
+      "subnarray/next_row=freed/[[1.0, 2.0], [3.0, 4.0]]",
+      "other/free=freed/1",
+      "after/free=freed/false"
+    ]
+    assert_equal(want.join(","), reader.value)
+  end
+
   # The sizes below are the ones where the operand and the output actually
   # race. Smaller ones answer right even with the copy taken out. A race does
   # not always land the wrong way, so each runs a few rounds.

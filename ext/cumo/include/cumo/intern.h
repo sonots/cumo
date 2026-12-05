@@ -52,7 +52,16 @@ VALUE cumo_na_store(VALUE self, VALUE src);
 
 VALUE cumo_na_upcast(VALUE type1, VALUE type2);
 
-void cumo_na_release_lock(VALUE); // currently do nothing
+// The lock says a loop is holding raw pointers into the buffer of the array
+// that owns it, so the buffer cannot be let go until the loop is done.
+int cumo_na_locked_p(VALUE);
+// A hold is taken and given back on the array that owns the buffer, and what
+// the caller keeps is its struct rather than its VALUE: the wrapper object
+// moves under a compacting GC, and a loop's own storage is not a root the GC
+// walks.
+cumo_narray_t *cumo_na_data_holder(VALUE);
+void cumo_na_lock(cumo_narray_t *);
+void cumo_na_unlock(cumo_narray_t *); // gives back one hold, not all of them
 
 // used in reduce methods. The axes a [:sum, true] view marks live on the
 // receiver and are read from naryv[0] only, so call this before handing the

@@ -35,6 +35,12 @@ typedef struct CUMO_NA_LOOP_XARGS {
     cumo_na_buffer_copy_t *bufcp;  // copy data to buffer
     int flag;                 // CUMO_NDL_READ CUMO_NDL_WRITE
     bool free_user_iter;   // alloc LARG(lp,j).iter=lp->xargs[j].iter
+    cumo_narray_t *lock;   // what this slot's hold is on, or NULL. The struct
+                           // and not the VALUE: this buffer is not a root the
+                           // GC walks, and a compacting GC moves the wrapper.
+                           // Kept because some loops move the arg's value from
+                           // row to row, and the hold has to go back to the
+                           // array it was taken on.
 } cumo_na_loop_xargs_t;
 
 typedef struct CUMO_NA_MD_LOOP {
@@ -409,6 +415,7 @@ ndloop_alloc(cumo_na_md_loop_t *lp, cumo_ndfunc_t *nf, VALUE args,
     lp->ptr = NULL;
     lp->user.n = NULL;
     lp->hs = NULL;
+    lp->sub_narray = Qnil;
 
     ndloop_find_max_dimension(lp, nf, args);
     narg = lp->nin + nf->nout;
@@ -439,6 +446,7 @@ ndloop_alloc(cumo_na_md_loop_t *lp, cumo_ndfunc_t *nf, VALUE args,
         lp->xargs[j].bufcp = NULL;
         lp->xargs[j].flag = (j<lp->nin) ? CUMO_NDL_READ : CUMO_NDL_WRITE;
         lp->xargs[j].free_user_iter = 0;
+        lp->xargs[j].lock = NULL;
     }
 
     for (i=0; i<=max_nd; i++) {
@@ -502,12 +510,48 @@ ndloop_writes_existing(cumo_na_md_loop_t *lp)
     return 0;
 }
 
+// A host loop takes a pointer into each array it walks and then runs Ruby
+// between the elements: the element of an RObject array is a Ruby object, and
+// the loop calls its methods. The lock is what stops that Ruby from letting
+// the buffer go underneath the loop. Taken here, where an array becomes an
+// argument, because reading its pointer runs allocate, which is Ruby too.
+// ndloop_release gives the lock back, including when the loop is left by a
+// raise.
+static void
+ndloop_unlock_arg(cumo_na_md_loop_t *lp, int j)
+{
+    if (lp->xargs[j].lock != NULL) {
+        cumo_na_unlock(lp->xargs[j].lock);
+        lp->xargs[j].lock = NULL;
+    }
+}
+
+static void
+ndloop_lock_arg(cumo_na_md_loop_t *lp, int j, VALUE vna)
+{
+    if (!CumoIsNArray(vna)) {
+        return;
+    }
+    // The slot holds nothing by the time it gets here: the inputs and the
+    // outputs are new, and a row of a store gives its hold back as soon as
+    // that row is done. Asked anyway, since what it would hold is a hold to
+    // give back.
+    ndloop_unlock_arg(lp, j);
+    lp->xargs[j].lock = cumo_na_data_holder(vna);
+    cumo_na_lock(lp->xargs[j].lock);
+}
+
 static VALUE
 ndloop_release(VALUE vlp)
 {
     int j;
-    VALUE v;
     cumo_na_md_loop_t *lp = (cumo_na_md_loop_t*)(vlp);
+
+    // Before anything that could raise and leave a hold standing, which is one
+    // nobody can take off afterwards.
+    for (j=0; j < lp->narg; j++) {
+        ndloop_unlock_arg(lp, j);
+    }
 
     // A host loop, and a library call such as the scan of cumsum, writes
     // device memory without a launch to count it, and a host loop reading a
@@ -517,12 +561,6 @@ ndloop_release(VALUE vlp)
         cumo_cuda_runtime_note_device_write();
     }
     ndloop_unstage_host_reads(lp);
-    for (j=0; j < lp->narg; j++) {
-        v = LARG(lp,j).value;
-        if (CumoIsNArray(v)) {
-            cumo_na_release_lock(v);
-        }
-    }
     for (j=0; j<lp->narg; j++) {
         //printf("lp->xargs[%d].bufcp=%lx\n",j,(size_t)(lp->xargs[j].bufcp));
         if (lp->xargs[j].bufcp) {
@@ -588,6 +626,7 @@ ndloop_set_stepidx(cumo_na_md_loop_t *lp, int j, VALUE vna, int *dim_map, int rw
     cumo_narray_t *na;
 
     LARG(lp,j).value = vna;
+    ndloop_lock_arg(lp, j, vna);
     LARG(lp,j).elmsz = cumo_na_element_stride(vna);
     if (rwflag == CUMO_NDL_READ) {
         LARG(lp,j).ptr = cumo_na_get_pointer_for_read(vna);
@@ -2548,6 +2587,10 @@ loop_store_subnarray(cumo_ndfunc_t *nf, cumo_na_md_loop_t *lp, int i0, size_t *c
     if (rb_obj_class(a) != a_type) {
         a = rb_funcall(a_type, cumo_id_cast, 1, a);
     }
+    // The row this slot held is let go while lp->sub_narray is still what
+    // keeps it from the GC, and the new row is kept before anything below
+    // reaches Ruby through it: taking a pointer runs allocate.
+    ndloop_unlock_arg(lp, 1);
     lp->sub_narray = a;
     CumoGetNArray(a,na);
     if (na->ndim != nd-i0+1) {
@@ -2605,6 +2648,10 @@ loop_store_subnarray(cumo_ndfunc_t *nf, cumo_na_md_loop_t *lp, int i0, size_t *c
         }
     }
  loop_end:
+    // Done with this row: the hold goes back here rather than at release, so
+    // that a row already copied can be freed from inside the next one.
+    ndloop_unlock_arg(lp, 1);
+    lp->sub_narray = Qnil;
     LARG(lp,1).value = Qnil;
     LARG(lp,1).ptr = NULL;
     LARG(lp,1).shape = saved_shape;

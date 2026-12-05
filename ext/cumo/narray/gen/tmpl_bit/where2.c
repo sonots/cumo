@@ -135,8 +135,6 @@ static VALUE
         g->wrote1 += (size_t)r.cur[0];
         g->wrote0 += (size_t)r.cur[1];
     }
-    cumo_na_release_lock(idx_0);
-    cumo_na_release_lock(idx_1);
     bit_where_check(g->wrote1, g->cap1);
     bit_where_check(g->wrote0, g->cap0);
     return rb_assoc_new(idx_1,idx_0);

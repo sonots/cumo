@@ -121,7 +121,6 @@ bit_where_count_true(VALUE self)
     }
     ptr = cumo_na_get_pointer_for_read(v) + cumo_na_get_offset(v);
     cumo_cuda_runtime_check_status(cumo_cuda_runtime_memcpy_to_host(&count, ptr, sizeof(uint64_t)));
-    cumo_na_release_lock(v);
     return (size_t)count;
 }
 
@@ -239,7 +238,6 @@ static VALUE
     rb_ensure(bit_where_run, (VALUE)&r, bit_where_release, (VALUE)&r);
     cumo_cuda_runtime_check_status(r.st);
     if (g->used_kernel) { g->wrote1 += (size_t)r.cur[0]; }
-    cumo_na_release_lock(idx_1);
     bit_where_check(g->wrote1, g->cap1);
     return idx_1;
 }

@@ -27,7 +27,6 @@ static VALUE
             v = m_extract((char*)&x);
         }
         <% end %>
-        cumo_na_release_lock(self);
         return v;
     }
     return self;

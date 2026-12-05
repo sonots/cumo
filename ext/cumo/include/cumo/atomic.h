@@ -24,4 +24,22 @@ cumo_atomic_size_store(size_t *var, size_t value)
     __atomic_store_n(var, value, __ATOMIC_SEQ_CST);
 }
 
+static inline unsigned int
+cumo_atomic_uint_fetch_add(unsigned int *var, unsigned int n)
+{
+    return __atomic_fetch_add(var, n, __ATOMIC_SEQ_CST);
+}
+
+static inline unsigned int
+cumo_atomic_uint_fetch_sub(unsigned int *var, unsigned int n)
+{
+    return __atomic_fetch_sub(var, n, __ATOMIC_SEQ_CST);
+}
+
+static inline unsigned int
+cumo_atomic_uint_load(const unsigned int *var)
+{
+    return __atomic_load_n(var, __ATOMIC_SEQ_CST);
+}
+
 #endif /* ifndef CUMO_ATOMIC_H */

@@ -35,6 +35,5 @@ static VALUE
     <%="cumo_#{c_func(:nodef)}_kernel_launch"%>(ptr, x);
 <% end %>
 
-    cumo_na_release_lock(v);
     return v;
 }
