@@ -560,19 +560,21 @@ ndloop_release(VALUE vlp)
 // ndloop_release gives the lock back, including when the loop is left by a
 // raise.
 static void
-ndloop_lock_arg(cumo_na_md_loop_t *lp, int j, VALUE vna)
+ndloop_unlock_arg(cumo_na_md_loop_t *lp, int j)
 {
-    VALUE held = lp->xargs[j].lock;
-
-    if (held == vna) {
-        return;
-    }
-    // One argument walks a row at a time in loop_store_subnarray, so what the
-    // slot held is done with.
-    if (!NIL_P(held)) {
-        cumo_na_unlock(held);
+    if (!NIL_P(lp->xargs[j].lock)) {
+        cumo_na_unlock(lp->xargs[j].lock);
         lp->xargs[j].lock = Qnil;
     }
+}
+
+static void
+ndloop_lock_arg(cumo_na_md_loop_t *lp, int j, VALUE vna)
+{
+    if (lp->xargs[j].lock == vna) {
+        return;
+    }
+    ndloop_unlock_arg(lp, j);
     if (CumoIsNArray(vna)) {
         cumo_na_lock(vna);
         lp->xargs[j].lock = vna;
@@ -2581,6 +2583,11 @@ loop_store_subnarray(cumo_ndfunc_t *nf, cumo_na_md_loop_t *lp, int i0, size_t *c
     if (rb_obj_class(a) != a_type) {
         a = rb_funcall(a_type, cumo_id_cast, 1, a);
     }
+    // The row this slot held is let go while lp->sub_narray is still what
+    // keeps it from the GC, and the new row is kept before anything below
+    // reaches Ruby through it: taking a pointer runs allocate.
+    ndloop_unlock_arg(lp, 1);
+    lp->sub_narray = a;
     CumoGetNArray(a,na);
     if (na->ndim != nd-i0+1) {
         rb_raise(cumo_na_eShapeError, "mismatched dimension of sub-narray: "
@@ -2597,7 +2604,6 @@ loop_store_subnarray(cumo_ndfunc_t *nf, cumo_na_md_loop_t *lp, int i0, size_t *c
         LITER(lp,i,1).idx = NULL;
     }
     ndloop_set_stepidx(lp, 1, a, dim_map, CUMO_NDL_READ);
-    lp->sub_narray = a;
     LITER(lp,i0,1).pos = LITER(lp,0,1).pos;
     LARG(lp,1).shape = &lp->sub_narray_len;
 

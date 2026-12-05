@@ -9342,6 +9342,20 @@ class NArrayTest < Test::Unit::TestCase
           end
           [a.shape, e.next]
         },
+        # The shape's to_int can also freeze the array, and the buffer let
+        # go below is what a frozen array can no longer take back.
+        "reinit/frozen_in_to_int" => lambda {
+          a = Cumo::RObject.cast(Array.new(8, 1))
+          o = Object.new
+          o.define_singleton_method(:to_int) { a.freeze; 3 }
+          $got = begin
+            a.send(:initialize, [o])
+            "allowed"
+          rescue StandardError => ex
+            ex.class.to_s
+          end
+          [a.shape, a.to_a.first]
+        },
         "other/free" => lambda {
           a = Cumo::RObject.cast(Array.new(N, 1))
           b = Cumo::RObject.cast(Array.new(N, 2))
@@ -9404,6 +9418,7 @@ class NArrayTest < Test::Unit::TestCase
       "viewcopy=ArgumentError/[[1, 1, 1, 1], 8, 4]",
       "fiber/abandoned=RuntimeError/1",
       'reinit/after_to_int=RuntimeError/[[300], "s1"]',
+      "reinit/frozen_in_to_int=RuntimeError/[[8], 1]",
       "other/free=allowed/1",
       "after/free=allowed/false"
     ]

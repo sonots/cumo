@@ -421,6 +421,13 @@ cumo_na_initialize(VALUE self, VALUE args)
     if (cumo_na_locked_p(self)) {
         rb_raise(rb_eRuntimeError,"cannot reinitialize an NArray in use by an operation");
     }
+    // That to_int can also freeze the array, and freeing the buffer of a
+    // frozen array leaves it one that cannot be read or written again. The
+    // check at the top of the function stays, so what a frozen array raises
+    // first is unchanged.
+    if (OBJ_FROZEN(self)) {
+        rb_raise(rb_eRuntimeError, "cannot write to frozen NArray.");
+    }
 
     // Any buffer here was sized for the shape being replaced, and every read
     // that follows goes by the new one. Note it once the conversions above
