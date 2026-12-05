@@ -501,7 +501,6 @@ cumo_na_initialize_copy(VALUE self, VALUE orig)
     cumo_narray_t *na;
     cumo_narray_t *na_self;
     void *old_ptr;
-    size_t old_byte_size;
     VALUE src;
 
     // Taking a shape lets go of what is held now, which is a write by any
@@ -539,8 +538,8 @@ cumo_na_initialize_copy(VALUE self, VALUE orig)
     // leave the shape taken and the data not. Taking a copy is Ruby itself,
     // so what it answers is looked at, and what it may have done to this
     // array is asked again. dup, clone and Marshal hand over an array of this
-    // one's own class and find nothing here to lose, so they read nothing
-    // twice.
+    // one's own class and find no buffer here, so they read nothing twice,
+    // bar a lazily cast number, which Ruby copies over before this runs.
     if (CumoIsNArray(orig) &&
             (old_ptr != NULL || cumo_na_has_pending_scalar(self) ||
              rb_obj_class(orig) != rb_obj_class(self))) {
@@ -548,6 +547,11 @@ cumo_na_initialize_copy(VALUE self, VALUE orig)
             src = cumo_na_copy(orig);
         } else {
             src = rb_funcall(rb_obj_class(self), cumo_id_cast, 1, orig);
+        }
+        // What a cast answers when the dtype already matches is the source
+        // itself, which a subclass of that dtype gets.
+        if (src == orig) {
+            src = cumo_na_copy(orig);
         }
         // Of this array's own dtype, either way round: what answers the cast
         // of a subclass is the class the dtype is named by. Anything else, an
@@ -582,9 +586,15 @@ cumo_na_initialize_copy(VALUE self, VALUE orig)
 
     // The buffer here was sized for the shape being replaced, and the store
     // below writes by the new one: letting it go is what makes the store take
-    // one that fits. Measured before the new shape is accepted, and let go
-    // after, as initialize does. No Ruby runs between the two.
-    old_byte_size = cumo_na_data_byte_size(self);
+    // one that fits. Let go of before the new shape rather than after it,
+    // because the copy above is what the store reads and nothing needs this
+    // buffer any more: holding all three at once is what the copy would
+    // otherwise cost. Its size goes by the shape, which is still the old one.
+    // No Ruby runs from here to the store.
+    if (old_ptr != NULL) {
+        CUMO_NA_DATA_PTR(na_self) = NULL;
+        cumo_na_free_data_ptr(self, old_ptr, cumo_na_data_byte_size(self));
+    }
 
     cumo_na_setup(self,CUMO_NA_NDIM(na),CUMO_NA_SHAPE(na));
     cumo_na_drop_pending_scalar(self);
@@ -592,10 +602,6 @@ cumo_na_initialize_copy(VALUE self, VALUE orig)
     // array is, so it carries neither the byte order nor the major. Before the
     // store, whose allocate is Ruby and can freeze this array between the two.
     cumo_na_copy_flags(orig,self);
-    if (old_ptr != NULL) {
-        CUMO_NA_DATA_PTR(na_self) = NULL;
-        cumo_na_free_data_ptr(self, old_ptr, old_byte_size);
-    }
     cumo_na_store(self,src);
     return self;
 }

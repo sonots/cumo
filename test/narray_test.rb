@@ -9734,6 +9734,26 @@ class NArrayTest < Test::Unit::TestCase
           [a.send(:initialize_copy, Cumo::DComplex.new(0)).shape,
            b.send(:initialize_copy, Cumo::DComplex.new(0)).shape]
         },
+        # initialize lets the number go with the shape as well, and the
+        # branch that would have put it in element zero reaches a buffer
+        # nobody took when the new shape is empty.
+        "initialize drops it too" => lambda {
+          x = Cumo::DFloat.cast(1.0)
+          x.send(:initialize, 0)
+          x.allocate
+          y = Cumo::DFloat.cast(1.0)
+          y.send(:initialize, 4)
+          [x.shape, x.inspect.include?("(empty)"), y.inspect.include?("(empty)")]
+        },
+        # The cast of a subclass answers the source itself when the dtype
+        # already matches, so what is read is a copy taken here instead.
+        "subclass of the dtype" => lambda {
+          subf = Class.new(Cumo::DFloat)
+          a = subf.new(3).seq
+          a.sum
+          a.send(:initialize_copy, Cumo::DFloat[7.0, 8.0])
+          [a.instance_of?(subf), a.shape, a.to_a]
+        },
         # What calls initialize_copy for a living.
         "dup and clone" => lambda {
           a = Cumo::DFloat.new(2, 3).seq
@@ -9783,6 +9803,8 @@ class NArrayTest < Test::Unit::TestCase
       "unreadable source=[\"RuntimeError\", [2], \"RuntimeError\", [4], [0]]",
       "other class fails=[\"TypeError\", [2], true]",
       "empty other class=[[0], [0]]",
+      "initialize drops it too=[[0], true, true]",
+      "subclass of the dtype=[true, [2], [7.0, 8.0]]",
       "dup and clone=[true, true, true, true, true, true]"
     ]
     assert_equal(want.join(","), reader.value)
