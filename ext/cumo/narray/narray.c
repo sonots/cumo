@@ -341,6 +341,18 @@ cumo_na_setup(VALUE self, int ndim, size_t *shape)
 }
 
 
+// A number a 0-dimensional cast was told to hold belonged to the shape it had.
+// Not in cumo_na_setup, where every array ever made would pay for the lookup.
+// Above the comment below rather than between it and its function: YARD gives
+// a comment to whatever function comes next.
+static void
+cumo_na_drop_pending_scalar(VALUE self)
+{
+    if (!NIL_P(rb_attr_get(self, cumo_id_pending_scalar))) {
+        rb_ivar_set(self, cumo_id_pending_scalar, Qnil);
+    }
+}
+
 /*
   @overload initialize(shape)
     @param [Array] shape (array of sizes along each dimension)
@@ -376,16 +388,6 @@ cumo_na_setup(VALUE self, int ndim, size_t *shape)
     #   	from t.rb:9:in `<main>'
 
 */
-// A number a 0-dimensional cast was told to hold belonged to the shape it had.
-// Not in cumo_na_setup, where every array ever made would pay for the lookup.
-static void
-cumo_na_drop_pending_scalar(VALUE self)
-{
-    if (!NIL_P(rb_attr_get(self, cumo_id_pending_scalar))) {
-        rb_ivar_set(self, cumo_id_pending_scalar, Qnil);
-    }
-}
-
 static VALUE
 cumo_na_initialize(VALUE self, VALUE args)
 {
@@ -473,6 +475,9 @@ cumo_na_new(VALUE klass, int ndim, size_t *shape)
         rb_raise(rb_eRuntimeError, "allocate did not return a new NArray");
     }
     cumo_na_setup(obj, ndim, shape);
+    // The third way a shape is replaced, since allocate can answer an array
+    // that was lazily given a number.
+    cumo_na_drop_pending_scalar(obj);
     return obj;
 }
 

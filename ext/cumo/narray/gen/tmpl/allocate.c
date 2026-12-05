@@ -55,7 +55,9 @@ static VALUE
         // memory is where it reaches the device.
         {
             VALUE num = rb_attr_get(self, cumo_id_pending_scalar);
-            if (!NIL_P(num)) {
+            // No buffer is taken for an empty array, and the fill below would
+            // hand the kernel a pointer to nothing.
+            if (!NIL_P(num) && CUMO_NA_DATA_PTR(na) != NULL) {
                 if (!OBJ_FROZEN(self)) {
                     rb_ivar_set(self, cumo_id_pending_scalar, Qnil);
                 }

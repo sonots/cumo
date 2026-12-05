@@ -9754,6 +9754,16 @@ class NArrayTest < Test::Unit::TestCase
           a.send(:initialize_copy, Cumo::DFloat[7.0, 8.0])
           [a.instance_of?(subf), a.shape, a.to_a]
         },
+        # allocate is Ruby and can answer an array that was lazily given a
+        # number, which is the third way a shape gets replaced.
+        "new drops it too" => lambda {
+          lazy = Cumo::DFloat.cast(1.0)
+          k = Class.new(Cumo::DFloat)
+          k.define_singleton_method(:allocate) { lazy }
+          r = k.new(0).copy
+          r.allocate
+          [r.equal?(lazy), r.shape, r.inspect.include?("(empty)")]
+        },
         # What calls initialize_copy for a living.
         "dup and clone" => lambda {
           a = Cumo::DFloat.new(2, 3).seq
@@ -9805,6 +9815,7 @@ class NArrayTest < Test::Unit::TestCase
       "empty other class=[[0], [0]]",
       "initialize drops it too=[[0], true, true]",
       "subclass of the dtype=[true, [2], [7.0, 8.0]]",
+      "new drops it too=[true, [0], true]",
       "dup and clone=[true, true, true, true, true, true]"
     ]
     assert_equal(want.join(","), reader.value)
