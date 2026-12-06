@@ -786,6 +786,9 @@ cumo_na_s_eye(int argc, VALUE *argv, VALUE klass)
 
 #define READ 1
 #define WRITE 2
+// For a caller that has already run the Ruby that gives an array its buffer:
+// asking for one again here would run that Ruby a second time.
+#define NOALLOC 4
 
 // A view reads through the array it was made from, so that is where its type
 // lives.
@@ -958,7 +961,7 @@ cumo_na_get_pointer_for_rw(VALUE self, int flag)
             if ((flag & READ) && NIL_P(rb_attr_get(self, cumo_id_pending_scalar))) {
                 rb_raise(rb_eRuntimeError,"cannot read unallocated NArray");
             }
-            if (flag & (READ|WRITE)) {
+            if ((flag & (READ|WRITE)) && !(flag & NOALLOC)) {
                 rb_funcall(self, cumo_id_allocate, 0);
                 ptr = CUMO_NA_DATA_PTR(na);
                 // allocate is a Ruby method, so it is free to return without
@@ -997,7 +1000,7 @@ cumo_na_get_pointer_for_rw(VALUE self, int flag)
                          "longer fits in it");
             }
             ptr = CUMO_NA_DATA_PTR(na);
-            if (flag & (READ|WRITE)) {
+            if ((flag & (READ|WRITE)) && !(flag & NOALLOC)) {
                 if (CUMO_NA_SIZE(na) > 0 && ptr == NULL) {
                     if (NIL_P(rb_attr_get(obj, cumo_id_pending_scalar))) {
                         rb_raise(rb_eRuntimeError,"cannot read/write unallocated NArray");
@@ -1042,6 +1045,15 @@ char *
 cumo_na_get_pointer(VALUE self)
 {
     return cumo_na_get_pointer_for_rw(self, 0);
+}
+
+// For a caller that has already run the Ruby that gives an array its buffer
+// and must run no more: a NULL return says the buffer went away, and the
+// frozen check runs here too because that Ruby is free to freeze the array.
+char *
+cumo_na_get_pointer_for_write_now(VALUE self)
+{
+    return cumo_na_get_pointer_for_rw(self, WRITE|NOALLOC);
 }
 
 int

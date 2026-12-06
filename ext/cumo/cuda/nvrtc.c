@@ -137,6 +137,19 @@ push_strings(VALUE strings, VALUE ary, int n)
     }
 }
 
+// Check every element again, which push_strings did as it went: converting a
+// later element is Ruby, and Ruby is free to put a NUL in one already checked.
+static void
+check_cstrs(VALUE strings)
+{
+    long i;
+
+    for (i = 0; i < RARRAY_LEN(strings); i++) {
+        VALUE s = RARRAY_AREF(strings, i);
+        StringValueCStr(s);
+    }
+}
+
 // Fill buf from strings[from, n]. Cannot raise: push_strings converted and
 // NUL-terminated every element already.
 static void
@@ -197,9 +210,17 @@ rb_nvrtcCreateProgram(
 {
     nvrtcResult status;
     nvrtcProgram _prog;
-    const char* _src = StringValueCStr(src);
-    const char* _name = StringValueCStr(name);
-    int _numHeaders = ary_len(headers, "headers");
+    const char* _src;
+    const char* _name;
+    int _numHeaders;
+
+    // Converting is Ruby, and Ruby is free to replace the string another
+    // pointer was taken from, so every conversion happens before any pointer
+    // is taken. The pointers are read at the bottom, with nothing between
+    // them and the call.
+    StringValue(src);
+    StringValue(name);
+    _numHeaders = ary_len(headers, "headers");
     const char** _headers = NULL;
     const char** _includeNames = NULL;
     VALUE strings;
@@ -216,6 +237,12 @@ rb_nvrtcCreateProgram(
     strings = rb_ary_new_capa((long)_numHeaders * 2);
     push_strings(strings, headers, _numHeaders);
     push_strings(strings, includeNames, _numHeaders);
+    check_cstrs(strings);
+
+    // Before the allocation below, which nothing frees on the way out of a
+    // raise, and these two are the last thing here that can raise.
+    _src = StringValueCStr(src);
+    _name = StringValueCStr(name);
 
     if (_numHeaders > 0) {
         // Both vectors come out of one allocation, so there is one pointer to
@@ -225,13 +252,14 @@ rb_nvrtcCreateProgram(
         fill_cstrs(_headers, strings, 0, _numHeaders);
         fill_cstrs(_includeNames, strings, _numHeaders, _numHeaders);
     }
-
     {
         struct nvrtcCreateProgramParam param = {&_prog, _src, _name, _numHeaders, _headers, _includeNames};
         status = (nvrtcResult)rb_thread_call_without_gvl(nvrtcCreateProgram_without_gvl_cb, &param, NULL, NULL);
     }
 
     free(_headers);
+    RB_GC_GUARD(src);
+    RB_GC_GUARD(name);
     RB_GC_GUARD(strings);
     check_status(status);
     cumo_cuda_handle_set_add(&programs, (size_t)_prog);
@@ -298,7 +326,11 @@ static VALUE
 rb_nvrtcCompileProgram(VALUE self, VALUE prog, VALUE options)
 {
     nvrtcResult status;
-    nvrtcProgram _prog = (nvrtcProgram)cumo_cuda_handle_get(&programs, prog, "nvrtcProgram");
+    nvrtcProgram _prog;
+    // Converted where Ruby still runs and looked up below, where it no longer
+    // does: resolving it is to_int, and that Ruby can both destroy the program
+    // and put a NUL in an option that has been checked for one.
+    size_t given = NUM2SIZET(prog);
     int _numOptions = ary_len(options, "options");
     const char** _options = NULL;
     VALUE strings;
@@ -306,6 +338,8 @@ rb_nvrtcCompileProgram(VALUE self, VALUE prog, VALUE options)
     nvrtc();
     strings = rb_ary_new_capa(_numOptions);
     push_strings(strings, options, _numOptions);
+    check_cstrs(strings);
+    _prog = (nvrtcProgram)cumo_cuda_handle_get_now(&programs, given, "nvrtcProgram");
 
     if (_numOptions > 0) {
         _options = alloc_cstrs(_numOptions);
@@ -362,9 +396,12 @@ static VALUE
 rb_nvrtcAddNameExpression(VALUE self, VALUE prog, VALUE name_expression)
 {
     nvrtcProgram _prog;
-    StringValueCStr(name_expression);
+
+    // The handle between the two conversions: resolving it is to_int, which
+    // is Ruby, and the NUL a String is checked for here can be put in there.
+    StringValue(name_expression);
     _prog = (nvrtcProgram)cumo_cuda_handle_get(&programs, prog, "nvrtcProgram");
-    check_status(nvrtc()->nvrtcAddNameExpression(_prog, RSTRING_PTR(name_expression)));
+    check_status(nvrtc()->nvrtcAddNameExpression(_prog, StringValueCStr(name_expression)));
     RB_GC_GUARD(name_expression);
     return Qnil;
 }
@@ -383,9 +420,10 @@ rb_nvrtcGetLoweredName(VALUE self, VALUE prog, VALUE name_expression)
 {
     nvrtcProgram _prog;
     const char *lowered = NULL;
-    StringValueCStr(name_expression);
+
+    StringValue(name_expression);
     _prog = (nvrtcProgram)cumo_cuda_handle_get(&programs, prog, "nvrtcProgram");
-    check_status(nvrtc()->nvrtcGetLoweredName(_prog, RSTRING_PTR(name_expression), &lowered));
+    check_status(nvrtc()->nvrtcGetLoweredName(_prog, StringValueCStr(name_expression), &lowered));
     RB_GC_GUARD(name_expression);
     return rb_str_new_cstr(lowered);
 }

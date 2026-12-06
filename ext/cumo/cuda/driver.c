@@ -141,13 +141,24 @@ rb_cuLinkAddData(VALUE self, VALUE state, VALUE type, VALUE data, VALUE name)
 {
     // TODO(sonots): Support options.
     CUjitInputType _type = (CUjitInputType)NUM2INT(type);
-    // The image may be a cubin, so it is taken by length and allowed to hold
-    // NUL bytes; the name is a plain C string cuLinkAddData reports errors with.
-    void* _data = (void *)StringValuePtr(data);
-    size_t _size = RSTRING_LEN(data);
-    const char* _name = StringValueCStr(name);
-    CUlinkState _state = (CUlinkState)cumo_cuda_handle_get(&link_states, state, "CUlinkState");
+    void* _data;
+    size_t _size;
+    const char* _name;
+    CUlinkState _state;
     CUresult status;
+
+    // Resolving the handle is Ruby, and Ruby is free to replace a string a
+    // pointer was taken from, so the pointers are taken after it.
+    StringValue(data);
+    StringValue(name);
+    _state = (CUlinkState)cumo_cuda_handle_get(&link_states, state, "CUlinkState");
+    // The name is a plain C string cuLinkAddData reports errors with, and
+    // terminating it can take another buffer when it is the image's string as
+    // well, so it goes first. The image may be a cubin, so it is taken by
+    // length and allowed to hold NUL bytes.
+    _name = StringValueCStr(name);
+    _data = (void *)StringValuePtr(data);
+    _size = RSTRING_LEN(data);
 
     struct cuLinkAddDataParam param = {_state, _type, _data, _size, _name, 0, (CUjit_option*)0, (void**)0};
     status = (CUresult)rb_thread_call_without_gvl(cuLinkAddData_without_gvl_cb, &param, NULL, NULL);
@@ -190,9 +201,14 @@ rb_cuLinkAddFile(VALUE self, VALUE state, VALUE type, VALUE path)
 {
     // TODO(sonots): Support options.
     CUjitInputType _type = (CUjitInputType)NUM2INT(type);
-    const char* _path = StringValueCStr(path);
-    CUlinkState _state = (CUlinkState)cumo_cuda_handle_get(&link_states, state, "CUlinkState");
+    const char* _path;
+    CUlinkState _state;
     CUresult status;
+
+    // The handle first: resolving it is Ruby, which can replace the path.
+    StringValue(path);
+    _state = (CUlinkState)cumo_cuda_handle_get(&link_states, state, "CUlinkState");
+    _path = StringValueCStr(path);
 
     struct cuLinkAddFileParam param = {_state, _type, _path, 0, (CUjit_option*)0, (void **)0};
     status = (CUresult)rb_thread_call_without_gvl(cuLinkAddFile_without_gvl_cb, &param, NULL, NULL);
@@ -338,9 +354,14 @@ static VALUE
 rb_cuModuleGetFunction(VALUE self, VALUE hmod, VALUE name)
 {
     CUfunction _hfunc;
-    const char* _name = StringValueCStr(name);
-    CUmodule _hmod = (CUmodule)cumo_cuda_handle_get(&modules, hmod, "CUmodule");
+    const char* _name;
+    CUmodule _hmod;
     CUresult status;
+
+    // The handle first: resolving it is Ruby, which can replace the name.
+    StringValue(name);
+    _hmod = (CUmodule)cumo_cuda_handle_get(&modules, hmod, "CUmodule");
+    _name = StringValueCStr(name);
 
     struct cuModuleGetFunctionParam param = {&_hfunc, _hmod, _name};
     status = (CUresult)rb_thread_call_without_gvl(cuModuleGetFunction_without_gvl_cb, &param, NULL, NULL);
@@ -384,10 +405,15 @@ rb_cuModuleGetGlobal(VALUE self, VALUE hmod, VALUE name)
 {
     CUdeviceptr _dptr;
     size_t _bytes;
-    const char* _name = StringValueCStr(name);
-    CUmodule _hmod = (CUmodule)cumo_cuda_handle_get(&modules, hmod, "CUmodule");
+    const char* _name;
+    CUmodule _hmod;
     CUresult status;
     VALUE ret;
+
+    // The handle first: resolving it is Ruby, which can replace the name.
+    StringValue(name);
+    _hmod = (CUmodule)cumo_cuda_handle_get(&modules, hmod, "CUmodule");
+    _name = StringValueCStr(name);
 
     struct cuModuleGetGlobalParam param = {&_dptr, &_bytes, _hmod, _name};
     status = (CUresult)rb_thread_call_without_gvl(cuModuleGetGlobal_without_gvl_cb, &param, NULL, NULL);
@@ -526,10 +552,10 @@ rb_cuModuleUnload(VALUE self, VALUE hmod)
 // Execution Control
 //////////////////////////////////////////////
 
+// Runs no Ruby, for a caller that has converted what Ruby handed it already.
 static CUfunction
-function_get(VALUE v)
+function_get_now(size_t handle)
 {
-    size_t handle = NUM2SIZET(v);
     int found;
 
     rb_nativethread_lock_lock(&functions.lock);
@@ -585,6 +611,15 @@ rb_narray_view_layout(VALUE self, VALUE narray)
         rb_raise(rb_eTypeError, "a %s has no layout to hand to a kernel", rb_obj_classname(narray));
     }
     CumoGetNArray(narray, na);
+    // allocate is a Ruby method and can give this array another shape, and
+    // taking the pointer of a view runs it as well, so both of them happen
+    // before the shape and the strides are read rather than between reading
+    // them and using them. An array that has no buffer yet is given one,
+    // which a read on its own refuses to do.
+    if (CUMO_NA_TYPE(na) == CUMO_NARRAY_DATA_T && CUMO_NA_DATA_PTR(na) == NULL && na->size > 0) {
+        rb_funcall(narray, rb_intern("allocate"), 0);
+    }
+    ptr = cumo_na_get_offset_pointer_for_read(narray);
     elmsz = (ssize_t)cumo_na_element_stride(narray);
     strides = rb_ary_new_capa(na->ndim);
     if (CUMO_NA_TYPE(na) == CUMO_NARRAY_VIEW_T) {
@@ -602,10 +637,6 @@ rb_narray_view_layout(VALUE self, VALUE narray)
             s *= (ssize_t)na->shape[k];
         }
     }
-    if (CUMO_NA_TYPE(na) == CUMO_NARRAY_DATA_T && CUMO_NA_DATA_PTR(na) == NULL && na->size > 0) {
-        rb_funcall(narray, rb_intern("allocate"), 0);
-    }
-    ptr = cumo_na_get_offset_pointer_for_read(narray);
     for (k = 0; k < na->ndim; k++) {
         ssize_t d = NUM2SSIZET(RARRAY_AREF(strides, k)) * (ssize_t)(na->shape[k] - 1);
         if (d < 0) lo += d; else hi += d;
@@ -619,10 +650,7 @@ rb_narray_view_layout(VALUE self, VALUE narray)
 static size_t
 kernel_arg_set(VALUE v, kernel_arg_t *slot, void **param)
 {
-    if (RB_TYPE_P(v, T_STRING)) {
-        *param = RSTRING_PTR(v);
-        return (size_t)RSTRING_LEN(v);
-    } else if (RB_FLOAT_TYPE_P(v)) {
+    if (RB_FLOAT_TYPE_P(v)) {
         slot->d = NUM2DBL(v);
         *param = &slot->d;
         return sizeof(double);
@@ -678,49 +706,83 @@ rb_cuLaunchKernel(VALUE self, VALUE hfunc,
                   VALUE block_x, VALUE block_y, VALUE block_z,
                   VALUE shared_mem, VALUE stream, VALUE args)
 {
-    CUfunction f = function_get(hfunc);
+    CUfunction f;
     long i, n;
+    VALUE argv;
     VALUE slots_buf, params_buf, sizes_buf;
     kernel_arg_t *slots;
     void **params;
     size_t *sizes;
+    unsigned int gx, gy, gz, bx, by, bz, shmem;
+    size_t given_func, given_stream = 0;
+    CUstream _stream;
     CUresult status;
 
-    CUstream _stream = NIL_P(stream) ? (CUstream)cumo_cuda_stream() : (CUstream)cumo_cuda_stream_get(stream);
     Check_Type(args, T_ARRAY);
-    n = RARRAY_LEN(args);
+    // Walked through a copy nobody else holds: giving an argument its buffer
+    // runs Ruby, and the array handed over can be emptied from in there,
+    // which this loop would then read past the end of.
+    argv = rb_ary_dup(args);
+    n = RARRAY_LEN(argv);
     slots = ALLOCV_N(kernel_arg_t, slots_buf, n);
     params = ALLOCV_N(void*, params_buf, n);
     sizes = ALLOCV_N(size_t, sizes_buf, n);
-    // Taking an NArray's pointer can allocate it, which runs Ruby code and
-    // with it the GC, so every NArray is resolved before a String's pointer
-    // is taken.
+
+    // Every array is given its buffer first, and nothing is held while that
+    // happens: it is Ruby, and Ruby can unload the module this is about to
+    // launch from, or take the buffer of another argument.
     for (i = 0; i < n; i++) {
-        VALUE v = RARRAY_AREF(args, i);
+        VALUE v = RARRAY_AREF(argv, i);
         if (kernel_arg_is_narray(v)) {
-            slots[i].ptr = cumo_na_get_offset_pointer_for_write(v);
+            cumo_na_get_offset_pointer_for_write(v);
+        }
+    }
+    // Then the rest of the Ruby: the numbers, and the two handles, which are
+    // converted here and looked up below, where Ruby no longer runs.
+    gx = NUM2UINT(grid_x); gy = NUM2UINT(grid_y); gz = NUM2UINT(grid_z);
+    bx = NUM2UINT(block_x); by = NUM2UINT(block_y); bz = NUM2UINT(block_z);
+    shmem = NUM2UINT(shared_mem);
+    given_func = NUM2SIZET(hfunc);
+    if (!NIL_P(stream)) { given_stream = NUM2SIZET(stream); }
+
+    // Then the arguments themselves, which runs no Ruby: a String's bytes and
+    // an array's buffer are the argument, so those pointers are read here
+    // rather than above, and the rest is copied by value. An array the Ruby
+    // above left without a buffer, or froze, is refused rather than written to.
+    for (i = 0; i < n; i++) {
+        VALUE v = RARRAY_AREF(argv, i);
+        if (kernel_arg_is_narray(v)) {
+            cumo_narray_t *na;
+            char *p = cumo_na_get_pointer_for_write_now(v);
+            CumoGetNArray(v, na);
+            // An array of no elements has no buffer to begin with, and a
+            // kernel that is handed one reads nothing out of it.
+            if (p == NULL && CUMO_NA_SIZE(na) > 0) {
+                rb_raise(rb_eRuntimeError, "argument %ld lost its buffer before the launch", i);
+            }
+            slots[i].ptr = p == NULL ? NULL : p + cumo_na_get_offset(v);
             params[i] = &slots[i].ptr;
             sizes[i] = sizeof(void*);
+        } else if (RB_TYPE_P(v, T_STRING)) {
+            params[i] = RSTRING_PTR(v);
+            sizes[i] = (size_t)RSTRING_LEN(v);
         } else {
-            params[i] = NULL;
+            sizes[i] = kernel_arg_set(v, &slots[i], &params[i]);
         }
     }
-    for (i = 0; i < n; i++) {
-        if (params[i] == NULL) {
-            sizes[i] = kernel_arg_set(RARRAY_AREF(args, i), &slots[i], &params[i]);
-        }
-    }
+    // Both handles are looked up here, which runs no Ruby: the function and
+    // the stream the Ruby above destroyed are refused, and neither is held
+    // while another conversion can destroy it.
+    f = function_get_now(given_func);
+    _stream = NIL_P(stream) ? (CUstream)cumo_cuda_stream() : (CUstream)cumo_cuda_stream_get_now(given_stream);
 #if CUDA_VERSION >= 12040
     check_params(f, n, sizes);
 #endif
-    status = cuLaunchKernel(f,
-                            NUM2UINT(grid_x), NUM2UINT(grid_y), NUM2UINT(grid_z),
-                            NUM2UINT(block_x), NUM2UINT(block_y), NUM2UINT(block_z),
-                            NUM2UINT(shared_mem), _stream,
-                            params, NULL);
+    status = cuLaunchKernel(f, gx, gy, gz, bx, by, bz, shmem, _stream, params, NULL);
     ALLOCV_END(sizes_buf);
     ALLOCV_END(params_buf);
     ALLOCV_END(slots_buf);
+    RB_GC_GUARD(argv);
     RB_GC_GUARD(args);
     check_status(status);
     cumo_cuda_runtime_note_device_write();

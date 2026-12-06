@@ -8,6 +8,65 @@ module Cumo::CUDA
       Stream.null.use
     end
 
+    # Giving the array its buffer runs allocate, which is Ruby, and the
+    # buffer's address had already been taken: freeing it from in there and
+    # taking another of the same size hands that address straight back, so the
+    # copy read a buffer with a new owner.
+    test "a buffer freed from inside allocate is not copied with" do
+      p = PinnedMemory.new(4096)
+      p.write([1.0].pack("f") * 1024)
+      a = Cumo::SFloat.new(1024)
+      other = nil
+      a.define_singleton_method(:allocate) do
+        unless @done
+          @done = true
+          p.free
+          other = PinnedMemory.new(4096)
+          other.write([7.0].pack("f") * 1024)
+        end
+        super()
+      end
+      e = assert_raise(ArgumentError) { p.copy(a, :to_narray, nil) }
+      assert_match(/freed/, e.message)
+      Runtime.cudaDeviceSynchronize
+      # A copy that went through would be the whole buffer of the new owner.
+      # What the array holds otherwise is whatever the pool had in that block.
+      assert_not_equal([7.0], a.to_a.uniq)
+      other.free
+    end
+
+    # The frozen check runs where the array is given its buffer, which is
+    # Ruby, so freezing it from in there used to get past the check.
+    test "an array frozen from inside allocate is not copied into" do
+      p = PinnedMemory.new(16)
+      p.write([1.0].pack("f") * 4)
+      a = Cumo::SFloat.new(4)
+      a.define_singleton_method(:allocate) { super().tap { freeze } }
+      assert_raise(::RuntimeError) { p.copy(a, :to_narray, nil) }
+      Runtime.cudaDeviceSynchronize
+      p.free
+    end
+
+    # The buffer was asked for again after the copy had its pointers, and
+    # asking took to_int of the handle, which is Ruby: that second answer
+    # could free the array the copy was about to write to.
+    test "the handle of a pinned buffer is converted once" do
+      p = PinnedMemory.new(16)
+      p.write([1.0].pack("f") * 4)
+      a = Cumo::SFloat.new(4)
+      handle = p.handle
+      n = 0
+      h = Object.new
+      h.define_singleton_method(:to_int) do
+        n += 1
+        handle
+      end
+      Runtime.memcpy_pinned_to_narray(h, a, nil)
+      Runtime.cudaDeviceSynchronize
+      assert_equal([1, [1.0] * 4], [n, a.to_a])
+      p.free
+    end
+
     test "a buffer holds bytes that are read and written within its size" do
       p = PinnedMemory.new(16)
       assert_equal(16, p.bytesize)

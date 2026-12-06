@@ -68,17 +68,26 @@ cumo_cuda_handle_set_serial(cumo_cuda_handle_set_t *set, size_t handle)
     return (size_t)serial;
 }
 
-// Raises unless the Integer names a handle this process created and has not
-// destroyed. NUM2SIZET rejects non-Integers first.
+// Raises unless the handle is one this process created and has not destroyed.
+// Runs no Ruby, for a caller that has converted every Integer it was handed
+// already and must not run any more.
 static inline size_t
-cumo_cuda_handle_get(cumo_cuda_handle_set_t *set, VALUE v, const char *what)
+cumo_cuda_handle_get_now(cumo_cuda_handle_set_t *set, size_t handle, const char *what)
 {
-    size_t handle = NUM2SIZET(v);
-
     if (!cumo_cuda_handle_set_live_p(set, handle)) {
         rb_raise(rb_eArgError, "not a live %s", what);
     }
     return handle;
+}
+
+// Same, from the Integer Ruby handed over. NUM2SIZET takes to_int of whatever
+// it is given, so Ruby runs in here: a caller holding a pointer of its own
+// takes it after this, not before, and one that needs two handles converts
+// both before it looks either of them up.
+static inline size_t
+cumo_cuda_handle_get(cumo_cuda_handle_set_t *set, VALUE v, const char *what)
+{
+    return cumo_cuda_handle_get_now(set, NUM2SIZET(v), what);
 }
 
 // Same, and forgets the handle, so a second destroy raises instead of handing
@@ -103,10 +112,10 @@ cumo_cuda_handle_take(cumo_cuda_handle_set_t *set, VALUE v, const char *what)
 // Same, and only for the handle that is still the one the serial was read for:
 // an address goes back to the driver on a destroy and comes out of the next
 // create, so what holds it now may no longer be what the caller looked at.
+// Takes the converted handle, so asking runs no Ruby.
 static inline size_t
-cumo_cuda_handle_take_serial(cumo_cuda_handle_set_t *set, VALUE v, size_t serial, const char *what)
+cumo_cuda_handle_take_serial(cumo_cuda_handle_set_t *set, size_t handle, size_t serial, const char *what)
 {
-    size_t handle = NUM2SIZET(v);
     st_data_t key = (st_data_t)handle;
     st_data_t found = 0;
 
