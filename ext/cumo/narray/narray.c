@@ -1076,6 +1076,28 @@ cumo_na_arg_ready(VALUE a, int mode)
     }
 }
 
+// Refuses an array that no longer has the shape the call was set up with.
+// The element count alone does not say: a call that sizes one argument from
+// another's shape, as cuDNN sizes the parameters of a batch norm from the
+// channels of its input, would read and write past the end of the one it
+// sized. Runs no Ruby, so it goes with the pointers.
+void
+cumo_na_arg_check_shape(VALUE a, size_t ndim, const size_t *shape, const char *name)
+{
+    cumo_narray_t *na;
+    size_t i;
+
+    CumoGetNArray(a, na);
+    if ((size_t)na->ndim != ndim) {
+        rb_raise(cumo_na_eShapeError, "%s no longer has the shape the call needs", name);
+    }
+    for (i = 0; i < ndim; ++i) {
+        if (na->shape[i] != shape[i]) {
+            rb_raise(cumo_na_eShapeError, "%s no longer has the shape the call needs", name);
+        }
+    }
+}
+
 // The pointer of an array that still holds what the call reads and writes,
 // which runs no Ruby. size is how many elements that is, from the shape the
 // call was set up with rather than from the array as it is now: free and a

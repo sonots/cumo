@@ -1195,6 +1195,36 @@ class CUDNNTest < Test::Unit::TestCase
       end
       want[:shrunk] = "Cumo::NArray::ShapeError: x no longer holds the 16 elements the call needs"
 
+      # cuDNN sizes every parameter array from the channels it finds in x's
+      # shape, and the descriptors read that shape after the Ruby: the same
+      # number of elements in another shape wrote past the end of ggamma and
+      # gbeta, into whatever the pool had put after them.
+      got[:reshaped] = refusal do
+        x = Cumo::SFloat.new(8, 16).seq(1)
+        gx = Cumo::SFloat.new(8, 16)
+        gx.define_singleton_method(:allocate) do
+          unless @done
+            @done = true
+            x.free
+            x.__send__(:initialize, 4, 32)
+            x.allocate
+          end
+          super()
+        end
+        x.batch_norm_backward(Cumo::SFloat.new(16).fill(1.0), Cumo::SFloat.new(8, 16).fill(1.0), gx: gx)
+      end
+      want[:reshaped] = "Cumo::NArray::ShapeError: x no longer has the shape the call needs"
+
+      # cuDNN blends the running statistics with what they already hold, so an
+      # unallocated one used to mix in whatever the pool left in its block.
+      got[:unallocated_running] = refusal do
+        Cumo::SFloat.new(8, 4).seq(1).batch_norm(
+          Cumo::SFloat.new(4).fill(1.0), Cumo::SFloat.new(4).fill(0.0),
+          running_mean: Cumo::SFloat.new(4), running_var: Cumo::SFloat.new(4).fill(1.0)
+        )
+      end
+      want[:unallocated_running] = "RuntimeError: cannot read unallocated NArray"
+
       # The frozen check runs where the array is given its buffer, which is
       # Ruby, so freezing it from in there has to be caught where the pointer
       # is taken.

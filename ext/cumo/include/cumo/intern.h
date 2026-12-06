@@ -31,6 +31,7 @@ char *cumo_na_get_pointer_for_write_now(VALUE);
 #define CUMO_NA_ARG_READ_WRITE (CUMO_NA_ARG_READ|CUMO_NA_ARG_WRITE)
 void cumo_na_arg_ready(VALUE a, int mode);
 char *cumo_na_arg_pointer(VALUE a, int mode, const char *name, size_t size);
+void cumo_na_arg_check_shape(VALUE a, size_t ndim, const size_t *shape, const char *name);
 char *cumo_na_get_pointer_for_read(VALUE);
 char *cumo_na_get_pointer_for_read_write(VALUE);
 size_t cumo_na_get_offset(VALUE self);

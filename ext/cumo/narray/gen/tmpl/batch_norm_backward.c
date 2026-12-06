@@ -56,6 +56,8 @@ static VALUE
 
     VALUE x_cont, gamma_cont, gy_cont;
     size_t x_size, gamma_size, gy_size, gx_size, ggamma_size, gbeta_size;
+    size_t x_shape_was[CUMO_NA_MAX_DIMENSION];
+    size_t x_ndim_was;
     size_t mean_size = 0, inv_std_size = 0;
     cudnnTensorDescriptor_t x_desc = 0;
     cudnnTensorDescriptor_t bn_desc = 0;
@@ -148,6 +150,11 @@ static VALUE
         cumo_cuda_cudnn_check_output(gbeta, <%=cudnn_param_class%>, gamma_ndim, gamma_shape);
     }
 
+    // The descriptors below are built from x's shape after the Ruby, and cuDNN
+    // sizes every parameter array from the channels it finds there, so the
+    // shape is held to the one the parameters were checked against.
+    x_ndim_was = (size_t)CUMO_RNARRAY_NDIM(x_cont);
+    memcpy(x_shape_was, CUMO_RNARRAY_SHAPE(x_cont), x_ndim_was * sizeof(size_t));
     // What the shapes above were checked as, before the Ruby below can leave
     // an array holding fewer elements.
     x_size = CUMO_RNARRAY_SIZE(x_cont);
@@ -173,6 +180,7 @@ static VALUE
     handle = cumo_cuda_cudnn_handle();
 
     // Then the pointers, with no Ruby left to run.
+    cumo_na_arg_check_shape(x_cont, x_ndim_was, x_shape_was, "x");
     x_cont_ptr = cumo_na_arg_pointer(x_cont, CUMO_NA_ARG_READ, "x", x_size);
     gamma_cont_ptr = cumo_na_arg_pointer(gamma_cont, CUMO_NA_ARG_READ, "gamma", gamma_size);
     gy_cont_ptr = cumo_na_arg_pointer(gy_cont, CUMO_NA_ARG_READ, "gy", gy_size);

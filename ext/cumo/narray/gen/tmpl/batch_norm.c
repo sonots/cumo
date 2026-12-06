@@ -68,6 +68,8 @@ static VALUE
 
     VALUE x_cont, gamma_cont, beta_cont;
     size_t x_size, gamma_size, beta_size, y_size;
+    size_t x_shape_was[CUMO_NA_MAX_DIMENSION];
+    size_t x_ndim_was;
     size_t running_mean_size = 0, running_var_size = 0, mean_size = 0, inv_std_size = 0;
     cudnnTensorDescriptor_t x_desc = 0;
     cudnnTensorDescriptor_t bn_desc = 0;
@@ -170,6 +172,11 @@ static VALUE
         cumo_cuda_cudnn_check_output(y, cT, x_ndim, x_shape);
     }
 
+    // The descriptors below are built from x's shape after the Ruby, and cuDNN
+    // sizes every parameter array from the channels it finds there, so the
+    // shape is held to the one the parameters were checked against.
+    x_ndim_was = (size_t)CUMO_RNARRAY_NDIM(x_cont);
+    memcpy(x_shape_was, CUMO_RNARRAY_SHAPE(x_cont), x_ndim_was * sizeof(size_t));
     // What the shapes above were checked as, before the Ruby below can leave
     // an array holding fewer elements.
     x_size = CUMO_RNARRAY_SIZE(x_cont);
@@ -186,8 +193,11 @@ static VALUE
     cumo_na_arg_ready(gamma_cont, CUMO_NA_ARG_READ);
     cumo_na_arg_ready(beta_cont, CUMO_NA_ARG_READ);
     cumo_na_arg_ready(y, CUMO_NA_ARG_WRITE);
-    if (running_mean != Qnil) { cumo_na_arg_ready(running_mean, CUMO_NA_ARG_WRITE); }
-    if (running_var != Qnil) { cumo_na_arg_ready(running_var, CUMO_NA_ARG_WRITE); }
+    // cuDNN mixes the running statistics with what they already hold, so an
+    // unallocated one is refused rather than given a block of the pool to
+    // blend in.
+    if (running_mean != Qnil) { cumo_na_arg_ready(running_mean, CUMO_NA_ARG_READ_WRITE); }
+    if (running_var != Qnil) { cumo_na_arg_ready(running_var, CUMO_NA_ARG_READ_WRITE); }
     if (mean != Qnil) { cumo_na_arg_ready(mean, CUMO_NA_ARG_WRITE); }
     if (inv_std != Qnil) { cumo_na_arg_ready(inv_std, CUMO_NA_ARG_WRITE); }
 
@@ -195,15 +205,16 @@ static VALUE
     handle = cumo_cuda_cudnn_handle();
 
     // Then the pointers, with no Ruby left to run.
+    cumo_na_arg_check_shape(x_cont, x_ndim_was, x_shape_was, "x");
     x_cont_ptr = cumo_na_arg_pointer(x_cont, CUMO_NA_ARG_READ, "x", x_size);
     gamma_cont_ptr = cumo_na_arg_pointer(gamma_cont, CUMO_NA_ARG_READ, "gamma", gamma_size);
     beta_cont_ptr = cumo_na_arg_pointer(beta_cont, CUMO_NA_ARG_READ, "beta", beta_size);
     y_ptr = cumo_na_arg_pointer(y, CUMO_NA_ARG_WRITE, "y", y_size);
     if (running_mean != Qnil) {
-        running_mean_ptr = cumo_na_arg_pointer(running_mean, CUMO_NA_ARG_WRITE, "running_mean", running_mean_size);
+        running_mean_ptr = cumo_na_arg_pointer(running_mean, CUMO_NA_ARG_READ_WRITE, "running_mean", running_mean_size);
     }
     if (running_var != Qnil) {
-        running_var_ptr = cumo_na_arg_pointer(running_var, CUMO_NA_ARG_WRITE, "running_var", running_var_size);
+        running_var_ptr = cumo_na_arg_pointer(running_var, CUMO_NA_ARG_READ_WRITE, "running_var", running_var_size);
     }
     if (mean != Qnil) {
         mean_ptr = cumo_na_arg_pointer(mean, CUMO_NA_ARG_WRITE, "mean", mean_size);
