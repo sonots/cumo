@@ -1,5 +1,11 @@
 inherit_from: .rubocop_todo.yml
 
+# Without this, AllCops/Exclude below replaces the defaults rather than adding
+# to them, and vendor/bundle on CI becomes part of what rubocop inspects.
+inherit_mode:
+  merge:
+    - Exclude
+
 plugins: rubocop-performance
 
 AllCops:
