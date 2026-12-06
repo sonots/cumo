@@ -193,55 +193,6 @@ check_contiguous_array(VALUE a, VALUE klass, int ndim, const char *name)
     return na;
 }
 
-#define ARG_R  1
-#define ARG_W  2
-#define ARG_RW (ARG_R|ARG_W)
-
-// Gives an array its buffer, which runs allocate and so is Ruby. Every
-// argument of a call goes through this before any pointer is taken, because
-// that Ruby is free to take the buffer of an array already held, or to leave
-// it holding fewer elements than the call was set up for.
-static void
-arg_ready(VALUE a, int mode)
-{
-    switch (mode) {
-    case ARG_R:
-        cumo_na_get_offset_pointer_for_read(a);
-        break;
-    case ARG_W:
-        cumo_na_get_offset_pointer_for_write(a);
-        break;
-    default:
-        cumo_na_get_offset_pointer_for_read_write(a);
-        break;
-    }
-}
-
-// The pointer of an array that still holds what the call reads and writes,
-// which runs no Ruby. size is how many elements that is, from the shape this
-// call was set up with: the Ruby above can give an array a smaller buffer,
-// which free and a private initialize is enough for, and the dimensions here
-// were read before it ran. One that lost its buffer, or that Ruby froze, is
-// refused rather than handed over.
-static void*
-arg_pointer(VALUE a, int mode, const char *name, size_t size)
-{
-    cumo_narray_t *na;
-    char *p = (mode & ARG_W) ? cumo_na_get_pointer_for_write_now(a) : cumo_na_get_pointer(a);
-
-    CumoGetNArray(a, na);
-    if (CUMO_NA_SIZE(na) != size) {
-        rb_raise(cumo_na_eShapeError, "%s no longer holds the %"PRIuSIZE" elements the call needs", name, size);
-    }
-    // An array of no elements has no buffer to begin with, which is not the
-    // same as having lost one: orgqr takes k from the length of tau, and that
-    // can be 0 where the matrix is not empty.
-    if (p == NULL && size > 0) {
-        rb_raise(rb_eRuntimeError, "%s lost its buffer before the call", name);
-    }
-    return p == NULL ? NULL : p + cumo_na_get_offset(a);
-}
-
 typedef struct {
     cusolver_context_t ctx;
     cudaDataType dtype;
@@ -721,11 +672,11 @@ rb_cusolver_getrf(VALUE self, VALUE a)
     if (k == 0) {
         return rb_assoc_new(ipiv, INT2FIX(0));
     }
-    arg_ready(a, ARG_RW);
-    arg_ready(ipiv, ARG_W);
+    cumo_na_arg_ready(a, CUMO_NA_ARG_READ_WRITE);
+    cumo_na_arg_ready(ipiv, CUMO_NA_ARG_WRITE);
     c.ctx = cusolver_context();
-    c.a = arg_pointer(a, ARG_RW, "a", (size_t)(c.m * c.n));
-    c.ipiv = (int64_t*)arg_pointer(ipiv, ARG_W, "ipiv", k);
+    c.a = cumo_na_arg_pointer(a, CUMO_NA_ARG_READ_WRITE, "a", (size_t)(c.m * c.n));
+    c.ipiv = (int64_t*)cumo_na_arg_pointer(ipiv, CUMO_NA_ARG_WRITE, "ipiv", k);
     rb_ensure(getrf_body, (VALUE)&c, call_ensure, (VALUE)&c);
     return rb_assoc_new(ipiv, INT2NUM(c.info));
 }
@@ -787,19 +738,19 @@ rb_cusolver_getrs(int argc, VALUE *argv, VALUE self)
     if (c.n == 0 || c.nrhs == 0) {
         return Qnil;
     }
-    arg_ready(ipiv, ARG_R);
-    arg_ready(lu, ARG_R);
-    arg_ready(b, ARG_RW);
+    cumo_na_arg_ready(ipiv, CUMO_NA_ARG_READ);
+    cumo_na_arg_ready(lu, CUMO_NA_ARG_READ);
+    cumo_na_arg_ready(b, CUMO_NA_ARG_READ_WRITE);
     c.ctx = cusolver_context();
     // Reading the pivots back takes a host buffer, which can run a finalizer,
     // so it happens before the pointers below rather than between them and
     // the call: what was checked is then what cuSOLVER is handed.
     if (NIL_P(check) || RTEST(check)) {
-        check_pivots((const int64_t*)arg_pointer(ipiv, ARG_R, "ipiv", (size_t)c.n), c.n);
+        check_pivots((const int64_t*)cumo_na_arg_pointer(ipiv, CUMO_NA_ARG_READ, "ipiv", (size_t)c.n), c.n);
     }
-    c.ipiv = (int64_t*)arg_pointer(ipiv, ARG_R, "ipiv", (size_t)c.n);
-    c.a = arg_pointer(lu, ARG_R, "lu", (size_t)(c.n * c.n));
-    c.b = arg_pointer(b, ARG_RW, "b", (size_t)(c.n * c.nrhs));
+    c.ipiv = (int64_t*)cumo_na_arg_pointer(ipiv, CUMO_NA_ARG_READ, "ipiv", (size_t)c.n);
+    c.a = cumo_na_arg_pointer(lu, CUMO_NA_ARG_READ, "lu", (size_t)(c.n * c.n));
+    c.b = cumo_na_arg_pointer(b, CUMO_NA_ARG_READ_WRITE, "b", (size_t)(c.n * c.nrhs));
     rb_ensure(getrs_body, (VALUE)&c, call_ensure, (VALUE)&c);
     return Qnil;
 }
@@ -872,9 +823,9 @@ rb_cusolver_potrf(int argc, VALUE *argv, VALUE self)
     if (c.n == 0) {
         return c.skip_info ? Qnil : INT2FIX(0);
     }
-    arg_ready(a, ARG_RW);
+    cumo_na_arg_ready(a, CUMO_NA_ARG_READ_WRITE);
     c.ctx = cusolver_context();
-    c.a = arg_pointer(a, ARG_RW, "a", (size_t)(c.n * c.n));
+    c.a = cumo_na_arg_pointer(a, CUMO_NA_ARG_READ_WRITE, "a", (size_t)(c.n * c.n));
     rb_ensure(potrf_body, (VALUE)&c, call_ensure, (VALUE)&c);
     return c.skip_info ? Qnil : INT2NUM(c.info);
 }
@@ -912,11 +863,11 @@ rb_cusolver_potrs(VALUE self, VALUE a, VALUE b, VALUE uplo)
     if (c.n == 0 || c.nrhs == 0) {
         return Qnil;
     }
-    arg_ready(a, ARG_R);
-    arg_ready(b, ARG_RW);
+    cumo_na_arg_ready(a, CUMO_NA_ARG_READ);
+    cumo_na_arg_ready(b, CUMO_NA_ARG_READ_WRITE);
     c.ctx = cusolver_context();
-    c.a = arg_pointer(a, ARG_R, "a", (size_t)(c.n * c.n));
-    c.b = arg_pointer(b, ARG_RW, "b", (size_t)(c.n * c.nrhs));
+    c.a = cumo_na_arg_pointer(a, CUMO_NA_ARG_READ, "a", (size_t)(c.n * c.n));
+    c.b = cumo_na_arg_pointer(b, CUMO_NA_ARG_READ_WRITE, "b", (size_t)(c.n * c.nrhs));
     rb_ensure(potrs_body, (VALUE)&c, call_ensure, (VALUE)&c);
     return Qnil;
 }
@@ -946,9 +897,9 @@ rb_cusolver_potri(VALUE self, VALUE a, VALUE uplo)
     if (c.n == 0) {
         return INT2FIX(0);
     }
-    arg_ready(a, ARG_RW);
+    cumo_na_arg_ready(a, CUMO_NA_ARG_READ_WRITE);
     c.ctx = cusolver_context();
-    c.a = arg_pointer(a, ARG_RW, "a", (size_t)(c.n * c.n));
+    c.a = cumo_na_arg_pointer(a, CUMO_NA_ARG_READ_WRITE, "a", (size_t)(c.n * c.n));
     rb_ensure(potri_body, (VALUE)&c, call_ensure, (VALUE)&c);
     return INT2NUM(c.info);
 }
@@ -1007,11 +958,11 @@ rb_cusolver_syevd(VALUE self, VALUE a, VALUE w, VALUE vectors, VALUE il, VALUE i
     if (c.n == 0) {
         return rb_assoc_new(INT2FIX(0), INT2FIX(0));
     }
-    arg_ready(a, ARG_RW);
-    arg_ready(w, ARG_W);
+    cumo_na_arg_ready(a, CUMO_NA_ARG_READ_WRITE);
+    cumo_na_arg_ready(w, CUMO_NA_ARG_WRITE);
     c.ctx = cusolver_context();
-    c.a = arg_pointer(a, ARG_RW, "a", (size_t)(c.n * c.n));
-    c.w = arg_pointer(w, ARG_W, "w", (size_t)c.n);
+    c.a = cumo_na_arg_pointer(a, CUMO_NA_ARG_READ_WRITE, "a", (size_t)(c.n * c.n));
+    c.w = cumo_na_arg_pointer(w, CUMO_NA_ARG_WRITE, "w", (size_t)c.n);
     rb_ensure(syevd_body, (VALUE)&c, call_ensure, (VALUE)&c);
     return rb_assoc_new(LL2NUM(c.meig), INT2NUM(c.info));
 }
@@ -1050,13 +1001,13 @@ rb_cusolver_sygvd(VALUE self, VALUE a, VALUE b, VALUE w, VALUE vectors, VALUE il
     if (c.n == 0) {
         return rb_assoc_new(INT2FIX(0), INT2FIX(0));
     }
-    arg_ready(a, ARG_RW);
-    arg_ready(b, ARG_RW);
-    arg_ready(w, ARG_W);
+    cumo_na_arg_ready(a, CUMO_NA_ARG_READ_WRITE);
+    cumo_na_arg_ready(b, CUMO_NA_ARG_READ_WRITE);
+    cumo_na_arg_ready(w, CUMO_NA_ARG_WRITE);
     c.ctx = cusolver_context();
-    c.a = arg_pointer(a, ARG_RW, "a", (size_t)(c.n * c.n));
-    c.b = arg_pointer(b, ARG_RW, "b", (size_t)(c.n * c.n));
-    c.w = arg_pointer(w, ARG_W, "w", (size_t)c.n);
+    c.a = cumo_na_arg_pointer(a, CUMO_NA_ARG_READ_WRITE, "a", (size_t)(c.n * c.n));
+    c.b = cumo_na_arg_pointer(b, CUMO_NA_ARG_READ_WRITE, "b", (size_t)(c.n * c.n));
+    c.w = cumo_na_arg_pointer(w, CUMO_NA_ARG_WRITE, "w", (size_t)c.n);
     rb_ensure(sygvd_body, (VALUE)&c, call_ensure, (VALUE)&c);
     return rb_assoc_new(LL2NUM(c.meig), INT2NUM(c.info));
 }
@@ -1120,18 +1071,18 @@ rb_cusolver_gesvd(VALUE self, VALUE a, VALUE s, VALUE u, VALUE vt, VALUE job)
     if (c.n == 0) {
         return INT2FIX(0);
     }
-    arg_ready(a, ARG_RW);
-    arg_ready(s, ARG_W);
+    cumo_na_arg_ready(a, CUMO_NA_ARG_READ_WRITE);
+    cumo_na_arg_ready(s, CUMO_NA_ARG_WRITE);
     if (c.job != 'N') {
-        arg_ready(u, ARG_W);
-        arg_ready(vt, ARG_W);
+        cumo_na_arg_ready(u, CUMO_NA_ARG_WRITE);
+        cumo_na_arg_ready(vt, CUMO_NA_ARG_WRITE);
     }
     c.ctx = cusolver_context();
-    c.a = arg_pointer(a, ARG_RW, "a", (size_t)(c.m * c.n));
-    c.w = arg_pointer(s, ARG_W, "s", (size_t)c.n);
+    c.a = cumo_na_arg_pointer(a, CUMO_NA_ARG_READ_WRITE, "a", (size_t)(c.m * c.n));
+    c.w = cumo_na_arg_pointer(s, CUMO_NA_ARG_WRITE, "s", (size_t)c.n);
     if (c.job != 'N') {
-        c.u = arg_pointer(u, ARG_W, "u", (size_t)(c.m * (c.job == 'A' ? c.m : c.n)));
-        c.vt = arg_pointer(vt, ARG_W, "vt", (size_t)(c.n * c.n));
+        c.u = cumo_na_arg_pointer(u, CUMO_NA_ARG_WRITE, "u", (size_t)(c.m * (c.job == 'A' ? c.m : c.n)));
+        c.vt = cumo_na_arg_pointer(vt, CUMO_NA_ARG_WRITE, "vt", (size_t)(c.n * c.n));
     }
     rb_ensure(gesvd_body, (VALUE)&c, call_ensure, (VALUE)&c);
     return INT2NUM(c.info);
@@ -1162,11 +1113,11 @@ rb_cusolver_gesvdj_batched(VALUE self, VALUE a, VALUE s)
     if (c.k == 0 || c.m == 0 || c.n == 0) {
         return INT2FIX(0);
     }
-    arg_ready(a, ARG_RW);
-    arg_ready(s, ARG_W);
+    cumo_na_arg_ready(a, CUMO_NA_ARG_READ_WRITE);
+    cumo_na_arg_ready(s, CUMO_NA_ARG_WRITE);
     c.ctx = cusolver_context();
-    c.a = arg_pointer(a, ARG_RW, "a", (size_t)(c.k * c.n * c.m));
-    c.w = arg_pointer(s, ARG_W, "s", (size_t)(c.k * (c.m < c.n ? c.m : c.n)));
+    c.a = cumo_na_arg_pointer(a, CUMO_NA_ARG_READ_WRITE, "a", (size_t)(c.k * c.n * c.m));
+    c.w = cumo_na_arg_pointer(s, CUMO_NA_ARG_WRITE, "s", (size_t)(c.k * (c.m < c.n ? c.m : c.n)));
     rb_ensure(gesvdj_batched_body, (VALUE)&c, call_ensure, (VALUE)&c);
     return INT2NUM(c.info);
 }
@@ -1206,11 +1157,11 @@ rb_cusolver_geqrf(VALUE self, VALUE a, VALUE tau)
     if (c.m == 0 || c.n == 0) {
         return Qnil;
     }
-    arg_ready(a, ARG_RW);
-    arg_ready(tau, ARG_W);
+    cumo_na_arg_ready(a, CUMO_NA_ARG_READ_WRITE);
+    cumo_na_arg_ready(tau, CUMO_NA_ARG_WRITE);
     c.ctx = cusolver_context();
-    c.a = arg_pointer(a, ARG_RW, "a", (size_t)(c.m * c.n));
-    c.tau = arg_pointer(tau, ARG_W, "tau", (size_t)(c.m < c.n ? c.m : c.n));
+    c.a = cumo_na_arg_pointer(a, CUMO_NA_ARG_READ_WRITE, "a", (size_t)(c.m * c.n));
+    c.tau = cumo_na_arg_pointer(tau, CUMO_NA_ARG_WRITE, "tau", (size_t)(c.m < c.n ? c.m : c.n));
     rb_ensure(geqrf_body, (VALUE)&c, call_ensure, (VALUE)&c);
     return Qnil;
 }
@@ -1244,11 +1195,11 @@ rb_cusolver_orgqr(VALUE self, VALUE a, VALUE tau)
     if (c.n == 0) {
         return Qnil;
     }
-    arg_ready(a, ARG_RW);
-    arg_ready(tau, ARG_R);
+    cumo_na_arg_ready(a, CUMO_NA_ARG_READ_WRITE);
+    cumo_na_arg_ready(tau, CUMO_NA_ARG_READ);
     c.ctx = cusolver_context();
-    c.a = arg_pointer(a, ARG_RW, "a", (size_t)(c.m * c.n));
-    c.tau = arg_pointer(tau, ARG_R, "tau", (size_t)c.k);
+    c.a = cumo_na_arg_pointer(a, CUMO_NA_ARG_READ_WRITE, "a", (size_t)(c.m * c.n));
+    c.tau = cumo_na_arg_pointer(tau, CUMO_NA_ARG_READ, "tau", (size_t)c.k);
     rb_ensure(orgqr_body, (VALUE)&c, call_ensure, (VALUE)&c);
     return Qnil;
 }
@@ -1309,16 +1260,16 @@ rb_cusolver_geev(VALUE self, VALUE a, VALUE w, VALUE vr)
     if (c.n == 0) {
         return INT2FIX(0);
     }
-    arg_ready(a, ARG_RW);
-    arg_ready(w, ARG_W);
+    cumo_na_arg_ready(a, CUMO_NA_ARG_READ_WRITE);
+    cumo_na_arg_ready(w, CUMO_NA_ARG_WRITE);
     if (!NIL_P(vr)) {
-        arg_ready(vr, ARG_W);
+        cumo_na_arg_ready(vr, CUMO_NA_ARG_WRITE);
     }
     c.ctx = cusolver_context();
-    c.a = arg_pointer(a, ARG_RW, "a", (size_t)(c.n * c.n));
-    c.w = arg_pointer(w, ARG_W, "w", (size_t)c.n);
+    c.a = cumo_na_arg_pointer(a, CUMO_NA_ARG_READ_WRITE, "a", (size_t)(c.n * c.n));
+    c.w = cumo_na_arg_pointer(w, CUMO_NA_ARG_WRITE, "w", (size_t)c.n);
     if (!NIL_P(vr)) {
-        c.u = arg_pointer(vr, ARG_W, "vr", (size_t)(c.n * c.n));
+        c.u = cumo_na_arg_pointer(vr, CUMO_NA_ARG_WRITE, "vr", (size_t)(c.n * c.n));
     }
     rb_ensure(geev_body, (VALUE)&c, call_ensure, (VALUE)&c);
     return INT2NUM(c.info);
@@ -1437,14 +1388,14 @@ rb_cusolver_sytrf(VALUE self, VALUE a, VALUE uplo, VALUE hermitian)
     if (c.n == 0) {
         return rb_assoc_new(ipiv, INT2FIX(0));
     }
-    arg_ready(a, ARG_RW);
-    arg_ready(ipiv, ARG_W);
+    cumo_na_arg_ready(a, CUMO_NA_ARG_READ_WRITE);
+    cumo_na_arg_ready(ipiv, CUMO_NA_ARG_WRITE);
     c.ctx = cusolver_context();
-    c.a = arg_pointer(a, ARG_RW, "a", (size_t)(c.n * c.n));
+    c.a = cumo_na_arg_pointer(a, CUMO_NA_ARG_READ_WRITE, "a", (size_t)(c.n * c.n));
 #ifdef HAVE_CUSOLVERDNXSYTRF
-    c.ipiv = (int64_t*)arg_pointer(ipiv, ARG_W, "ipiv", n);
+    c.ipiv = (int64_t*)cumo_na_arg_pointer(ipiv, CUMO_NA_ARG_WRITE, "ipiv", n);
 #else
-    c.ipiv32 = (int*)arg_pointer(ipiv, ARG_W, "ipiv", n);
+    c.ipiv32 = (int*)cumo_na_arg_pointer(ipiv, CUMO_NA_ARG_WRITE, "ipiv", n);
 #endif
     rb_ensure(sytrf_body, (VALUE)&c, call_ensure, (VALUE)&c);
     return rb_assoc_new(ipiv, INT2NUM(c.info));

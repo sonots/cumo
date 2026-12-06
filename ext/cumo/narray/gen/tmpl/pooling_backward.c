@@ -44,6 +44,7 @@ static VALUE
     size_t *x_shape;
 
     VALUE x_cont, y_cont, gy_cont;
+    size_t x_size, y_size, gy_size, gx_size;
     cudnnTensorDescriptor_t x_desc = 0;
     cudnnTensorDescriptor_t y_desc = 0;
     cudnnPoolingDescriptor_t pool_desc = 0;
@@ -109,12 +110,26 @@ static VALUE
     y_cont = cumo_na_as_contiguous_array(y);
     gy_cont = cumo_na_as_contiguous_array(gy);
 
-    x_cont_ptr = cumo_na_get_offset_pointer_for_read(x_cont);
-    y_cont_ptr = cumo_na_get_offset_pointer_for_read(y_cont);
-    gy_cont_ptr = cumo_na_get_offset_pointer_for_read(gy_cont);
-    gx_ptr = cumo_na_get_offset_pointer_for_write(gx);
+    // What the shapes above were checked as, before the Ruby below can leave
+    // an array holding fewer elements.
+    x_size = CUMO_RNARRAY_SIZE(x_cont);
+    y_size = CUMO_RNARRAY_SIZE(y_cont);
+    gy_size = CUMO_RNARRAY_SIZE(gy_cont);
+    gx_size = CUMO_RNARRAY_SIZE(gx);
+    // Every argument is given its buffer first: that runs allocate, which is
+    // Ruby, and Ruby is free to take the buffer of another argument.
+    cumo_na_arg_ready(x_cont, CUMO_NA_ARG_READ);
+    cumo_na_arg_ready(y_cont, CUMO_NA_ARG_READ);
+    cumo_na_arg_ready(gy_cont, CUMO_NA_ARG_READ);
+    cumo_na_arg_ready(gx, CUMO_NA_ARG_WRITE);
 
     handle = cumo_cuda_cudnn_handle();
+
+    // Then the pointers, with no Ruby left to run.
+    x_cont_ptr = cumo_na_arg_pointer(x_cont, CUMO_NA_ARG_READ, "x", x_size);
+    y_cont_ptr = cumo_na_arg_pointer(y_cont, CUMO_NA_ARG_READ, "y", y_size);
+    gy_cont_ptr = cumo_na_arg_pointer(gy_cont, CUMO_NA_ARG_READ, "gy", gy_size);
+    gx_ptr = cumo_na_arg_pointer(gx, CUMO_NA_ARG_WRITE, "gx", gx_size);
 
     status = cumo_cuda_cudnn_CreateTensorDescriptor(&x_desc, x_cont, cudnn_dtype);
     if (status != CUDNN_STATUS_SUCCESS) goto POOLING_BACKAWARD_ERROR;
