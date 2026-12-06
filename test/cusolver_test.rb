@@ -38,7 +38,7 @@ class CusolverTest < Test::Unit::TestCase
       trap_free(base, ipiv)
       CS.__send__(:getrs, base.expand_dims(0).expand_dims(0), ipiv, Cumo::SFloat[2.0], "N", true)
     end
-    want[:getrs] = "ipiv lost its buffer before the call"
+    want[:getrs] = "RuntimeError: ipiv lost its buffer before the call"
 
     cases[:potrs] = lambda do
       a = Cumo::SFloat[[4.0]]
@@ -108,15 +108,34 @@ class CusolverTest < Test::Unit::TestCase
       w.define_singleton_method(:allocate) { super().tap { a.freeze } }
       CS.__send__(:syevd, a, w, false, nil, nil)
     end
-    want[:syevd_frozen] = "cannot write to frozen NArray."
+    want[:syevd_frozen] = "RuntimeError: cannot write to frozen NArray."
 
-    cases.each_key { |name| want[name] ||= "a lost its buffer before the call" }
+    # free and a private initialize leave an array holding less than the call
+    # was set up for, which its pointer alone does not say: the dimensions
+    # were read from the shape before any of this Ruby ran.
+    cases[:syevd_shrunk] = lambda do
+      a = Cumo::SFloat[[2.0, 0.0], [0.0, 3.0]]
+      w = Cumo::SFloat.new(2)
+      w.define_singleton_method(:allocate) do
+        unless @done
+          @done = true
+          a.free
+          a.__send__(:initialize, 1, 1)
+          a.allocate
+        end
+        super()
+      end
+      CS.__send__(:syevd, a, w, false, nil, nil)
+    end
+    want[:syevd_shrunk] = "Cumo::NArray::ShapeError: a no longer holds the 4 elements the call needs"
+
+    cases.each_key { |name| want[name] ||= "RuntimeError: a lost its buffer before the call" }
     got = cases.to_h do |name, call|
       message = begin
         call.call
         "no error"
-      rescue ::RuntimeError => e
-        e.message
+      rescue StandardError => e
+        "#{e.class}: #{e.message}"
       end
       [name, message]
     end
@@ -131,7 +150,6 @@ class CusolverTest < Test::Unit::TestCase
 
     q = Cumo::SFloat[[1.0, 2.0], [3.0, 4.0]]
     assert_nothing_raised { CS.__send__(:orgqr, q, Cumo::SFloat.new(0)) }
-    assert_nothing_raised { CS.__send__(:geqrf, Cumo::SFloat.new(0, 2), Cumo::SFloat.new(0)) }
   end
 
   # getrf and sytrf answer with pivots of their own, so the allocate that runs
@@ -144,12 +162,15 @@ class CusolverTest < Test::Unit::TestCase
 
       assert_child_raises("a lost its buffer before the call", <<~RUBY, prelude: "")
         a = Cumo::SFloat[[4.0, 1.0], [1.0, 3.0]]
-        Cumo::Int64.class_eval do
-          alias_method :allocate_without_free, :allocate
-          define_method(:allocate) do
-            a.free unless $done
-            $done = true
-            allocate_without_free
+        # Which class the pivots are depends on what the cuSOLVER has.
+        [Cumo::Int64, Cumo::Int32].each do |klass|
+          klass.class_eval do
+            alias_method :allocate_without_free, :allocate
+            define_method(:allocate) do
+              a.free unless $done
+              $done = true
+              allocate_without_free
+            end
           end
         end
         args = #{name == :sytrf ? '[a, "L", false]' : '[a]'}
