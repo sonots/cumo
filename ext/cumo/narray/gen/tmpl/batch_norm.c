@@ -63,12 +63,11 @@ static VALUE
     VALUE opts[] = {Qundef, Qundef, Qundef, Qundef, Qundef, Qundef, Qundef, Qundef};
 
     cumo_narray_t *nx;
-    size_t *x_shape;
     size_t x_ndim;
 
     VALUE x_cont, gamma_cont, beta_cont;
-    size_t x_shape_was[CUMO_NA_MAX_DIMENSION];
-    size_t x_size, param_size;
+    size_t x_shape[CUMO_NA_MAX_DIMENSION];
+    size_t param_size;
     cudnnTensorDescriptor_t x_desc = 0;
     cudnnTensorDescriptor_t bn_desc = 0;
     char *x_cont_ptr, *gamma_cont_ptr, *beta_cont_ptr, *y_ptr;
@@ -112,9 +111,7 @@ static VALUE
     // Reshaping an array xfrees its shape and leaves it holding another count,
     // and the Ruby below is free to do that to any argument, so what the
     // checks run against is taken before any of it runs.
-    memcpy(x_shape_was, nx->shape, x_ndim * sizeof(size_t));
-    x_shape = x_shape_was;
-    x_size = nx->size;
+    memcpy(x_shape, nx->shape, x_ndim * sizeof(size_t));
 
     {
         cumo_narray_t *ngamma, *nbeta, *nrunning_mean, *nrunning_var, *nmean, *ninv_std;
@@ -194,12 +191,11 @@ static VALUE
 
     // Then the pointers, with no Ruby left to run. cuDNN sizes every parameter
     // from the channels it finds in x's shape, so x is held to the shape the
-    // parameters were checked against as well as to its count.
-    cumo_na_arg_check_shape(x_cont, x_ndim, x_shape_was, "x");
-    x_cont_ptr = cumo_na_arg_pointer(x_cont, CUMO_NA_ARG_READ, "x", x_size);
+    // parameters were checked against.
+    x_cont_ptr = cumo_na_arg_pointer_for_shape(x_cont, CUMO_NA_ARG_READ, "x", x_ndim, x_shape);
     gamma_cont_ptr = cumo_na_arg_pointer(gamma_cont, CUMO_NA_ARG_READ, "gamma", param_size);
     beta_cont_ptr = cumo_na_arg_pointer(beta_cont, CUMO_NA_ARG_READ, "beta", param_size);
-    y_ptr = cumo_na_arg_pointer(y, CUMO_NA_ARG_WRITE, "y", x_size);
+    y_ptr = cumo_na_arg_pointer_for_shape(y, CUMO_NA_ARG_WRITE, "y", x_ndim, x_shape);
     if (running_mean != Qnil) {
         running_mean_ptr = cumo_na_arg_pointer(running_mean, CUMO_NA_ARG_READ_WRITE, "running_mean", param_size);
     }

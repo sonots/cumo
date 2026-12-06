@@ -1078,7 +1078,7 @@ cumo_na_arg_ready(VALUE a, int mode)
 // Refuses an array that no longer has the shape the call was set up with.
 // The element count alone does not say, where a call sizes one argument from
 // another's shape. Runs no Ruby, so it goes with the pointers.
-void
+static void
 cumo_na_arg_check_shape(VALUE a, size_t ndim, const size_t *shape, const char *name)
 {
     cumo_narray_t *na;
@@ -1114,6 +1114,22 @@ cumo_na_arg_pointer(VALUE a, int mode, const char *name, size_t size)
         rb_raise(rb_eRuntimeError, "%s lost its buffer before the call", name);
     }
     return p == NULL ? NULL : p + cumo_na_get_offset(a);
+}
+
+// The pointer of an array still shaped the way the call was set up for. ndim
+// and shape come from the checks rather than from the array as it is now, and
+// the element count follows from them rather than being passed in beside them.
+char *
+cumo_na_arg_pointer_for_shape(VALUE a, int mode, const char *name, size_t ndim, const size_t *shape)
+{
+    size_t size = 1;
+    size_t i;
+
+    cumo_na_arg_check_shape(a, ndim, shape, name);
+    for (i = 0; i < ndim; ++i) {
+        size *= shape[i];
+    }
+    return cumo_na_arg_pointer(a, mode, name, size);
 }
 
 int

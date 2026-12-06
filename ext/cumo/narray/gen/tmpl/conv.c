@@ -108,14 +108,12 @@ static VALUE
 
     size_t ndim;
     cumo_narray_t *nx, *nw;
-    size_t *x_shape, *w_shape;
     size_t out_channels, batch_size;
 
     VALUE x_cont, w_cont;
-    size_t x_shape_was[CUMO_NA_MAX_DIMENSION];
-    size_t w_shape_was[CUMO_NA_MAX_DIMENSION];
-    size_t y_shape_was[CUMO_NA_MAX_DIMENSION];
-    size_t x_size, w_size, y_size;
+    size_t x_shape[CUMO_NA_MAX_DIMENSION];
+    size_t w_shape[CUMO_NA_MAX_DIMENSION];
+    size_t y_shape[CUMO_NA_MAX_DIMENSION];
     int int_stride[CUMO_NA_MAX_DIMENSION];
     int int_pad[CUMO_NA_MAX_DIMENSION];
 
@@ -142,12 +140,8 @@ static VALUE
     // Reshaping an array xfrees its shape and leaves it holding another count,
     // and every conversion below is Ruby that can do it, so what the checks
     // run against is taken first and held to where the pointers are.
-    memcpy(x_shape_was, nx->shape, (ndim + 2) * sizeof(size_t));
-    memcpy(w_shape_was, nw->shape, (ndim + 2) * sizeof(size_t));
-    x_size = nx->size;
-    w_size = nw->size;
-    x_shape = x_shape_was;
-    w_shape = w_shape_was;
+    memcpy(x_shape, nx->shape, (ndim + 2) * sizeof(size_t));
+    memcpy(w_shape, nw->shape, (ndim + 2) * sizeof(size_t));
 
     cumo_cuda_cudnn_get_int_ary(int_stride, stride, ndim, 1);
     cumo_cuda_cudnn_get_int_ary(int_pad, pad, ndim, 0);
@@ -158,24 +152,19 @@ static VALUE
                 (int)x_shape[1], (int)w_shape[1]);
     }
 
-    {
-        size_t *y_shape = y_shape_was;
-        // out_shape = (batch_size, out_channels, out_1, out_2, ..., out_N)
-        y_shape[0] = batch_size;
-        y_shape[1] = out_channels;
-        for (size_t i = 0; i < ndim; ++i) {
-            y_shape[i + 2] = cumo_cuda_cudnn_GetConvOutDim(
-                    x_shape[i + 2], w_shape[i + 2], int_stride[i], int_pad[i]);
-        }
-        if (y == Qnil) {
-            y = cumo_na_new(cT, ndim + 2, y_shape);
-        }
-        else {
-            cumo_cuda_cudnn_check_output(y, cT, ndim + 2, y_shape);
-        }
+    // out_shape = (batch_size, out_channels, out_1, out_2, ..., out_N)
+    y_shape[0] = batch_size;
+    y_shape[1] = out_channels;
+    for (size_t i = 0; i < ndim; ++i) {
+        y_shape[i + 2] = cumo_cuda_cudnn_GetConvOutDim(
+                x_shape[i + 2], w_shape[i + 2], int_stride[i], int_pad[i]);
     }
-
-    y_size = cumo_cuda_cudnn_shape_size(ndim + 2, y_shape_was);
+    if (y == Qnil) {
+        y = cumo_na_new(cT, ndim + 2, y_shape);
+    }
+    else {
+        cumo_cuda_cudnn_check_output(y, cT, ndim + 2, y_shape);
+    }
 
     x_cont = cumo_na_as_contiguous_array(x);
     w_cont = cumo_na_as_contiguous_array(w);
@@ -203,15 +192,11 @@ static VALUE
     // Then the pointers, with no Ruby left to run. The descriptors and the
     // algorithm cache key are built from these shapes after the Ruby, and the
     // key reads as many dimensions as the call was set up with.
-    cumo_na_arg_check_shape(x_cont, ndim + 2, x_shape_was, "x");
-    cumo_na_arg_check_shape(w_cont, ndim + 2, w_shape_was, "w");
-    cumo_na_arg_check_shape(y, ndim + 2, y_shape_was, "y");
-    if (b != Qnil) { cumo_na_arg_check_shape(r.b_cont, 1, &out_channels, "b"); }
-    r.x_cont_ptr = cumo_na_arg_pointer(x_cont, CUMO_NA_ARG_READ, "x", x_size);
-    r.w_cont_ptr = cumo_na_arg_pointer(w_cont, CUMO_NA_ARG_READ, "w", w_size);
-    r.y_ptr = cumo_na_arg_pointer(y, CUMO_NA_ARG_WRITE, "y", y_size);
+    r.x_cont_ptr = cumo_na_arg_pointer_for_shape(x_cont, CUMO_NA_ARG_READ, "x", ndim + 2, x_shape);
+    r.w_cont_ptr = cumo_na_arg_pointer_for_shape(w_cont, CUMO_NA_ARG_READ, "w", ndim + 2, w_shape);
+    r.y_ptr = cumo_na_arg_pointer_for_shape(y, CUMO_NA_ARG_WRITE, "y", ndim + 2, y_shape);
     if (b != Qnil) {
-        r.b_cont_ptr = cumo_na_arg_pointer(r.b_cont, CUMO_NA_ARG_READ, "b", out_channels);
+        r.b_cont_ptr = cumo_na_arg_pointer_for_shape(r.b_cont, CUMO_NA_ARG_READ, "b", 1, &out_channels);
     }
 
     rb_ensure(<%=c_iter%>_run, (VALUE)&r, cumo_cuda_cudnn_release_conv_held, (VALUE)&r.held);

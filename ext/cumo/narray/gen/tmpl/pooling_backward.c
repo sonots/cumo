@@ -41,12 +41,10 @@ static VALUE
 
     size_t ndim;
     cumo_narray_t *nx;
-    size_t *x_shape;
 
     VALUE x_cont, y_cont, gy_cont;
-    size_t x_shape_was[CUMO_NA_MAX_DIMENSION];
-    size_t y_shape_was[CUMO_NA_MAX_DIMENSION];
-    size_t x_size, y_size, gy_size, gx_size;
+    size_t x_shape[CUMO_NA_MAX_DIMENSION];
+    size_t y_shape[CUMO_NA_MAX_DIMENSION];
     cudnnTensorDescriptor_t x_desc = 0;
     cudnnTensorDescriptor_t y_desc = 0;
     cudnnPoolingDescriptor_t pool_desc = 0;
@@ -75,8 +73,7 @@ static VALUE
     // Reshaping an array xfrees its shape and leaves it holding another count,
     // and every conversion below is Ruby that can do it, so what the checks
     // run against is taken first and held to where the pointers are.
-    memcpy(x_shape_was, nx->shape, (ndim + 2) * sizeof(size_t));
-    x_size = nx->size;
+    memcpy(x_shape, nx->shape, (ndim + 2) * sizeof(size_t));
 
     // required parameter
     int_mode = (cudnnPoolingMode_t)NUM2INT(mode);
@@ -90,22 +87,17 @@ static VALUE
     // default to 0
     cumo_cuda_cudnn_get_int_ary(int_pad, pad, ndim, 0);
 
-    x_shape = x_shape_was;
-
-    {
-        // y and gy are both read through y_desc, which is built from one shape
-        // and this class's dtype, so neither one's own length ever reaches
-        // cuDNN. Require both to be the pooling output of x.
-        size_t *y_shape = y_shape_was;
-        y_shape[0] = x_shape[0];
-        y_shape[1] = x_shape[1];
-        for (size_t i = 0; i < ndim; ++i) {
-            y_shape[i + 2] = cumo_cuda_cudnn_GetConvOutDim(
-                    x_shape[i + 2], int_kernel_size[i], int_stride[i], int_pad[i]);
-        }
-        cumo_cuda_cudnn_check_input(y, cT, ndim + 2, y_shape);
-        cumo_cuda_cudnn_check_input(gy, cT, ndim + 2, y_shape);
+    // y and gy are both read through y_desc, which is built from one shape
+    // and this class's dtype, so neither one's own length ever reaches
+    // cuDNN. Require both to be the pooling output of x.
+    y_shape[0] = x_shape[0];
+    y_shape[1] = x_shape[1];
+    for (size_t i = 0; i < ndim; ++i) {
+        y_shape[i + 2] = cumo_cuda_cudnn_GetConvOutDim(
+                x_shape[i + 2], int_kernel_size[i], int_stride[i], int_pad[i]);
     }
+    cumo_cuda_cudnn_check_input(y, cT, ndim + 2, y_shape);
+    cumo_cuda_cudnn_check_input(gy, cT, ndim + 2, y_shape);
 
     if (gx == Qnil) {
         gx = cumo_na_new(cT, ndim + 2, x_shape);
@@ -118,9 +110,6 @@ static VALUE
     y_cont = cumo_na_as_contiguous_array(y);
     gy_cont = cumo_na_as_contiguous_array(gy);
 
-    y_size = cumo_cuda_cudnn_shape_size(ndim + 2, y_shape_was);
-    gy_size = y_size;
-    gx_size = x_size;
     // Every argument is given its buffer first: that runs allocate, which is
     // Ruby, and Ruby is free to take the buffer of another argument.
     cumo_na_arg_ready(x_cont, CUMO_NA_ARG_READ);
@@ -133,14 +122,10 @@ static VALUE
     // Then the pointers, with no Ruby left to run. The descriptors are built
     // from these shapes after the Ruby, and y and gy are both read through the
     // one y_cont gives, so neither one's own length ever reaches cuDNN.
-    cumo_na_arg_check_shape(x_cont, ndim + 2, x_shape_was, "x");
-    cumo_na_arg_check_shape(y_cont, ndim + 2, y_shape_was, "y");
-    cumo_na_arg_check_shape(gy_cont, ndim + 2, y_shape_was, "gy");
-    cumo_na_arg_check_shape(gx, ndim + 2, x_shape_was, "gx");
-    x_cont_ptr = cumo_na_arg_pointer(x_cont, CUMO_NA_ARG_READ, "x", x_size);
-    y_cont_ptr = cumo_na_arg_pointer(y_cont, CUMO_NA_ARG_READ, "y", y_size);
-    gy_cont_ptr = cumo_na_arg_pointer(gy_cont, CUMO_NA_ARG_READ, "gy", gy_size);
-    gx_ptr = cumo_na_arg_pointer(gx, CUMO_NA_ARG_WRITE, "gx", gx_size);
+    x_cont_ptr = cumo_na_arg_pointer_for_shape(x_cont, CUMO_NA_ARG_READ, "x", ndim + 2, x_shape);
+    y_cont_ptr = cumo_na_arg_pointer_for_shape(y_cont, CUMO_NA_ARG_READ, "y", ndim + 2, y_shape);
+    gy_cont_ptr = cumo_na_arg_pointer_for_shape(gy_cont, CUMO_NA_ARG_READ, "gy", ndim + 2, y_shape);
+    gx_ptr = cumo_na_arg_pointer_for_shape(gx, CUMO_NA_ARG_WRITE, "gx", ndim + 2, x_shape);
 
     status = cumo_cuda_cudnn_CreateTensorDescriptor(&x_desc, x_cont, cudnn_dtype);
     if (status != CUDNN_STATUS_SUCCESS) goto POOLING_BACKAWARD_ERROR;
