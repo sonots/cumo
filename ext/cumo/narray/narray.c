@@ -1057,9 +1057,8 @@ cumo_na_get_pointer_for_write_now(VALUE self)
 }
 
 // Gives an array its buffer, which runs allocate and so is Ruby. Every
-// argument of a call to the device goes through this before any pointer is
-// taken, because that Ruby is free to take the buffer of an array already
-// held, or to leave it holding fewer elements than the call was set up for.
+// argument goes through this before any pointer is taken, because that Ruby
+// is free to take the buffer of an array already held, or to reshape it.
 void
 cumo_na_arg_ready(VALUE a, int mode)
 {
@@ -1077,10 +1076,8 @@ cumo_na_arg_ready(VALUE a, int mode)
 }
 
 // Refuses an array that no longer has the shape the call was set up with.
-// The element count alone does not say: a call that sizes one argument from
-// another's shape, as cuDNN sizes the parameters of a batch norm from the
-// channels of its input, would read and write past the end of the one it
-// sized. Runs no Ruby, so it goes with the pointers.
+// The element count alone does not say, where a call sizes one argument from
+// another's shape. Runs no Ruby, so it goes with the pointers.
 void
 cumo_na_arg_check_shape(VALUE a, size_t ndim, const size_t *shape, const char *name)
 {
@@ -1099,10 +1096,8 @@ cumo_na_arg_check_shape(VALUE a, size_t ndim, const size_t *shape, const char *n
 }
 
 // The pointer of an array that still holds what the call reads and writes,
-// which runs no Ruby. size is how many elements that is, from the shape the
-// call was set up with rather than from the array as it is now: free and a
-// private initialize are enough to leave it holding fewer. One that lost its
-// buffer, or that Ruby froze, is refused rather than handed over.
+// which runs no Ruby. size comes from what the call was checked against, not
+// from the array as it is now. One that lost its buffer is refused.
 char *
 cumo_na_arg_pointer(VALUE a, int mode, const char *name, size_t size)
 {

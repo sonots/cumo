@@ -55,10 +55,9 @@ static VALUE
     size_t x_ndim, gamma_ndim;
 
     VALUE x_cont, gamma_cont, gy_cont;
-    size_t x_size, gamma_size, gy_size, gx_size, ggamma_size, gbeta_size;
     size_t x_shape_was[CUMO_NA_MAX_DIMENSION];
-    size_t x_ndim_was;
-    size_t mean_size = 0, inv_std_size = 0;
+    size_t gamma_shape_was[CUMO_NA_MAX_DIMENSION];
+    size_t x_size, param_size;
     cudnnTensorDescriptor_t x_desc = 0;
     cudnnTensorDescriptor_t bn_desc = 0;
     char *x_cont_ptr, *gamma_cont_ptr, *gy_cont_ptr, *gx_ptr, *ggamma_ptr, *gbeta_ptr;
@@ -93,28 +92,34 @@ static VALUE
     CumoGetNArray(gamma, ngamma);
     x_ndim = nx->ndim;
     cumo_cuda_cudnn_check_axis(axis_ndim, int_axis, x_ndim);
-    x_shape = nx->shape;
+    // Reshaping an array xfrees its shape and leaves it holding another count,
+    // and the Ruby below is free to do that to any argument, so what the
+    // checks run against is taken before any of it runs.
+    memcpy(x_shape_was, nx->shape, x_ndim * sizeof(size_t));
+    x_shape = x_shape_was;
+    x_size = nx->size;
     gamma_ndim = ngamma->ndim;
-    gamma_shape = ngamma->shape;
+    memcpy(gamma_shape_was, ngamma->shape, gamma_ndim * sizeof(size_t));
+    gamma_shape = gamma_shape_was;
 
     {
         cumo_narray_t *ngy, *nmean, *ninv_std;
         cumo_cuda_cudnn_shape_t reduced_shape = cumo_cuda_cudnn_ReduceShape(x_ndim, x_shape, axis_ndim, int_axis, 1);
-        size_t reduced_total_size = cumo_cuda_cudnn_GetTotalSize(&reduced_shape);
 
-        cumo_cuda_cudnn_check_reduced_size(reduced_total_size, x_ndim, x_shape);
+        param_size = cumo_cuda_cudnn_GetTotalSize(&reduced_shape);
+        cumo_cuda_cudnn_check_reduced_size(param_size, x_ndim, x_shape);
 
         CumoGetNArray(gy, ngy);
         CUMO_CHECK_SIZE_EQ(nx->size, ngy->size);
 
-        CUMO_CHECK_SIZE_EQ(ngamma->size, reduced_total_size);
+        CUMO_CHECK_SIZE_EQ(ngamma->size, param_size);
         if (mean != Qnil) {
             CumoGetNArray(mean, nmean);
-            CUMO_CHECK_SIZE_EQ(nmean->size, reduced_total_size);
+            CUMO_CHECK_SIZE_EQ(nmean->size, param_size);
         }
         if (inv_std != Qnil) {
             CumoGetNArray(inv_std, ninv_std);
-            CUMO_CHECK_SIZE_EQ(ninv_std->size, reduced_total_size);
+            CUMO_CHECK_SIZE_EQ(ninv_std->size, param_size);
         }
     }
 
@@ -150,21 +155,6 @@ static VALUE
         cumo_cuda_cudnn_check_output(gbeta, <%=cudnn_param_class%>, gamma_ndim, gamma_shape);
     }
 
-    // The descriptors below are built from x's shape after the Ruby, and cuDNN
-    // sizes every parameter array from the channels it finds there, so the
-    // shape is held to the one the parameters were checked against.
-    x_ndim_was = (size_t)CUMO_RNARRAY_NDIM(x_cont);
-    memcpy(x_shape_was, CUMO_RNARRAY_SHAPE(x_cont), x_ndim_was * sizeof(size_t));
-    // What the shapes above were checked as, before the Ruby below can leave
-    // an array holding fewer elements.
-    x_size = CUMO_RNARRAY_SIZE(x_cont);
-    gamma_size = CUMO_RNARRAY_SIZE(gamma_cont);
-    gy_size = CUMO_RNARRAY_SIZE(gy_cont);
-    gx_size = CUMO_RNARRAY_SIZE(gx);
-    ggamma_size = CUMO_RNARRAY_SIZE(ggamma);
-    gbeta_size = CUMO_RNARRAY_SIZE(gbeta);
-    if (mean != Qnil) { mean_size = CUMO_RNARRAY_SIZE(mean); }
-    if (inv_std != Qnil) { inv_std_size = CUMO_RNARRAY_SIZE(inv_std); }
     // Every argument is given its buffer first: that runs allocate, which is
     // Ruby, and Ruby is free to take the buffer of another argument.
     cumo_na_arg_ready(x_cont, CUMO_NA_ARG_READ);
@@ -179,19 +169,21 @@ static VALUE
     mode = cumo_cuda_cudnn_GetBatchNormMode(axis_ndim, int_axis);
     handle = cumo_cuda_cudnn_handle();
 
-    // Then the pointers, with no Ruby left to run.
-    cumo_na_arg_check_shape(x_cont, x_ndim_was, x_shape_was, "x");
+    // Then the pointers, with no Ruby left to run. cuDNN sizes every parameter
+    // from the channels it finds in x's shape, so x is held to the shape the
+    // parameters were checked against as well as to its count.
+    cumo_na_arg_check_shape(x_cont, x_ndim, x_shape_was, "x");
     x_cont_ptr = cumo_na_arg_pointer(x_cont, CUMO_NA_ARG_READ, "x", x_size);
-    gamma_cont_ptr = cumo_na_arg_pointer(gamma_cont, CUMO_NA_ARG_READ, "gamma", gamma_size);
-    gy_cont_ptr = cumo_na_arg_pointer(gy_cont, CUMO_NA_ARG_READ, "gy", gy_size);
-    gx_ptr = cumo_na_arg_pointer(gx, CUMO_NA_ARG_WRITE, "gx", gx_size);
-    ggamma_ptr = cumo_na_arg_pointer(ggamma, CUMO_NA_ARG_WRITE, "ggamma", ggamma_size);
-    gbeta_ptr = cumo_na_arg_pointer(gbeta, CUMO_NA_ARG_WRITE, "gbeta", gbeta_size);
+    gamma_cont_ptr = cumo_na_arg_pointer(gamma_cont, CUMO_NA_ARG_READ, "gamma", param_size);
+    gy_cont_ptr = cumo_na_arg_pointer(gy_cont, CUMO_NA_ARG_READ, "gy", x_size);
+    gx_ptr = cumo_na_arg_pointer(gx, CUMO_NA_ARG_WRITE, "gx", x_size);
+    ggamma_ptr = cumo_na_arg_pointer(ggamma, CUMO_NA_ARG_WRITE, "ggamma", param_size);
+    gbeta_ptr = cumo_na_arg_pointer(gbeta, CUMO_NA_ARG_WRITE, "gbeta", param_size);
     if (mean != Qnil) {
-        mean_ptr = cumo_na_arg_pointer(mean, CUMO_NA_ARG_READ, "mean", mean_size);
+        mean_ptr = cumo_na_arg_pointer(mean, CUMO_NA_ARG_READ, "mean", param_size);
     }
     if (inv_std != Qnil) {
-        inv_std_ptr = cumo_na_arg_pointer(inv_std, CUMO_NA_ARG_READ, "inv_std", inv_std_size);
+        inv_std_ptr = cumo_na_arg_pointer(inv_std, CUMO_NA_ARG_READ, "inv_std", param_size);
     }
 
     status = cumo_cuda_cudnn_CreateTensorDescriptor(&x_desc, x_cont, cudnn_dtype);

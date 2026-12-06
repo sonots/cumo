@@ -1044,11 +1044,9 @@ class CUDNNTest < Test::Unit::TestCase
     end
   end
 
-  # Giving an argument its buffer runs allocate, which is Ruby, and the
-  # pointer of an argument taken before that reached cuDNN even though the
-  # Ruby in there had freed it: the pool hands that block to the next array,
-  # so the call read or wrote memory with a new owner. Seven of these ran
-  # without a word before.
+  # Giving an argument its buffer runs allocate, and making one contiguous
+  # runs dup: both are Ruby, and a pointer or a count taken before them
+  # reached cuDNN after that Ruby had freed or reshaped the array.
   sub_test_case "an argument another one's allocate took away" do
     # Frees victim from inside the trap array's allocate, which the call runs
     # after it has taken victim's pointer.
@@ -1195,10 +1193,9 @@ class CUDNNTest < Test::Unit::TestCase
       end
       want[:shrunk] = "Cumo::NArray::ShapeError: x no longer holds the 16 elements the call needs"
 
-      # cuDNN sizes every parameter array from the channels it finds in x's
-      # shape, and the descriptors read that shape after the Ruby: the same
-      # number of elements in another shape wrote past the end of ggamma and
-      # gbeta, into whatever the pool had put after them.
+      # cuDNN sizes every parameter from the channels in x's shape, so the
+      # same number of elements in another shape wrote past the end of
+      # ggamma and gbeta.
       got[:reshaped] = refusal do
         x = Cumo::SFloat.new(8, 16).seq(1)
         gx = Cumo::SFloat.new(8, 16)
@@ -1224,6 +1221,59 @@ class CUDNNTest < Test::Unit::TestCase
         )
       end
       want[:unallocated_running] = "RuntimeError: cannot read unallocated NArray"
+
+      # Making an argument contiguous runs dup, which is Ruby too, and it
+      # runs before the counts were taken: the count a pointer is held to has
+      # to come from the checks, not from the array as that Ruby left it.
+      got[:param_shrunk_by_dup] = refusal do
+        x = Cumo::SFloat.new(8, 8).seq(1)[true, 0..3]
+        gamma = Cumo::SFloat.new(4).fill(1.0)
+        x.define_singleton_method(:dup) do
+          unless @done
+            @done = true
+            gamma.free
+            gamma.__send__(:initialize, 2)
+            gamma.allocate
+          end
+          super()
+        end
+        x.batch_norm(gamma, Cumo::SFloat.new(4).fill(0.0))
+      end
+      want[:param_shrunk_by_dup] = "Cumo::NArray::ShapeError: gamma no longer holds the 4 elements the call needs"
+
+      got[:x_reshaped_by_dup] = refusal do
+        x = Cumo::SFloat.new(8, 4).seq(1)
+        gamma = Cumo::SFloat.new(8).fill(1.0)[(0..7).step(2)]
+        gamma.define_singleton_method(:dup) do
+          unless @done
+            @done = true
+            x.free
+            x.__send__(:initialize, 4, 8)
+            x.allocate
+          end
+          super()
+        end
+        x.batch_norm(gamma, Cumo::SFloat.new(4).fill(0.0))
+      end
+      want[:x_reshaped_by_dup] = "Cumo::NArray::ShapeError: x no longer has the shape the call needs"
+
+      # Reshaping an array xfrees its shape, so the output used to be given
+      # whatever took that block instead of the shape x was checked with.
+      got[:x_shape_read_after_dup] = refusal do
+        x = Cumo::SFloat.new(8, 4).seq(1)
+        gamma = Cumo::SFloat.new(8).fill(1.0)[(0..7).step(2)]
+        gamma.define_singleton_method(:dup) do
+          unless @done
+            @done = true
+            x.free
+            x.__send__(:initialize, 32)
+            x.allocate
+          end
+          super()
+        end
+        x.batch_norm(gamma, Cumo::SFloat.new(4).fill(0.0))
+      end
+      want[:x_shape_read_after_dup] = "Cumo::NArray::ShapeError: x no longer has the shape the call needs"
 
       # The frozen check runs where the array is given its buffer, which is
       # Ruby, so freezing it from in there has to be caught where the pointer
