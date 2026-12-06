@@ -450,5 +450,68 @@ module Cumo::CUDA
     ensure
       MemoryPool.disable unless pool
     end
+
+    # Resolving a handle is to_int, which is Ruby, and these calls used to
+    # resolve both of theirs inside one argument list: the handle checked
+    # first was already gone by the time CUDA was given it.
+    test "a handle destroyed while the other one is resolved is refused" do
+      s = Stream.new
+      e = Event.new
+      h = Object.new
+      h.define_singleton_method(:to_int) do
+        s.destroy
+        e.handle
+      end
+      assert_raise(ArgumentError) { Runtime.cudaStreamWaitEvent(s.handle, h) }
+
+      s2 = Stream.new
+      e2 = Event.new
+      h2 = Object.new
+      h2.define_singleton_method(:to_int) do
+        s2.destroy
+        e2.handle
+      end
+      assert_raise(ArgumentError) { Runtime.cudaEventRecord(h2, s2.handle) }
+
+      # Which of the two C evaluates first is not fixed, so both ways round.
+      s3 = Stream.new
+      e3 = Event.new
+      h3 = Object.new
+      h3.define_singleton_method(:to_int) do
+        e3.destroy
+        s3.handle
+      end
+      assert_raise(ArgumentError) { Runtime.cudaStreamWaitEvent(h3, e3.handle) }
+
+      s4 = Stream.new
+      e4 = Event.new
+      h4 = Object.new
+      h4.define_singleton_method(:to_int) do
+        e4.destroy
+        s4.handle
+      end
+      assert_raise(ArgumentError) { Runtime.cudaEventRecord(e4.handle, h4) }
+      [s2, s3, s4].each(&:destroy)
+    end
+
+    # Destroying a stream converted its handle three times, so a to_int that
+    # answers differently each time got past the check that a stream current
+    # in a thread of this Ractor is not destroyed.
+    test "the handle of a stream being destroyed is converted once" do
+      s = Stream.new
+      other = Stream.new
+      s.use
+      n = 0
+      h = Object.new
+      h.define_singleton_method(:to_int) do
+        n += 1
+        n == 2 ? other.handle : s.handle
+      end
+      assert_raise(ArgumentError) { Runtime.cudaStreamDestroy(h) }
+      assert_equal(1, n)
+      Stream.null.use
+      s.destroy
+      other.destroy
+    end
   end
 end

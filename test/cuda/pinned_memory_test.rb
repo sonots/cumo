@@ -33,6 +33,38 @@ module Cumo::CUDA
       other.free
     end
 
+    # The frozen check runs where the array is given its buffer, which is
+    # Ruby, so freezing it from in there used to get past the check.
+    test "an array frozen from inside allocate is not copied into" do
+      p = PinnedMemory.new(16)
+      p.write([1.0].pack("f") * 4)
+      a = Cumo::SFloat.new(4)
+      a.define_singleton_method(:allocate) { super().tap { freeze } }
+      assert_raise(::RuntimeError) { p.copy(a, :to_narray, nil) }
+      Runtime.cudaDeviceSynchronize
+      p.free
+    end
+
+    # The buffer was asked for again after the copy had its pointers, and
+    # asking took to_int of the handle, which is Ruby: that second answer
+    # could free the array the copy was about to write to.
+    test "the handle of a pinned buffer is converted once" do
+      p = PinnedMemory.new(16)
+      p.write([1.0].pack("f") * 4)
+      a = Cumo::SFloat.new(4)
+      handle = p.handle
+      n = 0
+      h = Object.new
+      h.define_singleton_method(:to_int) do
+        n += 1
+        handle
+      end
+      Runtime.memcpy_pinned_to_narray(h, a, nil)
+      Runtime.cudaDeviceSynchronize
+      assert_equal([1, [1.0] * 4], [n, a.to_a])
+      p.free
+    end
+
     test "a buffer holds bytes that are read and written within its size" do
       p = PinnedMemory.new(16)
       assert_equal(16, p.bytesize)

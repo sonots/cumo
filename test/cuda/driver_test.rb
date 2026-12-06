@@ -52,6 +52,25 @@ module Cumo::CUDA
       assert_equal(ptr, lo)
     end
 
+    # A view whose base holds a lazily cast scalar reaches allocate where the
+    # pointer is taken, which is after the strides used to be built: the
+    # reshape! in there left the strides a dimension short of the shape.
+    test "a layout of a view of a lazily cast scalar is read after allocate" do
+      base = Cumo::SFloat.cast(1.0)
+      view = base.expand_dims(0)
+      base.define_singleton_method(:allocate) do
+        super().tap do
+          unless @done
+            @done = true
+            view.reshape!(1, 1)
+          end
+        end
+      end
+      ptr, strides, lo, hi = Driver.narray_view_layout(view)
+      assert_equal([[0, 0], 4], [strides, hi - lo])
+      assert_equal(ptr, lo)
+    end
+
     def test_cuModuleGetGlobal
       ptx = Compiler.new.compile_using_nvrtc(SOURCE)
       Module.new do |mod|

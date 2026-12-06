@@ -18,6 +18,52 @@ module Cumo::CUDA
       RUBY
     end
 
+    # Converting an option is to_str, which is Ruby: the handle used to be
+    # resolved before that, so a program destroyed from in there reached NVRTC.
+    test "a program destroyed while an option is converted is refused" do
+      prog = NVRTC.nvrtcCreateProgram('extern "C" __global__ void k(){}', "k.cu", [], [])
+      opt = Object.new
+      opt.define_singleton_method(:to_str) do
+        NVRTC.nvrtcDestroyProgram(prog)
+        "-DX=1"
+      end
+      assert_raise(ArgumentError) { NVRTC.nvrtcCompileProgram(prog, [opt]) }
+    end
+
+    # The NUL a name expression is checked for used to be checked before the
+    # handle was resolved, which is Ruby and can put one in.
+    test "a name expression is checked for a NUL after the handle is resolved" do
+      prog = NVRTC.nvrtcCreateProgram('extern "C" __global__ void k(){}', "k.cu", [], [])
+      name = +"k"
+      h = Object.new
+      h.define_singleton_method(:to_int) do
+        name.replace("k\0k")
+        prog
+      end
+      assert_raise(ArgumentError) { NVRTC.nvrtcAddNameExpression(h, name) }
+      name2 = +"k"
+      h2 = Object.new
+      h2.define_singleton_method(:to_int) do
+        name2.replace("k\0k")
+        prog
+      end
+      assert_raise(ArgumentError) { NVRTC.nvrtcGetLoweredName(h2, name2) }
+    end
+
+    # Converting an include name is to_str, which is Ruby, and the header it
+    # was checked beside can have a NUL put in it from in there.
+    test "a header is checked for a NUL after the include names are converted" do
+      header = +"// h\n"
+      inc = Object.new
+      inc.define_singleton_method(:to_str) do
+        header.replace("a\0b")
+        "h.h"
+      end
+      assert_raise(ArgumentError) do
+        NVRTC.nvrtcCreateProgram("__global__ void k(){}", "k.cu", [header], [inc])
+      end
+    end
+
     def test_nvrtcVersion
       major, minor = NVRTC.nvrtcVersion
       assert { major.is_a?(Integer) }

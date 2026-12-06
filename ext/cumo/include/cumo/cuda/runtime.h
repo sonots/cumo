@@ -29,6 +29,9 @@ cudaStream_t cumo_cuda_stream_no_raise(cudaError_t *status);
 void cumo_cuda_stream_set(cudaStream_t stream);
 // The stream an Integer handle names: 0, or one this process created.
 cudaStream_t cumo_cuda_stream_get(VALUE stream);
+// The same from a handle already converted, for a caller that must run no
+// more Ruby, such as one holding a pointer or another handle.
+cudaStream_t cumo_cuda_stream_get_now(size_t handle);
 
 // How many times the whole device has been seen to settle, which is what a host
 // read of managed memory needs. One settling covers every kernel and copy issued

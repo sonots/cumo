@@ -152,11 +152,13 @@ rb_cuLinkAddData(VALUE self, VALUE state, VALUE type, VALUE data, VALUE name)
     StringValue(data);
     StringValue(name);
     _state = (CUlinkState)cumo_cuda_handle_get(&link_states, state, "CUlinkState");
-    // The image may be a cubin, so it is taken by length and allowed to hold
-    // NUL bytes; the name is a plain C string cuLinkAddData reports errors with.
+    // The name is a plain C string cuLinkAddData reports errors with, and
+    // terminating it can take another buffer when it is the image's string as
+    // well, so it goes first. The image may be a cubin, so it is taken by
+    // length and allowed to hold NUL bytes.
+    _name = StringValueCStr(name);
     _data = (void *)StringValuePtr(data);
     _size = RSTRING_LEN(data);
-    _name = StringValueCStr(name);
 
     struct cuLinkAddDataParam param = {_state, _type, _data, _size, _name, 0, (CUjit_option*)0, (void**)0};
     status = (CUresult)rb_thread_call_without_gvl(cuLinkAddData_without_gvl_cb, &param, NULL, NULL);
@@ -550,10 +552,10 @@ rb_cuModuleUnload(VALUE self, VALUE hmod)
 // Execution Control
 //////////////////////////////////////////////
 
+// Runs no Ruby, for a caller that has converted what Ruby handed it already.
 static CUfunction
-function_get(VALUE v)
+function_get_now(size_t handle)
 {
-    size_t handle = NUM2SIZET(v);
     int found;
 
     rb_nativethread_lock_lock(&functions.lock);
@@ -609,12 +611,15 @@ rb_narray_view_layout(VALUE self, VALUE narray)
         rb_raise(rb_eTypeError, "a %s has no layout to hand to a kernel", rb_obj_classname(narray));
     }
     CumoGetNArray(narray, na);
-    // allocate is a Ruby method and can give this array another shape, so it
-    // runs before the shape and the strides are read rather than between
-    // reading them and reading the pointer.
+    // allocate is a Ruby method and can give this array another shape, and
+    // taking the pointer of a view runs it as well, so both of them happen
+    // before the shape and the strides are read rather than between reading
+    // them and using them. An array that has no buffer yet is given one,
+    // which a read on its own refuses to do.
     if (CUMO_NA_TYPE(na) == CUMO_NARRAY_DATA_T && CUMO_NA_DATA_PTR(na) == NULL && na->size > 0) {
         rb_funcall(narray, rb_intern("allocate"), 0);
     }
+    ptr = cumo_na_get_offset_pointer_for_read(narray);
     elmsz = (ssize_t)cumo_na_element_stride(narray);
     strides = rb_ary_new_capa(na->ndim);
     if (CUMO_NA_TYPE(na) == CUMO_NARRAY_VIEW_T) {
@@ -632,7 +637,6 @@ rb_narray_view_layout(VALUE self, VALUE narray)
             s *= (ssize_t)na->shape[k];
         }
     }
-    ptr = cumo_na_get_offset_pointer_for_read(narray);
     for (k = 0; k < na->ndim; k++) {
         ssize_t d = NUM2SSIZET(RARRAY_AREF(strides, k)) * (ssize_t)(na->shape[k] - 1);
         if (d < 0) lo += d; else hi += d;
@@ -646,10 +650,7 @@ rb_narray_view_layout(VALUE self, VALUE narray)
 static size_t
 kernel_arg_set(VALUE v, kernel_arg_t *slot, void **param)
 {
-    if (RB_TYPE_P(v, T_STRING)) {
-        *param = RSTRING_PTR(v);
-        return (size_t)RSTRING_LEN(v);
-    } else if (RB_FLOAT_TYPE_P(v)) {
+    if (RB_FLOAT_TYPE_P(v)) {
         slot->d = NUM2DBL(v);
         *param = &slot->d;
         return sizeof(double);
@@ -713,6 +714,7 @@ rb_cuLaunchKernel(VALUE self, VALUE hfunc,
     void **params;
     size_t *sizes;
     unsigned int gx, gy, gz, bx, by, bz, shmem;
+    size_t given_func, given_stream = 0;
     CUstream _stream;
     CUresult status;
 
@@ -735,36 +737,44 @@ rb_cuLaunchKernel(VALUE self, VALUE hfunc,
             cumo_na_get_offset_pointer_for_write(v);
         }
     }
-    // Then everything else that runs Ruby: the numbers, the arguments that
-    // are not arrays, the stream, and the function, which is resolved after
-    // the buffers above rather than before them.
-    for (i = 0; i < n; i++) {
-        VALUE v = RARRAY_AREF(argv, i);
-        params[i] = NULL;
-        if (!kernel_arg_is_narray(v)) {
-            sizes[i] = kernel_arg_set(v, &slots[i], &params[i]);
-        }
-    }
+    // Then the rest of the Ruby: the numbers, and the two handles, which are
+    // converted here and looked up below, where Ruby no longer runs.
     gx = NUM2UINT(grid_x); gy = NUM2UINT(grid_y); gz = NUM2UINT(grid_z);
     bx = NUM2UINT(block_x); by = NUM2UINT(block_y); bz = NUM2UINT(block_z);
     shmem = NUM2UINT(shared_mem);
-    _stream = NIL_P(stream) ? (CUstream)cumo_cuda_stream() : (CUstream)cumo_cuda_stream_get(stream);
-    f = function_get(hfunc);
+    given_func = NUM2SIZET(hfunc);
+    if (!NIL_P(stream)) { given_stream = NUM2SIZET(stream); }
 
-    // The pointers last, with no Ruby left to run. An array the Ruby above
-    // left without a buffer is refused rather than given another one here.
+    // Then the arguments themselves, which runs no Ruby: a String's bytes and
+    // an array's buffer are the argument, so those pointers are read here
+    // rather than above, and the rest is copied by value. An array the Ruby
+    // above left without a buffer, or froze, is refused rather than written to.
     for (i = 0; i < n; i++) {
         VALUE v = RARRAY_AREF(argv, i);
         if (kernel_arg_is_narray(v)) {
-            char *p = cumo_na_get_pointer(v);
-            if (p == NULL) {
-                rb_raise(rb_eRuntimeError, "an argument lost its buffer before the launch");
+            cumo_narray_t *na;
+            char *p = cumo_na_get_pointer_for_write_now(v);
+            CumoGetNArray(v, na);
+            // An array of no elements has no buffer to begin with, and a
+            // kernel that is handed one reads nothing out of it.
+            if (p == NULL && CUMO_NA_SIZE(na) > 0) {
+                rb_raise(rb_eRuntimeError, "argument %ld lost its buffer before the launch", i);
             }
-            slots[i].ptr = p + cumo_na_get_offset(v);
+            slots[i].ptr = p == NULL ? NULL : p + cumo_na_get_offset(v);
             params[i] = &slots[i].ptr;
             sizes[i] = sizeof(void*);
+        } else if (RB_TYPE_P(v, T_STRING)) {
+            params[i] = RSTRING_PTR(v);
+            sizes[i] = (size_t)RSTRING_LEN(v);
+        } else {
+            sizes[i] = kernel_arg_set(v, &slots[i], &params[i]);
         }
     }
+    // Both handles are looked up here, which runs no Ruby: the function and
+    // the stream the Ruby above destroyed are refused, and neither is held
+    // while another conversion can destroy it.
+    f = function_get_now(given_func);
+    _stream = NIL_P(stream) ? (CUstream)cumo_cuda_stream() : (CUstream)cumo_cuda_stream_get_now(given_stream);
 #if CUDA_VERSION >= 12040
     check_params(f, n, sizes);
 #endif
