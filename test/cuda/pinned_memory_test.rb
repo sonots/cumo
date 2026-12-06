@@ -29,7 +29,9 @@ module Cumo::CUDA
       e = assert_raise(ArgumentError) { p.copy(a, :to_narray, nil) }
       assert_match(/freed/, e.message)
       Runtime.cudaDeviceSynchronize
-      assert_equal([0.0], a.to_a.uniq)
+      # A copy that went through would be the whole buffer of the new owner.
+      # What the array holds otherwise is whatever the pool had in that block.
+      assert_not_equal([7.0], a.to_a.uniq)
       other.free
     end
 

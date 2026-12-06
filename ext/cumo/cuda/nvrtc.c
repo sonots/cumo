@@ -327,6 +327,10 @@ rb_nvrtcCompileProgram(VALUE self, VALUE prog, VALUE options)
 {
     nvrtcResult status;
     nvrtcProgram _prog;
+    // Converted where Ruby still runs and looked up below, where it no longer
+    // does: resolving it is to_int, and that Ruby can both destroy the program
+    // and put a NUL in an option that has been checked for one.
+    size_t given = NUM2SIZET(prog);
     int _numOptions = ary_len(options, "options");
     const char** _options = NULL;
     VALUE strings;
@@ -335,10 +339,7 @@ rb_nvrtcCompileProgram(VALUE self, VALUE prog, VALUE options)
     strings = rb_ary_new_capa(_numOptions);
     push_strings(strings, options, _numOptions);
     check_cstrs(strings);
-
-    // The handle after the options: converting one is to_str, which is Ruby,
-    // and Ruby is free to destroy the program this is about to compile.
-    _prog = (nvrtcProgram)cumo_cuda_handle_get(&programs, prog, "nvrtcProgram");
+    _prog = (nvrtcProgram)cumo_cuda_handle_get_now(&programs, given, "nvrtcProgram");
 
     if (_numOptions > 0) {
         _options = alloc_cstrs(_numOptions);

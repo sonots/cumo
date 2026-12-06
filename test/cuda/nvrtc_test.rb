@@ -30,6 +30,19 @@ module Cumo::CUDA
       assert_raise(ArgumentError) { NVRTC.nvrtcCompileProgram(prog, [opt]) }
     end
 
+    # Resolving the handle is to_int, which is Ruby, and it used to run after
+    # the options had been checked for a NUL.
+    test "an option is checked for a NUL after the handle is converted" do
+      prog = NVRTC.nvrtcCreateProgram('extern "C" __global__ void k(){}', "k.cu", [], [])
+      opt = +"-DX=1"
+      h = Object.new
+      h.define_singleton_method(:to_int) do
+        opt.replace("-DX\0=1")
+        prog
+      end
+      assert_raise(ArgumentError) { NVRTC.nvrtcCompileProgram(h, [opt]) }
+    end
+
     # The NUL a name expression is checked for used to be checked before the
     # handle was resolved, which is Ruby and can put one in.
     test "a name expression is checked for a NUL after the handle is resolved" do
