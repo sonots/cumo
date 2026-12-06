@@ -112,8 +112,7 @@ static VALUE
 
     x_cont = cumo_na_as_contiguous_array(x);
 
-    y_size = 1;
-    for (size_t i = 0; i < ndim + 2; ++i) { y_size *= y_shape_was[i]; }
+    y_size = cumo_cuda_cudnn_shape_size(ndim + 2, y_shape_was);
     // Every argument is given its buffer first: that runs allocate, which is
     // Ruby, and Ruby is free to take the buffer of another argument.
     cumo_na_arg_ready(x_cont, CUMO_NA_ARG_READ);
@@ -121,9 +120,9 @@ static VALUE
 
     handle = cumo_cuda_cudnn_handle();
 
-    // Then the pointers, with no Ruby left to run. The descriptors and the
-    // algorithm cache key are built from these shapes after the Ruby, and the
-    // key reads as many dimensions as the call was set up with.
+    // Then the pointers, with no Ruby left to run. The descriptors are built
+    // from these shapes after the Ruby, so the shapes have to be the ones the
+    // checks ran against.
     cumo_na_arg_check_shape(x_cont, ndim + 2, x_shape_was, "x");
     cumo_na_arg_check_shape(y, ndim + 2, y_shape_was, "y");
     x_cont_ptr = cumo_na_arg_pointer(x_cont, CUMO_NA_ARG_READ, "x", x_size);

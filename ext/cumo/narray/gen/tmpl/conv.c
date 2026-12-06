@@ -115,7 +115,7 @@ static VALUE
     size_t x_shape_was[CUMO_NA_MAX_DIMENSION];
     size_t w_shape_was[CUMO_NA_MAX_DIMENSION];
     size_t y_shape_was[CUMO_NA_MAX_DIMENSION];
-    size_t x_size, w_size, y_size, b_size = 0;
+    size_t x_size, w_size, y_size;
     int int_stride[CUMO_NA_MAX_DIMENSION];
     int int_pad[CUMO_NA_MAX_DIMENSION];
 
@@ -175,8 +175,7 @@ static VALUE
         }
     }
 
-    y_size = 1;
-    for (size_t i = 0; i < ndim + 2; ++i) { y_size *= y_shape_was[i]; }
+    y_size = cumo_cuda_cudnn_shape_size(ndim + 2, y_shape_was);
 
     x_cont = cumo_na_as_contiguous_array(x);
     w_cont = cumo_na_as_contiguous_array(w);
@@ -194,7 +193,6 @@ static VALUE
         cumo_cuda_cudnn_check_input(b, cT, 1, &out_channels);
         r.b_cont = cumo_na_as_contiguous_array(b);
     }
-    if (b != Qnil) { b_size = out_channels; }
     // Every argument is given its buffer first: that runs allocate, which is
     // Ruby, and Ruby is free to take the buffer of another argument.
     cumo_na_arg_ready(x_cont, CUMO_NA_ARG_READ);
@@ -208,11 +206,12 @@ static VALUE
     cumo_na_arg_check_shape(x_cont, ndim + 2, x_shape_was, "x");
     cumo_na_arg_check_shape(w_cont, ndim + 2, w_shape_was, "w");
     cumo_na_arg_check_shape(y, ndim + 2, y_shape_was, "y");
+    if (b != Qnil) { cumo_na_arg_check_shape(r.b_cont, 1, &out_channels, "b"); }
     r.x_cont_ptr = cumo_na_arg_pointer(x_cont, CUMO_NA_ARG_READ, "x", x_size);
     r.w_cont_ptr = cumo_na_arg_pointer(w_cont, CUMO_NA_ARG_READ, "w", w_size);
     r.y_ptr = cumo_na_arg_pointer(y, CUMO_NA_ARG_WRITE, "y", y_size);
     if (b != Qnil) {
-        r.b_cont_ptr = cumo_na_arg_pointer(r.b_cont, CUMO_NA_ARG_READ, "b", b_size);
+        r.b_cont_ptr = cumo_na_arg_pointer(r.b_cont, CUMO_NA_ARG_READ, "b", out_channels);
     }
 
     rb_ensure(<%=c_iter%>_run, (VALUE)&r, cumo_cuda_cudnn_release_conv_held, (VALUE)&r.held);

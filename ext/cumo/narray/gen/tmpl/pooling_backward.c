@@ -118,8 +118,7 @@ static VALUE
     y_cont = cumo_na_as_contiguous_array(y);
     gy_cont = cumo_na_as_contiguous_array(gy);
 
-    y_size = 1;
-    for (size_t i = 0; i < ndim + 2; ++i) { y_size *= y_shape_was[i]; }
+    y_size = cumo_cuda_cudnn_shape_size(ndim + 2, y_shape_was);
     gy_size = y_size;
     gx_size = x_size;
     // Every argument is given its buffer first: that runs allocate, which is

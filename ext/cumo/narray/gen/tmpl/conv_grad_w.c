@@ -200,8 +200,7 @@ static VALUE
     r.ndim = ndim;
     r.int_stride = int_stride;
     r.int_pad = int_pad;
-    gw_size = 1;
-    for (size_t i = 0; i < ndim + 2; ++i) { gw_size *= sizet_w_shape[i]; }
+    gw_size = cumo_cuda_cudnn_shape_size(ndim + 2, sizet_w_shape);
     // Every argument is given its buffer first: that runs allocate, which is
     // Ruby, and Ruby is free to take the buffer of another argument.
     cumo_na_arg_ready(x_cont, CUMO_NA_ARG_READ);
