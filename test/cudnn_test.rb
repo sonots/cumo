@@ -1222,6 +1222,14 @@ class CUDNNTest < Test::Unit::TestCase
       end
       want[:unallocated_running] = "RuntimeError: cannot read unallocated NArray"
 
+      got[:unallocated_running_var] = refusal do
+        Cumo::SFloat.new(8, 4).seq(1).batch_norm(
+          Cumo::SFloat.new(4).fill(1.0), Cumo::SFloat.new(4).fill(0.0),
+          running_mean: Cumo::SFloat.new(4).fill(0.0), running_var: Cumo::SFloat.new(4)
+        )
+      end
+      want[:unallocated_running_var] = "RuntimeError: cannot read unallocated NArray"
+
       # Making an argument contiguous runs dup, which is Ruby too, and it
       # runs before the counts were taken: the count a pointer is held to has
       # to come from the checks, not from the array as that Ruby left it.
@@ -1274,6 +1282,24 @@ class CUDNNTest < Test::Unit::TestCase
         x.batch_norm(gamma, Cumo::SFloat.new(4).fill(0.0))
       end
       want[:x_shape_read_after_dup] = "Cumo::NArray::ShapeError: x no longer has the shape the call needs"
+
+      # The first dimensions still match, so only the number of them says
+      # this is not the shape the parameters were checked against.
+      got[:x_ndim_changed_by_dup] = refusal do
+        x = Cumo::SFloat.new(8, 4).seq(1)
+        gamma = Cumo::SFloat.new(8).fill(1.0)[(0..7).step(2)]
+        gamma.define_singleton_method(:dup) do
+          unless @done
+            @done = true
+            x.free
+            x.__send__(:initialize, 8, 4, 1)
+            x.allocate
+          end
+          super()
+        end
+        x.batch_norm(gamma, Cumo::SFloat.new(4).fill(0.0))
+      end
+      want[:x_ndim_changed_by_dup] = "Cumo::NArray::ShapeError: x no longer has the shape the call needs"
 
       # The frozen check runs where the array is given its buffer, which is
       # Ruby, so freezing it from in there has to be caught where the pointer
