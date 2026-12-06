@@ -138,6 +138,7 @@ static VALUE
     size_t out_channels, batch_size;
 
     VALUE x_cont, w_cont;
+    size_t x_size, w_size, y_size, b_size = 0;
     int int_stride[CUMO_NA_MAX_DIMENSION];
     int int_pad[CUMO_NA_MAX_DIMENSION];
     int int_out_size[CUMO_NA_MAX_DIMENSION];
@@ -198,9 +199,6 @@ static VALUE
     r.x_cont = x_cont;
     r.w_cont = w_cont;
     r.y = y;
-    r.x_cont_ptr = cumo_na_get_offset_pointer_for_read(x_cont);
-    r.w_cont_ptr = cumo_na_get_offset_pointer_for_read(w_cont);
-    r.y_ptr = cumo_na_get_offset_pointer_for_write(y);
     r.ndim = ndim;
     r.int_stride = int_stride;
     r.int_pad = int_pad;
@@ -210,9 +208,27 @@ static VALUE
     if (b != Qnil) {
         cumo_cuda_cudnn_check_input(b, cT, 1, &out_channels);
         r.b_cont = cumo_na_as_contiguous_array(b);
-        r.b_cont_ptr = cumo_na_get_offset_pointer_for_read(r.b_cont);
     }
+    // What the shapes above were checked as, before the Ruby below can leave
+    // an array holding fewer elements.
+    x_size = CUMO_RNARRAY_SIZE(x_cont);
+    w_size = CUMO_RNARRAY_SIZE(w_cont);
+    y_size = CUMO_RNARRAY_SIZE(y);
+    if (b != Qnil) { b_size = CUMO_RNARRAY_SIZE(r.b_cont); }
+    // Every argument is given its buffer first: that runs allocate, which is
+    // Ruby, and Ruby is free to take the buffer of another argument.
+    cumo_na_arg_ready(x_cont, CUMO_NA_ARG_READ);
+    cumo_na_arg_ready(w_cont, CUMO_NA_ARG_READ);
+    if (b != Qnil) { cumo_na_arg_ready(r.b_cont, CUMO_NA_ARG_READ); }
+    cumo_na_arg_ready(y, CUMO_NA_ARG_WRITE);
     r.handle = cumo_cuda_cudnn_handle();
+    // Then the pointers, with no Ruby left to run.
+    r.x_cont_ptr = cumo_na_arg_pointer(x_cont, CUMO_NA_ARG_READ, "x", x_size);
+    r.w_cont_ptr = cumo_na_arg_pointer(w_cont, CUMO_NA_ARG_READ, "w", w_size);
+    r.y_ptr = cumo_na_arg_pointer(y, CUMO_NA_ARG_WRITE, "y", y_size);
+    if (b != Qnil) {
+        r.b_cont_ptr = cumo_na_arg_pointer(r.b_cont, CUMO_NA_ARG_READ, "b", b_size);
+    }
 
     rb_ensure(<%=c_iter%>_run, (VALUE)&r, cumo_cuda_cudnn_release_conv_held, (VALUE)&r.held);
     RB_GC_GUARD(r.b_cont);

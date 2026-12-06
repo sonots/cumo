@@ -1056,6 +1056,49 @@ cumo_na_get_pointer_for_write_now(VALUE self)
     return cumo_na_get_pointer_for_rw(self, WRITE|NOALLOC);
 }
 
+// Gives an array its buffer, which runs allocate and so is Ruby. Every
+// argument of a call to the device goes through this before any pointer is
+// taken, because that Ruby is free to take the buffer of an array already
+// held, or to leave it holding fewer elements than the call was set up for.
+void
+cumo_na_arg_ready(VALUE a, int mode)
+{
+    switch (mode) {
+    case CUMO_NA_ARG_READ:
+        cumo_na_get_offset_pointer_for_read(a);
+        break;
+    case CUMO_NA_ARG_WRITE:
+        cumo_na_get_offset_pointer_for_write(a);
+        break;
+    default:
+        cumo_na_get_offset_pointer_for_read_write(a);
+        break;
+    }
+}
+
+// The pointer of an array that still holds what the call reads and writes,
+// which runs no Ruby. size is how many elements that is, from the shape the
+// call was set up with rather than from the array as it is now: free and a
+// private initialize are enough to leave it holding fewer. One that lost its
+// buffer, or that Ruby froze, is refused rather than handed over.
+char *
+cumo_na_arg_pointer(VALUE a, int mode, const char *name, size_t size)
+{
+    cumo_narray_t *na;
+    char *p = (mode & CUMO_NA_ARG_WRITE) ? cumo_na_get_pointer_for_write_now(a) : cumo_na_get_pointer(a);
+
+    CumoGetNArray(a, na);
+    if (CUMO_NA_SIZE(na) != size) {
+        rb_raise(cumo_na_eShapeError, "%s no longer holds the %"PRIuSIZE" elements the call needs", name, size);
+    }
+    // An array of no elements has no buffer to begin with, which is not the
+    // same as having lost one.
+    if (p == NULL && size > 0) {
+        rb_raise(rb_eRuntimeError, "%s lost its buffer before the call", name);
+    }
+    return p == NULL ? NULL : p + cumo_na_get_offset(a);
+}
+
 int
 cumo_na_has_pending_scalar(VALUE self)
 {

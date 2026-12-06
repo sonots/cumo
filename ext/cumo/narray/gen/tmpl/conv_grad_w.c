@@ -122,6 +122,7 @@ static VALUE
     cumo_narray_t *nx, *ngy;
 
     VALUE x_cont, gy_cont;
+    size_t x_size, gy_size, gw_size;
 
     size_t sizet_w_shape[CUMO_NA_MAX_DIMENSION];
     int int_stride[CUMO_NA_MAX_DIMENSION];
@@ -186,13 +187,24 @@ static VALUE
     r.x_cont = x_cont;
     r.gy_cont = gy_cont;
     r.gw = gw;
-    r.x_cont_ptr = cumo_na_get_offset_pointer_for_read(x_cont);
-    r.gy_cont_ptr = cumo_na_get_offset_pointer_for_read(gy_cont);
-    r.gw_ptr = cumo_na_get_offset_pointer_for_write(gw);
     r.ndim = ndim;
     r.int_stride = int_stride;
     r.int_pad = int_pad;
+    // What the shapes above were checked as, before the Ruby below can leave
+    // an array holding fewer elements.
+    x_size = CUMO_RNARRAY_SIZE(x_cont);
+    gy_size = CUMO_RNARRAY_SIZE(gy_cont);
+    gw_size = CUMO_RNARRAY_SIZE(gw);
+    // Every argument is given its buffer first: that runs allocate, which is
+    // Ruby, and Ruby is free to take the buffer of another argument.
+    cumo_na_arg_ready(x_cont, CUMO_NA_ARG_READ);
+    cumo_na_arg_ready(gy_cont, CUMO_NA_ARG_READ);
+    cumo_na_arg_ready(gw, CUMO_NA_ARG_WRITE);
     r.handle = cumo_cuda_cudnn_handle();
+    // Then the pointers, with no Ruby left to run.
+    r.x_cont_ptr = cumo_na_arg_pointer(x_cont, CUMO_NA_ARG_READ, "x", x_size);
+    r.gy_cont_ptr = cumo_na_arg_pointer(gy_cont, CUMO_NA_ARG_READ, "gy", gy_size);
+    r.gw_ptr = cumo_na_arg_pointer(gw, CUMO_NA_ARG_WRITE, "gw", gw_size);
 
     rb_ensure(<%=c_iter%>_run, (VALUE)&r, cumo_cuda_cudnn_release_conv_held, (VALUE)&r.held);
     cumo_cuda_cudnn_check_status(r.status);
