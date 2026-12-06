@@ -1051,6 +1051,23 @@ class CUDNNTest < Test::Unit::TestCase
     Cumo::CUDA::CUDNN::CUDNN_POOLING_MAX
   end
 
+  def trap_reshape(out, &blk)
+    out.define_singleton_method(:allocate) do
+      unless @done
+        @done = true
+        blk.call
+      end
+      super()
+    end
+  end
+
+  # Gives the array another shape, the way a caller can from Ruby.
+  def reshape!(array, *dims)
+    array.free
+    array.__send__(:initialize, *dims)
+    array.allocate
+  end
+
   def refusal
     yield
     "no error"
@@ -1180,15 +1197,7 @@ class CUDNNTest < Test::Unit::TestCase
       got[:shrunk] = refusal do
         x = Cumo::SFloat.new(1, 1, 4, 4).seq(1)
         y = Cumo::SFloat.new(1, 1, 4, 4)
-        y.define_singleton_method(:allocate) do
-          unless @done
-            @done = true
-            x.free
-            x.__send__(:initialize, 1, 1, 1, 1)
-            x.allocate
-          end
-          super()
-        end
+        trap_reshape(y) { reshape!(x, 1, 1, 1, 1) }
         x.conv(w, y: y)
       end
       want[:shrunk] = "Cumo::NArray::ShapeError: x no longer has the shape the call needs"
@@ -1199,15 +1208,7 @@ class CUDNNTest < Test::Unit::TestCase
       got[:reshaped] = refusal do
         x = Cumo::SFloat.new(8, 16).seq(1)
         gx = Cumo::SFloat.new(8, 16)
-        gx.define_singleton_method(:allocate) do
-          unless @done
-            @done = true
-            x.free
-            x.__send__(:initialize, 4, 32)
-            x.allocate
-          end
-          super()
-        end
+        trap_reshape(gx) { reshape!(x, 4, 32) }
         x.batch_norm_backward(Cumo::SFloat.new(16).fill(1.0), Cumo::SFloat.new(8, 16).fill(1.0), gx: gx)
       end
       want[:reshaped] = "Cumo::NArray::ShapeError: x no longer has the shape the call needs"
@@ -1236,12 +1237,11 @@ class CUDNNTest < Test::Unit::TestCase
       got[:param_shrunk_by_dup] = refusal do
         x = Cumo::SFloat.new(8, 8).seq(1)[true, 0..3]
         gamma = Cumo::SFloat.new(4).fill(1.0)
+        test_case = self
         x.define_singleton_method(:dup) do
           unless @done
             @done = true
-            gamma.free
-            gamma.__send__(:initialize, 2)
-            gamma.allocate
+            test_case.reshape!(gamma, 2)
           end
           super()
         end
@@ -1252,12 +1252,11 @@ class CUDNNTest < Test::Unit::TestCase
       got[:x_reshaped_by_dup] = refusal do
         x = Cumo::SFloat.new(8, 4).seq(1)
         gamma = Cumo::SFloat.new(8).fill(1.0)[(0..7).step(2)]
+        test_case = self
         gamma.define_singleton_method(:dup) do
           unless @done
             @done = true
-            x.free
-            x.__send__(:initialize, 4, 8)
-            x.allocate
+            test_case.reshape!(x, 4, 8)
           end
           super()
         end
@@ -1270,12 +1269,11 @@ class CUDNNTest < Test::Unit::TestCase
       got[:x_shape_read_after_dup] = refusal do
         x = Cumo::SFloat.new(8, 4).seq(1)
         gamma = Cumo::SFloat.new(8).fill(1.0)[(0..7).step(2)]
+        test_case = self
         gamma.define_singleton_method(:dup) do
           unless @done
             @done = true
-            x.free
-            x.__send__(:initialize, 32)
-            x.allocate
+            test_case.reshape!(x, 32)
           end
           super()
         end
@@ -1288,12 +1286,11 @@ class CUDNNTest < Test::Unit::TestCase
       got[:x_ndim_changed_by_dup] = refusal do
         x = Cumo::SFloat.new(8, 4).seq(1)
         gamma = Cumo::SFloat.new(8).fill(1.0)[(0..7).step(2)]
+        test_case = self
         gamma.define_singleton_method(:dup) do
           unless @done
             @done = true
-            x.free
-            x.__send__(:initialize, 8, 4, 1)
-            x.allocate
+            test_case.reshape!(x, 8, 4, 1)
           end
           super()
         end
@@ -1319,24 +1316,6 @@ class CUDNNTest < Test::Unit::TestCase
   # built from the shape an argument has when the call reaches cuDNN, and the
   # key reads as many dimensions as the call was set up with.
   sub_test_case "an argument reshaped inside another one's allocate" do
-    def trap_reshape(out, &blk)
-      out.define_singleton_method(:allocate) do
-        unless @done
-          @done = true
-          blk.call
-        end
-        super()
-      end
-    end
-
-    # Keeps the number of elements and takes another number of dimensions,
-    # which is what the element count alone does not say.
-    def reshape!(array, *dims)
-      array.free
-      array.__send__(:initialize, *dims)
-      array.allocate
-    end
-
     test "every call refuses it rather than computing with the new shape" do
       moved = "Cumo::NArray::ShapeError: %s no longer has the shape the call needs"
       got = {}
@@ -1523,6 +1502,66 @@ class CUDNNTest < Test::Unit::TestCase
         x.pooling_backward(max_pool_mode, y, gy, 2, gx: gx)
       end
       want[:pooling_backward_gx] = moved % "gx"
+
+      # The three batch norm templates hold their input and their outputs to
+      # the shape too, so each of those has a case as well.
+      got[:batch_norm_output] = refusal do
+        gamma = Cumo::SFloat.new(4).fill(1.0)
+        y = Cumo::SFloat.new(8, 4)
+        trap_reshape(y) { reshape!(y, 4, 8) }
+        Cumo::SFloat.new(8, 4).seq(1).batch_norm(gamma, Cumo::SFloat.new(4).fill(0.0), y: y)
+      end
+      want[:batch_norm_output] = moved % "y"
+
+      got[:fixed_batch_norm_output] = refusal do
+        gamma = Cumo::SFloat.new(4).fill(1.0)
+        y = Cumo::SFloat.new(8, 4)
+        trap_reshape(y) { reshape!(y, 4, 8) }
+        Cumo::SFloat.new(8, 4).seq(1).fixed_batch_norm(
+          gamma, Cumo::SFloat.new(4).fill(0.0), Cumo::SFloat.new(4).fill(0.0),
+          Cumo::SFloat.new(4).fill(1.0), y: y
+        )
+      end
+      want[:fixed_batch_norm_output] = moved % "y"
+
+      got[:batch_norm_backward_gx] = refusal do
+        gamma = Cumo::SFloat.new(4).fill(1.0)
+        gx = Cumo::SFloat.new(8, 4)
+        trap_reshape(gx) { reshape!(gx, 4, 8) }
+        Cumo::SFloat.new(8, 4).seq(1).batch_norm_backward(gamma, Cumo::SFloat.new(8, 4).fill(1.0), gx: gx)
+      end
+      want[:batch_norm_backward_gx] = moved % "gx"
+
+      got[:batch_norm_backward_gy] = refusal do
+        gamma = Cumo::SFloat.new(4).fill(1.0)
+        gy = Cumo::SFloat.new(8, 4).fill(1.0)
+        gx = Cumo::SFloat.new(8, 4)
+        trap_reshape(gx) { reshape!(gy, 4, 8) }
+        Cumo::SFloat.new(8, 4).seq(1).batch_norm_backward(gamma, gy, gx: gx)
+      end
+      want[:batch_norm_backward_gy] = moved % "gy"
+
+      got[:batch_norm_backward_ggamma] = refusal do
+        gamma = Cumo::SFloat.new(4).fill(1.0)
+        ggamma = Cumo::SFloat.new(4)
+        gx = Cumo::SFloat.new(8, 4)
+        trap_reshape(gx) { reshape!(ggamma, 2, 2) }
+        Cumo::SFloat.new(8, 4).seq(1).batch_norm_backward(
+          gamma, Cumo::SFloat.new(8, 4).fill(1.0), gx: gx, ggamma: ggamma, gbeta: Cumo::SFloat.new(4)
+        )
+      end
+      want[:batch_norm_backward_ggamma] = moved % "ggamma"
+
+      got[:batch_norm_backward_gbeta] = refusal do
+        gamma = Cumo::SFloat.new(4).fill(1.0)
+        gbeta = Cumo::SFloat.new(4)
+        gx = Cumo::SFloat.new(8, 4)
+        trap_reshape(gx) { reshape!(gbeta, 2, 2) }
+        Cumo::SFloat.new(8, 4).seq(1).batch_norm_backward(
+          gamma, Cumo::SFloat.new(8, 4).fill(1.0), gx: gx, ggamma: Cumo::SFloat.new(4), gbeta: gbeta
+        )
+      end
+      want[:batch_norm_backward_gbeta] = moved % "gbeta"
 
       # The stride is converted with to_int, which is Ruby and runs before the
       # output is even created, so the shapes have to be taken before that too.
