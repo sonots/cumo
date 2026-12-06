@@ -6,6 +6,8 @@ AllCops:
   DefaultFormatter: fuubar
   EnabledByDefault: true
   TargetRubyVersion: 3.0
+  Exclude:
+    - 'backport_investigation/**/*'
 
 Layout/LineLength:
   Enabled: false
