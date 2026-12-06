@@ -23,6 +23,13 @@ static ID id_current_stream_serial;
 static cumo_cuda_handle_set_t streams;
 static cumo_cuda_handle_set_t events;
 // Pinned host buffers this process allocated, each with its size as the value.
+// What a pinned host buffer is: how large it is, and what it was numbered
+// when it joined, since its address goes back to the driver on a free.
+typedef struct {
+    size_t bytes;
+    size_t serial;
+} pinned_entry_t;
+
 static cumo_cuda_handle_set_t pinned;
 
 // Whether a live thread of the calling Ractor has this stream current, which is
@@ -738,7 +745,7 @@ rb_current_stream_set(VALUE self, VALUE stream)
 }
 
 static char*
-pinned_get(VALUE v, size_t *size)
+pinned_get(VALUE v, size_t *size, size_t *serial)
 {
     size_t handle = NUM2SIZET(v);
     st_data_t n = 0;
@@ -749,8 +756,25 @@ pinned_get(VALUE v, size_t *size)
     if (!found) {
         rb_raise(rb_eArgError, "not a live pinned host buffer");
     }
-    if (size) { *size = (size_t)n; }
+    if (size) { *size = ((pinned_entry_t*)n)->bytes; }
+    if (serial) { *serial = ((pinned_entry_t*)n)->serial; }
     return (char*)handle;
+}
+
+// The same buffer the serial was read for, which is not the same question as
+// an address that is live now: a copy asks it again after the Ruby it had to
+// run, and that Ruby is free to have freed this buffer and taken another one,
+// which cudaHostAlloc hands back at the same address.
+static char*
+pinned_get_same(VALUE v, size_t serial)
+{
+    size_t now = 0;
+    char *ptr = pinned_get(v, NULL, &now);
+
+    if (now != serial) {
+        rb_raise(rb_eArgError, "the pinned host buffer was freed during the copy");
+    }
+    return ptr;
 }
 
 /*
@@ -771,9 +795,14 @@ rb_cudaHostAlloc(VALUE self, VALUE bytes, VALUE flags)
         rb_raise(rb_eArgError, "a pinned host buffer has at least one byte");
     }
     cumo_cuda_runtime_check_status(cudaHostAlloc(&ptr, _bytes, NUM2UINT(flags)));
-    rb_nativethread_lock_lock(&pinned.lock);
-    st_insert(pinned.table, (st_data_t)ptr, (st_data_t)_bytes);
-    rb_nativethread_lock_unlock(&pinned.lock);
+    {
+        pinned_entry_t *entry = ALLOC(pinned_entry_t);
+        entry->bytes = _bytes;
+        rb_nativethread_lock_lock(&pinned.lock);
+        entry->serial = ++pinned.serials;
+        st_insert(pinned.table, (st_data_t)ptr, (st_data_t)entry);
+        rb_nativethread_lock_unlock(&pinned.lock);
+    }
     return SIZET2NUM((size_t)ptr);
 }
 
@@ -788,13 +817,15 @@ rb_cudaFreeHost(VALUE self, VALUE buffer)
 {
     size_t handle = NUM2SIZET(buffer);
     st_data_t key = (st_data_t)handle;
+    st_data_t entry = 0;
     int found;
     rb_nativethread_lock_lock(&pinned.lock);
-    found = st_delete(pinned.table, &key, 0);
+    found = st_delete(pinned.table, &key, &entry);
     rb_nativethread_lock_unlock(&pinned.lock);
     if (!found) {
         rb_raise(rb_eArgError, "not a live pinned host buffer");
     }
+    xfree((pinned_entry_t*)entry);
     cumo_cuda_runtime_check_status(cudaFreeHost((void*)handle));
     return Qnil;
 }
@@ -810,7 +841,7 @@ static VALUE
 rb_pinned_size(VALUE self, VALUE buffer)
 {
     size_t size;
-    pinned_get(buffer, &size);
+    pinned_get(buffer, &size, NULL);
     return SIZET2NUM(size);
 }
 
@@ -835,7 +866,7 @@ static VALUE
 rb_pinned_read(VALUE self, VALUE buffer, VALUE offset, VALUE length)
 {
     size_t size, off = NUM2SIZET(offset), len = NUM2SIZET(length);
-    char *ptr = pinned_get(buffer, &size);
+    char *ptr = pinned_get(buffer, &size, NULL);
     pinned_range(size, off, len);
     return rb_str_new(ptr + off, (long)len);
 }
@@ -855,7 +886,7 @@ rb_pinned_write(VALUE self, VALUE buffer, VALUE offset, VALUE bytes)
     size_t size, off = NUM2SIZET(offset), len;
     char *ptr;
     StringValue(bytes);
-    ptr = pinned_get(buffer, &size);
+    ptr = pinned_get(buffer, &size, NULL);
     len = (size_t)RSTRING_LEN(bytes);
     pinned_range(size, off, len);
     memcpy(ptr + off, RSTRING_PTR(bytes), len);
@@ -883,16 +914,32 @@ pinned_narray_check(VALUE narray, size_t bytes)
     }
 }
 
-// Taking the pointer can run allocate, which is Ruby, so the array is
-// measured again after it.
-static char*
-pinned_narray_pointer(VALUE narray, size_t bytes, int write)
+// Gives the array its buffer, which runs allocate and so is Ruby: the array
+// is measured again after it, and no pointer is held while it happens.
+static void
+pinned_narray_ready(VALUE narray, size_t bytes, int write)
 {
-    char *ptr;
     pinned_narray_check(narray, bytes);
-    ptr = write ? cumo_na_get_offset_pointer_for_write(narray) : cumo_na_get_offset_pointer_for_read(narray);
+    if (write) {
+        cumo_na_get_offset_pointer_for_write(narray);
+    } else {
+        cumo_na_get_offset_pointer_for_read(narray);
+    }
     pinned_narray_check(narray, bytes);
-    return ptr;
+}
+
+// The pointer of an array that already has its buffer, which runs no Ruby.
+// One that lost it to the Ruby above is refused rather than given another.
+static char*
+pinned_narray_pointer_now(VALUE narray, size_t bytes)
+{
+    char *ptr = cumo_na_get_pointer(narray);
+
+    pinned_narray_check(narray, bytes);
+    if (ptr == NULL) {
+        rb_raise(rb_eRuntimeError, "the NArray lost its buffer during the copy");
+    }
+    return ptr + cumo_na_get_offset(narray);
 }
 
 static cudaStream_t
@@ -913,10 +960,18 @@ stream_or_current(VALUE stream)
 static VALUE
 rb_memcpy_pinned_to_narray(VALUE self, VALUE buffer, VALUE narray, VALUE stream)
 {
-    size_t size;
-    char *src = pinned_get(buffer, &size);
-    char *dst = pinned_narray_pointer(narray, size, 1);
-    cumo_cuda_runtime_check_status(cudaMemcpyAsync(dst, src, size, cudaMemcpyHostToDevice, stream_or_current(stream)));
+    size_t size, serial;
+    char *src, *dst;
+    cudaStream_t s;
+
+    // The size to measure the array against, then everything that runs Ruby,
+    // then the two pointers, with nothing between them and the copy.
+    pinned_get(buffer, &size, &serial);
+    s = stream_or_current(stream);
+    pinned_narray_ready(narray, size, 1);
+    dst = pinned_narray_pointer_now(narray, size);
+    src = pinned_get_same(buffer, serial);
+    cumo_cuda_runtime_check_status(cudaMemcpyAsync(dst, src, size, cudaMemcpyHostToDevice, s));
     cumo_cuda_runtime_note_device_write();
     return Qnil;
 }
@@ -933,10 +988,18 @@ rb_memcpy_pinned_to_narray(VALUE self, VALUE buffer, VALUE narray, VALUE stream)
 static VALUE
 rb_memcpy_narray_to_pinned(VALUE self, VALUE narray, VALUE buffer, VALUE stream)
 {
-    size_t size;
-    char *dst = pinned_get(buffer, &size);
-    char *src = pinned_narray_pointer(narray, size, 0);
-    cumo_cuda_runtime_check_status(cudaMemcpyAsync(dst, src, size, cudaMemcpyDeviceToHost, stream_or_current(stream)));
+    size_t size, serial;
+    char *src, *dst;
+    cudaStream_t s;
+
+    // The size to measure the array against, then everything that runs Ruby,
+    // then the two pointers, with nothing between them and the copy.
+    pinned_get(buffer, &size, &serial);
+    s = stream_or_current(stream);
+    pinned_narray_ready(narray, size, 0);
+    src = pinned_narray_pointer_now(narray, size);
+    dst = pinned_get_same(buffer, serial);
+    cumo_cuda_runtime_check_status(cudaMemcpyAsync(dst, src, size, cudaMemcpyDeviceToHost, s));
     return Qnil;
 }
 

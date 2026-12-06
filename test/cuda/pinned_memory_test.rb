@@ -8,6 +8,31 @@ module Cumo::CUDA
       Stream.null.use
     end
 
+    # Giving the array its buffer runs allocate, which is Ruby, and the
+    # buffer's address had already been taken: freeing it from in there and
+    # taking another of the same size hands that address straight back, so the
+    # copy read a buffer with a new owner.
+    test "a buffer freed from inside allocate is not copied with" do
+      p = PinnedMemory.new(4096)
+      p.write([1.0].pack("f") * 1024)
+      a = Cumo::SFloat.new(1024)
+      other = nil
+      a.define_singleton_method(:allocate) do
+        unless @done
+          @done = true
+          p.free
+          other = PinnedMemory.new(4096)
+          other.write([7.0].pack("f") * 1024)
+        end
+        super()
+      end
+      e = assert_raise(ArgumentError) { p.copy(a, :to_narray, nil) }
+      assert_match(/freed/, e.message)
+      Runtime.cudaDeviceSynchronize
+      assert_equal([0.0], a.to_a.uniq)
+      other.free
+    end
+
     test "a buffer holds bytes that are read and written within its size" do
       p = PinnedMemory.new(16)
       assert_equal(16, p.bytesize)

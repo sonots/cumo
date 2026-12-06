@@ -69,7 +69,8 @@ cumo_cuda_handle_set_serial(cumo_cuda_handle_set_t *set, size_t handle)
 }
 
 // Raises unless the Integer names a handle this process created and has not
-// destroyed. NUM2SIZET rejects non-Integers first.
+// destroyed. NUM2SIZET takes to_int of whatever it is given, so Ruby runs in
+// here: a caller holding a pointer of its own takes it after this, not before.
 static inline size_t
 cumo_cuda_handle_get(cumo_cuda_handle_set_t *set, VALUE v, const char *what)
 {

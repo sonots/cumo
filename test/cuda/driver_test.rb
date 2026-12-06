@@ -4,12 +4,53 @@ require_relative "../test_helper"
 
 module Cumo::CUDA
   class DriverTest < Test::Unit::TestCase
+    include CumoChildProcess
+
     SOURCE = <<~CUDA
       extern "C" {
         __device__ int cumo_test_global[4] = {11, 22, 33, 44};
       }
       __global__ void cumo_test_kernel() {}
     CUDA
+
+    # Resolving a handle is Ruby, since what arrives can answer to_int, and
+    # the name's pointer had already been taken. Runs in a child process
+    # because a regression here takes the process down.
+    test "a handle whose to_int replaces the name leaves no pointer behind" do
+      assert_child_raises("no error", <<~RUBY, prelude: "")
+        ptx = Cumo::CUDA::Compiler.new.compile_using_nvrtc('extern "C" __global__ void k(){}')
+        mod = Cumo::CUDA::Module.new
+        mod.load(ptx)
+        handle = mod.instance_variable_get(:@ptr)
+        name = "k" + ("a" * (64 * 1024 * 1024))
+        h = Object.new
+        h.define_singleton_method(:to_int) { name.replace("k"); GC.start; handle }
+        Cumo::CUDA::Driver.cuModuleGetFunction(h, name)
+        Cumo::CUDA::Driver.cuModuleGetGlobal(h, name) rescue nil
+        state = Cumo::CUDA::Driver.cuLinkCreate
+        data = ptx + ("x" * (4 * 1024 * 1024))
+        n2 = Object.new
+        n2.define_singleton_method(:to_str) { data.replace("x"); GC.start; "k.ptx" }
+        Cumo::CUDA::Driver.cuLinkAddData(state, 1, data, n2) rescue nil
+      RUBY
+    end
+
+    # The strides and the range were read after allocate, which is Ruby and
+    # can give the array another shape.
+    test "a layout is read from the shape the allocate left behind" do
+      a = Cumo::SFloat.new(2, 3)
+      a.define_singleton_method(:allocate) do
+        super().tap do
+          unless @done
+            @done = true
+            reshape!(6)
+          end
+        end
+      end
+      ptr, strides, lo, hi = Driver.narray_view_layout(a)
+      assert_equal([[1], 24], [strides, hi - lo])
+      assert_equal(ptr, lo)
+    end
 
     def test_cuModuleGetGlobal
       ptx = Compiler.new.compile_using_nvrtc(SOURCE)

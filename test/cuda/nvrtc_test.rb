@@ -4,6 +4,20 @@ require_relative "../test_helper"
 
 module Cumo::CUDA
   class NVRTCTest < Test::Unit::TestCase
+    include CumoChildProcess
+
+    # Converting the name is Ruby, and the source's pointer had already been
+    # taken, so replacing the source from in there left it dangling. Runs in a
+    # child process because a regression here takes the process down.
+    test "a name whose to_str replaces the source leaves no pointer behind" do
+      assert_child_raises("no error", <<~RUBY, prelude: "")
+        src = "__global__ void k(){}" + (" " * (4 * 1024 * 1024))
+        name = Object.new
+        name.define_singleton_method(:to_str) { src.replace("x"); GC.start; "k.cu" }
+        Cumo::CUDA::NVRTC.nvrtcCreateProgram(src, name, [], [])
+      RUBY
+    end
+
     def test_nvrtcVersion
       major, minor = NVRTC.nvrtcVersion
       assert { major.is_a?(Integer) }

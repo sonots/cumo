@@ -197,9 +197,17 @@ rb_nvrtcCreateProgram(
 {
     nvrtcResult status;
     nvrtcProgram _prog;
-    const char* _src = StringValueCStr(src);
-    const char* _name = StringValueCStr(name);
-    int _numHeaders = ary_len(headers, "headers");
+    const char* _src;
+    const char* _name;
+    int _numHeaders;
+
+    // Converting is Ruby, and Ruby is free to replace the string another
+    // pointer was taken from, so every conversion happens before any pointer
+    // is taken. The pointers are read at the bottom, with nothing between
+    // them and the call.
+    StringValue(src);
+    StringValue(name);
+    _numHeaders = ary_len(headers, "headers");
     const char** _headers = NULL;
     const char** _includeNames = NULL;
     VALUE strings;
@@ -226,6 +234,8 @@ rb_nvrtcCreateProgram(
         fill_cstrs(_includeNames, strings, _numHeaders, _numHeaders);
     }
 
+    _src = StringValueCStr(src);
+    _name = StringValueCStr(name);
     {
         struct nvrtcCreateProgramParam param = {&_prog, _src, _name, _numHeaders, _headers, _includeNames};
         status = (nvrtcResult)rb_thread_call_without_gvl(nvrtcCreateProgram_without_gvl_cb, &param, NULL, NULL);

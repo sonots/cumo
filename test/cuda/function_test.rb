@@ -4,6 +4,8 @@ require_relative "../test_helper"
 
 module Cumo::CUDA
   class FunctionTest < Test::Unit::TestCase
+    include CumoChildProcess
+
     SOURCE = <<~CUDA
       extern "C" {
       __global__ void axpy(float* y, const float* x, float a, int n) {
@@ -161,6 +163,29 @@ module Cumo::CUDA
       later.each(&:unload)
       assert_raise(ArgumentError) { Driver.cuLaunchKernel(12345, 1, 1, 1, 1, 1, 1, 0, 0, []) }
       assert_raise(ArgumentError) { Module.new.get_function("where_am_i") }
+    end
+
+    # Giving an argument its buffer runs allocate, which is Ruby: the array of
+    # arguments was walked by the length read before that, so emptying it from
+    # in there read past its end. Runs in a child process because a regression
+    # here takes the process down.
+    test "an argument list emptied from inside allocate is not read past its end" do
+      assert_child_raises("no error", <<~RUBY, prelude: "")
+        ptx = Cumo::CUDA::Compiler.new.compile_using_nvrtc(
+          'extern "C" __global__ void k(float *a, float x){ a[0] = x; }')
+        mod = Cumo::CUDA::Module.new
+        mod.load(ptx)
+        f = mod.get_function("k")
+        a = Cumo::SFloat.new(4)
+        args = [a, 2.5]
+        args.concat(Array.new(20_000, 1.0))
+        a.define_singleton_method(:allocate) { args.replace([]); GC.start; super() }
+        begin
+          f.launch(args, grid: 1, block: 1)
+        rescue ArgumentError
+          # the kernel takes two arguments, and 20002 were handed over
+        end
+      RUBY
     end
 
     test "a stream other than 0 is refused until Cumo has streams" do
