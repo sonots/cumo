@@ -1047,6 +1047,17 @@ class CUDNNTest < Test::Unit::TestCase
   # Giving an argument its buffer runs allocate, and making one contiguous
   # runs dup: both are Ruby, and a pointer or a count taken before them
   # reached cuDNN after that Ruby had freed or reshaped the array.
+  def max_pool_mode
+    Cumo::CUDA::CUDNN::CUDNN_POOLING_MAX
+  end
+
+  def refusal
+    yield
+    "no error"
+  rescue StandardError => e
+    "#{e.class}: #{e.message}"
+  end
+
   sub_test_case "an argument another one's allocate took away" do
     # Frees victim from inside the trap array's allocate, which the call runs
     # after it has taken victim's pointer.
@@ -1060,21 +1071,10 @@ class CUDNNTest < Test::Unit::TestCase
 
     # The autotune reads the pointers again, so a call whose shape it has not
     # seen would pick up the new ones and hide the defect this pins.
-    def max_pool_mode
-      Cumo::CUDA::CUDNN::CUDNN_POOLING_MAX
-    end
-
     def warm(x, w)
       x.conv(w, y: Cumo::SFloat.new(*x.shape))
       x.conv_transpose(w, y: Cumo::SFloat.new(*x.shape))
       x.conv_grad_w(Cumo::SFloat.new(*x.shape).fill(1.0), w.shape, gw: Cumo::SFloat.new(*w.shape))
-    end
-
-    def refusal
-      yield
-      "no error"
-    rescue StandardError => e
-      "#{e.class}: #{e.message}"
     end
 
     test "every call refuses it rather than reading another array's memory" do
@@ -1175,8 +1175,8 @@ class CUDNNTest < Test::Unit::TestCase
       end
       want[:fixed_batch_norm] = lost % "gamma"
 
-      # free and a private initialize leave an array holding less than the
-      # call was set up for, which its pointer alone does not say.
+      # free and a private initialize leave an array with another shape, and
+      # so another number of elements, which its pointer alone does not say.
       got[:shrunk] = refusal do
         x = Cumo::SFloat.new(1, 1, 4, 4).seq(1)
         y = Cumo::SFloat.new(1, 1, 4, 4)
@@ -1191,7 +1191,7 @@ class CUDNNTest < Test::Unit::TestCase
         end
         x.conv(w, y: y)
       end
-      want[:shrunk] = "Cumo::NArray::ShapeError: x no longer holds the 16 elements the call needs"
+      want[:shrunk] = "Cumo::NArray::ShapeError: x no longer has the shape the call needs"
 
       # cuDNN sizes every parameter from the channels in x's shape, so the
       # same number of elements in another shape wrote past the end of
@@ -1310,6 +1310,237 @@ class CUDNNTest < Test::Unit::TestCase
         Cumo::SFloat.new(1, 1, 4, 4).seq(1).conv(w, y: y)
       end
       want[:frozen] = "RuntimeError: cannot write to frozen NArray."
+
+      assert_equal(want, got)
+    end
+  end
+
+  # Every descriptor, and the key the algorithm cache is looked up with, is
+  # built from the shape an argument has when the call reaches cuDNN, and the
+  # key reads as many dimensions as the call was set up with.
+  sub_test_case "an argument reshaped inside another one's allocate" do
+    def trap_reshape(out, &blk)
+      out.define_singleton_method(:allocate) do
+        unless @done
+          @done = true
+          blk.call
+        end
+        super()
+      end
+    end
+
+    # Keeps the number of elements and takes another number of dimensions,
+    # which is what the element count alone does not say.
+    def reshape!(array, *dims)
+      array.free
+      array.__send__(:initialize, *dims)
+      array.allocate
+    end
+
+    test "every call refuses it rather than computing with the new shape" do
+      moved = "Cumo::NArray::ShapeError: %s no longer has the shape the call needs"
+      got = {}
+      want = {}
+
+      got[:conv] = refusal do
+        w = Cumo::SFloat.new(1, 1, 1, 1).fill(1.0)
+        x = Cumo::SFloat.new(1, 1, 4, 4).seq(1)
+        y = Cumo::SFloat.new(1, 1, 4, 4)
+        trap_reshape(y) do
+          reshape!(x, 16, 1)
+          reshape!(y, 16, 1)
+        end
+        x.conv(w, y: y)
+      end
+      want[:conv] = moved % "x"
+
+      got[:conv_transpose] = refusal do
+        w = Cumo::SFloat.new(1, 1, 1, 1).fill(1.0)
+        x = Cumo::SFloat.new(1, 1, 4, 4).seq(1)
+        y = Cumo::SFloat.new(1, 1, 4, 4)
+        trap_reshape(y) do
+          reshape!(x, 16, 1)
+          reshape!(y, 16, 1)
+        end
+        x.conv_transpose(w, y: y)
+      end
+      want[:conv_transpose] = moved % "x"
+
+      got[:conv_grad_w] = refusal do
+        x = Cumo::SFloat.new(1, 1, 4, 4).seq(1)
+        gy = Cumo::SFloat.new(1, 1, 4, 4).fill(1.0)
+        gw = Cumo::SFloat.new(1, 1, 1, 1)
+        trap_reshape(gw) do
+          reshape!(x, 16, 1)
+          reshape!(gy, 16, 1)
+        end
+        x.conv_grad_w(gy, [1, 1, 1, 1], gw: gw)
+      end
+      want[:conv_grad_w] = moved % "x"
+
+      got[:pooling_forward] = refusal do
+        x = Cumo::SFloat.new(1, 1, 4, 4).seq(1)
+        y = Cumo::SFloat.new(1, 1, 2, 2)
+        trap_reshape(y) do
+          reshape!(x, 1, 4, 2, 2)
+          reshape!(y, 1, 4, 1, 1)
+        end
+        x.pooling_forward(max_pool_mode, 2, y: y)
+      end
+      want[:pooling_forward] = moved % "x"
+
+      got[:pooling_backward] = refusal do
+        x = Cumo::SFloat.new(1, 1, 4, 4).seq(1)
+        y = x.pooling_forward(max_pool_mode, 2)
+        gy = Cumo::SFloat.new(1, 1, 2, 2).fill(1.0)
+        gx = Cumo::SFloat.new(1, 1, 4, 4)
+        trap_reshape(gx) do
+          reshape!(x, 1, 4, 2, 2)
+          reshape!(y, 1, 4, 1, 1)
+          reshape!(gy, 1, 4, 1, 1)
+        end
+        x.pooling_backward(max_pool_mode, y, gy, 2, gx: gx)
+      end
+      want[:pooling_backward] = moved % "x"
+
+      # The three below leave x alone, so each one goes through the argument it
+      # names rather than through the first one checked.
+      got[:conv_output] = refusal do
+        w = Cumo::SFloat.new(1, 1, 1, 1).fill(1.0)
+        x = Cumo::SFloat.new(1, 1, 4, 4).seq(1)
+        y = Cumo::SFloat.new(1, 1, 4, 4)
+        trap_reshape(y) { reshape!(y, 16, 1) }
+        x.conv(w, y: y)
+      end
+      want[:conv_output] = moved % "y"
+
+      got[:conv_filter] = refusal do
+        w = Cumo::SFloat.new(1, 1, 1, 1).fill(1.0)
+        x = Cumo::SFloat.new(1, 1, 4, 4).seq(1)
+        y = Cumo::SFloat.new(1, 1, 4, 4)
+        trap_reshape(y) { reshape!(w, 1, 1) }
+        x.conv(w, y: y)
+      end
+      want[:conv_filter] = moved % "w"
+
+      got[:pooling_backward_gy] = refusal do
+        x = Cumo::SFloat.new(1, 1, 4, 4).seq(1)
+        y = x.pooling_forward(max_pool_mode, 2)
+        gy = Cumo::SFloat.new(1, 1, 2, 2).fill(1.0)
+        gx = Cumo::SFloat.new(1, 1, 4, 4)
+        trap_reshape(gx) { reshape!(gy, 4, 1) }
+        x.pooling_backward(max_pool_mode, y, gy, 2, gx: gx)
+      end
+      want[:pooling_backward_gy] = moved % "gy"
+
+      # One case per remaining argument, so that dropping any single check
+      # turns exactly one of them into a different answer.
+      got[:conv_bias_shape] = refusal do
+        w4 = Cumo::SFloat.new(4, 1, 1, 1).fill(1.0)
+        x = Cumo::SFloat.new(1, 1, 4, 4).seq(1)
+        b = Cumo::SFloat.new(4).fill(0.5)
+        y = Cumo::SFloat.new(1, 4, 4, 4)
+        trap_reshape(y) { reshape!(b, 2, 2) }
+        x.conv(w4, b: b, y: y)
+      end
+      want[:conv_bias_shape] = moved % "b"
+
+      got[:conv_transpose_filter] = refusal do
+        w = Cumo::SFloat.new(1, 1, 1, 1).fill(1.0)
+        x = Cumo::SFloat.new(1, 1, 4, 4).seq(1)
+        y = Cumo::SFloat.new(1, 1, 4, 4)
+        trap_reshape(y) { reshape!(w, 1, 1) }
+        x.conv_transpose(w, y: y)
+      end
+      want[:conv_transpose_filter] = moved % "w"
+
+      got[:conv_transpose_output] = refusal do
+        w = Cumo::SFloat.new(1, 1, 1, 1).fill(1.0)
+        x = Cumo::SFloat.new(1, 1, 4, 4).seq(1)
+        y = Cumo::SFloat.new(1, 1, 4, 4)
+        trap_reshape(y) { reshape!(y, 16, 1) }
+        x.conv_transpose(w, y: y)
+      end
+      want[:conv_transpose_output] = moved % "y"
+
+      got[:conv_transpose_bias] = refusal do
+        w4 = Cumo::SFloat.new(1, 4, 1, 1).fill(1.0)
+        x = Cumo::SFloat.new(1, 1, 4, 4).seq(1)
+        b = Cumo::SFloat.new(4).fill(0.5)
+        y = Cumo::SFloat.new(1, 4, 4, 4)
+        trap_reshape(y) { reshape!(b, 2, 2) }
+        x.conv_transpose(w4, b: b, y: y)
+      end
+      want[:conv_transpose_bias] = moved % "b"
+
+      got[:conv_grad_w_gy] = refusal do
+        x = Cumo::SFloat.new(1, 1, 4, 4).seq(1)
+        gy = Cumo::SFloat.new(1, 1, 4, 4).fill(1.0)
+        gw = Cumo::SFloat.new(1, 1, 1, 1)
+        trap_reshape(gw) { reshape!(gy, 16, 1) }
+        x.conv_grad_w(gy, [1, 1, 1, 1], gw: gw)
+      end
+      want[:conv_grad_w_gy] = moved % "gy"
+
+      got[:conv_grad_w_gw] = refusal do
+        x = Cumo::SFloat.new(1, 1, 4, 4).seq(1)
+        gy = Cumo::SFloat.new(1, 1, 4, 4).fill(1.0)
+        gw = Cumo::SFloat.new(1, 1, 1, 1)
+        trap_reshape(gw) { reshape!(gw, 1, 1) }
+        x.conv_grad_w(gy, [1, 1, 1, 1], gw: gw)
+      end
+      want[:conv_grad_w_gw] = moved % "gw"
+
+      got[:pooling_forward_output] = refusal do
+        x = Cumo::SFloat.new(1, 1, 4, 4).seq(1)
+        y = Cumo::SFloat.new(1, 1, 2, 2)
+        trap_reshape(y) { reshape!(y, 4, 1) }
+        x.pooling_forward(max_pool_mode, 2, y: y)
+      end
+      want[:pooling_forward_output] = moved % "y"
+
+      # y is read through the contiguous copy its dup answered, so that copy is
+      # the one held to the shape rather than the array the caller passed.
+      got[:pooling_backward_y] = refusal do
+        x = Cumo::SFloat.new(1, 1, 4, 4).seq(1)
+        wide = Cumo::SFloat.new(1, 1, 2, 4).fill(1.0)
+        y = wide[true, true, true, 0..1]
+        held = nil
+        y.define_singleton_method(:dup) { held = super() }
+        gy = Cumo::SFloat.new(1, 1, 2, 2).fill(1.0)
+        gx = Cumo::SFloat.new(1, 1, 4, 4)
+        trap_reshape(gx) { reshape!(held, 4, 1) }
+        x.pooling_backward(max_pool_mode, y, gy, 2, gx: gx)
+      end
+      want[:pooling_backward_y] = moved % "y"
+
+      got[:pooling_backward_gx] = refusal do
+        x = Cumo::SFloat.new(1, 1, 4, 4).seq(1)
+        y = x.pooling_forward(max_pool_mode, 2)
+        gy = Cumo::SFloat.new(1, 1, 2, 2).fill(1.0)
+        gx = Cumo::SFloat.new(1, 1, 4, 4)
+        trap_reshape(gx) { reshape!(gx, 16, 1) }
+        x.pooling_backward(max_pool_mode, y, gy, 2, gx: gx)
+      end
+      want[:pooling_backward_gx] = moved % "gx"
+
+      # The stride is converted with to_int, which is Ruby and runs before the
+      # output is even created, so the shapes have to be taken before that too.
+      got[:stride_conversion] = refusal do
+        test_case = self
+        w = Cumo::SFloat.new(1, 1, 1, 1).fill(1.0)
+        x = Cumo::SFloat.new(1, 1, 4, 4).seq(1)
+        stride = Object.new
+        stride.define_singleton_method(:to_int) do
+          unless @done
+            @done = true
+            test_case.reshape!(x, 1, 1, 2, 8)
+          end
+          1
+        end
+        x.conv(w, stride: [stride, 1])
+      end
+      want[:stride_conversion] = moved % "x"
 
       assert_equal(want, got)
     end

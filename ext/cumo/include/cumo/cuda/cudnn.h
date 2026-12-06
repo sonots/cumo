@@ -92,6 +92,19 @@ cumo_cuda_cudnn_check_param_type(VALUE param, VALUE type, const char* name)
     CUMO_CHECK_NARRAY_TYPE(param, type, name);
 }
 
+// The number of elements a shape holds, where the shape was taken as a plain
+// array rather than as a cumo_cuda_cudnn_shape_t.
+static inline size_t
+cumo_cuda_cudnn_shape_size(size_t ndim, const size_t *shape)
+{
+    size_t size = 1;
+
+    for (size_t idim = 0; idim < ndim; ++idim) {
+        size *= shape[idim];
+    }
+    return size;
+}
+
 void
 cumo_cuda_cudnn_check_status(cudnnStatus_t status);
 
