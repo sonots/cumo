@@ -122,6 +122,8 @@ static VALUE
     cumo_narray_t *nx, *ngy;
 
     VALUE x_cont, gy_cont;
+    size_t x_shape_was[CUMO_NA_MAX_DIMENSION];
+    size_t gy_shape_was[CUMO_NA_MAX_DIMENSION];
     size_t x_size, gy_size, gw_size;
 
     size_t sizet_w_shape[CUMO_NA_MAX_DIMENSION];
@@ -147,6 +149,14 @@ static VALUE
     }
     ndim = nx->ndim - 2;  // Number of spatial dimensions
 
+    // Reshaping an array xfrees its shape and leaves it holding another count,
+    // and every conversion below is Ruby that can do it, so what the checks
+    // run against is taken first and held to where the pointers are.
+    memcpy(x_shape_was, nx->shape, (ndim + 2) * sizeof(size_t));
+    memcpy(gy_shape_was, ngy->shape, (ndim + 2) * sizeof(size_t));
+    x_size = nx->size;
+    gy_size = ngy->size;
+
     cumo_cuda_cudnn_get_sizet_ary(sizet_w_shape, w_shape, ndim + 2);
     cumo_cuda_cudnn_get_int_ary(int_stride, stride, ndim, 1);
     cumo_cuda_cudnn_get_int_ary(int_pad, pad, ndim, 0);
@@ -160,16 +170,16 @@ static VALUE
     // w_shape = (out_channels, in_channels, k_1, k_2, ..., k_N)
     // x_shape = (batch_size, in_channels, d_1, d_2, ..., d_N)
     // y_shape = (batch_size, out_channels, out_1, out_2, ..., out_N)
-    CUMO_CHECK_DIM_EQ(nx->shape[0], ngy->shape[0]);
-    CUMO_CHECK_DIM_EQ(sizet_w_shape[0], ngy->shape[1]);
-    CUMO_CHECK_DIM_EQ(sizet_w_shape[1], nx->shape[1]);
+    CUMO_CHECK_DIM_EQ(x_shape_was[0], gy_shape_was[0]);
+    CUMO_CHECK_DIM_EQ(sizet_w_shape[0], gy_shape_was[1]);
+    CUMO_CHECK_DIM_EQ(sizet_w_shape[1], x_shape_was[1]);
 
     {
         // cuDNN rejects a gy of the wrong spatial size with CUDNN_STATUS_BAD_PARAM,
         // which does not say which dimension is wrong. This check was an assert,
         // so a release build said nothing at all.
-        size_t *y_shape = ngy->shape;
-        size_t *x_shape = nx->shape;
+        size_t *y_shape = gy_shape_was;
+        size_t *x_shape = x_shape_was;
         for (size_t i = 0; i < ndim; ++i) {
             size_t out_dim = cumo_cuda_cudnn_GetConvOutDim(
                     x_shape[i + 2], sizet_w_shape[i + 2], int_stride[i], int_pad[i]);
@@ -190,18 +200,20 @@ static VALUE
     r.ndim = ndim;
     r.int_stride = int_stride;
     r.int_pad = int_pad;
-    // What the shapes above were checked as, before the Ruby below can leave
-    // an array holding fewer elements.
-    x_size = CUMO_RNARRAY_SIZE(x_cont);
-    gy_size = CUMO_RNARRAY_SIZE(gy_cont);
-    gw_size = CUMO_RNARRAY_SIZE(gw);
+    gw_size = 1;
+    for (size_t i = 0; i < ndim + 2; ++i) { gw_size *= sizet_w_shape[i]; }
     // Every argument is given its buffer first: that runs allocate, which is
     // Ruby, and Ruby is free to take the buffer of another argument.
     cumo_na_arg_ready(x_cont, CUMO_NA_ARG_READ);
     cumo_na_arg_ready(gy_cont, CUMO_NA_ARG_READ);
     cumo_na_arg_ready(gw, CUMO_NA_ARG_WRITE);
     r.handle = cumo_cuda_cudnn_handle();
-    // Then the pointers, with no Ruby left to run.
+    // Then the pointers, with no Ruby left to run. The descriptors and the
+    // algorithm cache key are built from these shapes after the Ruby, and the
+    // key reads as many dimensions as the call was set up with.
+    cumo_na_arg_check_shape(x_cont, ndim + 2, x_shape_was, "x");
+    cumo_na_arg_check_shape(gy_cont, ndim + 2, gy_shape_was, "gy");
+    cumo_na_arg_check_shape(gw, ndim + 2, sizet_w_shape, "gw");
     r.x_cont_ptr = cumo_na_arg_pointer(x_cont, CUMO_NA_ARG_READ, "x", x_size);
     r.gy_cont_ptr = cumo_na_arg_pointer(gy_cont, CUMO_NA_ARG_READ, "gy", gy_size);
     r.gw_ptr = cumo_na_arg_pointer(gw, CUMO_NA_ARG_WRITE, "gw", gw_size);

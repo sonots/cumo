@@ -45,6 +45,8 @@ static VALUE
     size_t *x_shape;
 
     VALUE x_cont;
+    size_t x_shape_was[CUMO_NA_MAX_DIMENSION];
+    size_t y_shape_was[CUMO_NA_MAX_DIMENSION];
     size_t x_size, y_size;
     cudnnTensorDescriptor_t x_desc = 0;
     cudnnTensorDescriptor_t y_desc = 0;
@@ -71,6 +73,12 @@ static VALUE
     }
     ndim = nx->ndim - 2;  // Number of spatial dimensions
 
+    // Reshaping an array xfrees its shape and leaves it holding another count,
+    // and every conversion below is Ruby that can do it, so what the checks
+    // run against is taken first and held to where the pointers are.
+    memcpy(x_shape_was, nx->shape, (ndim + 2) * sizeof(size_t));
+    x_size = nx->size;
+
     // required parameter
     int_mode = (cudnnPoolingMode_t)NUM2INT(mode);
     cumo_cuda_cudnn_get_int_ary(int_kernel_size, kernel_size, ndim, 0);
@@ -83,10 +91,10 @@ static VALUE
     // default to 0
     cumo_cuda_cudnn_get_int_ary(int_pad, pad, ndim, 0);
 
-    x_shape = nx->shape;
+    x_shape = x_shape_was;
 
     {
-        size_t *y_shape = ALLOCA_N(size_t, ndim + 2);
+        size_t *y_shape = y_shape_was;
         // out_shape = (batch_size, num_channels, out_1, out_2, ..., out_N)
         y_shape[0] = x_shape[0];
         y_shape[1] = x_shape[1];
@@ -104,10 +112,8 @@ static VALUE
 
     x_cont = cumo_na_as_contiguous_array(x);
 
-    // What the shapes above were checked as, before the Ruby below can leave
-    // an array holding fewer elements.
-    x_size = CUMO_RNARRAY_SIZE(x_cont);
-    y_size = CUMO_RNARRAY_SIZE(y);
+    y_size = 1;
+    for (size_t i = 0; i < ndim + 2; ++i) { y_size *= y_shape_was[i]; }
     // Every argument is given its buffer first: that runs allocate, which is
     // Ruby, and Ruby is free to take the buffer of another argument.
     cumo_na_arg_ready(x_cont, CUMO_NA_ARG_READ);
@@ -115,7 +121,11 @@ static VALUE
 
     handle = cumo_cuda_cudnn_handle();
 
-    // Then the pointers, with no Ruby left to run.
+    // Then the pointers, with no Ruby left to run. The descriptors and the
+    // algorithm cache key are built from these shapes after the Ruby, and the
+    // key reads as many dimensions as the call was set up with.
+    cumo_na_arg_check_shape(x_cont, ndim + 2, x_shape_was, "x");
+    cumo_na_arg_check_shape(y, ndim + 2, y_shape_was, "y");
     x_cont_ptr = cumo_na_arg_pointer(x_cont, CUMO_NA_ARG_READ, "x", x_size);
     y_ptr = cumo_na_arg_pointer(y, CUMO_NA_ARG_WRITE, "y", y_size);
 
