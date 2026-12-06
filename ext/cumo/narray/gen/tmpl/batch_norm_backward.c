@@ -55,6 +55,10 @@ static VALUE
     size_t x_ndim, gamma_ndim;
 
     VALUE x_cont, gamma_cont, gy_cont;
+    size_t x_size, gamma_size, gy_size, gx_size, ggamma_size, gbeta_size;
+    size_t x_shape_was[CUMO_NA_MAX_DIMENSION];
+    size_t x_ndim_was;
+    size_t mean_size = 0, inv_std_size = 0;
     cudnnTensorDescriptor_t x_desc = 0;
     cudnnTensorDescriptor_t bn_desc = 0;
     char *x_cont_ptr, *gamma_cont_ptr, *gy_cont_ptr, *gx_ptr, *ggamma_ptr, *gbeta_ptr;
@@ -78,12 +82,6 @@ static VALUE
     ggamma = cumo_option_value(opts[5], Qnil);
     gbeta = cumo_option_value(opts[6], Qnil);
 
-    if (mean != Qnil) {
-        mean_ptr = cumo_na_get_offset_pointer_for_read(mean);
-    }
-    if (inv_std != Qnil) {
-        inv_std_ptr = cumo_na_get_offset_pointer_for_read(inv_std);
-    }
     if (eps != Qnil) {
         double_eps = NUM2DBL(eps);
     }
@@ -136,31 +134,65 @@ static VALUE
         rb_raise(rb_eRuntimeError, "inv_std must be contiguous");
     }
 
-    x_cont_ptr = cumo_na_get_offset_pointer_for_read(x_cont);
-    gamma_cont_ptr = cumo_na_get_offset_pointer_for_read(gamma_cont);
-    gy_cont_ptr = cumo_na_get_offset_pointer_for_read(gy_cont);
-
     if (gx == Qnil) {
         gx = cumo_na_new(cT, x_ndim, x_shape);
     } else {
         cumo_cuda_cudnn_check_output(gx, cT, x_ndim, x_shape);
     }
-    gx_ptr = cumo_na_get_offset_pointer_for_write(gx);
     if (ggamma == Qnil) {
         ggamma = cumo_na_new(<%=cudnn_param_class%>, gamma_ndim, gamma_shape);
     } else {
         cumo_cuda_cudnn_check_output(ggamma, <%=cudnn_param_class%>, gamma_ndim, gamma_shape);
     }
-    ggamma_ptr = cumo_na_get_offset_pointer_for_write(ggamma);
     if (gbeta == Qnil) {
         gbeta = cumo_na_new(<%=cudnn_param_class%>, gamma_ndim, gamma_shape);
     } else {
         cumo_cuda_cudnn_check_output(gbeta, <%=cudnn_param_class%>, gamma_ndim, gamma_shape);
     }
-    gbeta_ptr = cumo_na_get_offset_pointer_for_write(gbeta);
+
+    // The descriptors below are built from x's shape after the Ruby, and cuDNN
+    // sizes every parameter array from the channels it finds there, so the
+    // shape is held to the one the parameters were checked against.
+    x_ndim_was = (size_t)CUMO_RNARRAY_NDIM(x_cont);
+    memcpy(x_shape_was, CUMO_RNARRAY_SHAPE(x_cont), x_ndim_was * sizeof(size_t));
+    // What the shapes above were checked as, before the Ruby below can leave
+    // an array holding fewer elements.
+    x_size = CUMO_RNARRAY_SIZE(x_cont);
+    gamma_size = CUMO_RNARRAY_SIZE(gamma_cont);
+    gy_size = CUMO_RNARRAY_SIZE(gy_cont);
+    gx_size = CUMO_RNARRAY_SIZE(gx);
+    ggamma_size = CUMO_RNARRAY_SIZE(ggamma);
+    gbeta_size = CUMO_RNARRAY_SIZE(gbeta);
+    if (mean != Qnil) { mean_size = CUMO_RNARRAY_SIZE(mean); }
+    if (inv_std != Qnil) { inv_std_size = CUMO_RNARRAY_SIZE(inv_std); }
+    // Every argument is given its buffer first: that runs allocate, which is
+    // Ruby, and Ruby is free to take the buffer of another argument.
+    cumo_na_arg_ready(x_cont, CUMO_NA_ARG_READ);
+    cumo_na_arg_ready(gamma_cont, CUMO_NA_ARG_READ);
+    cumo_na_arg_ready(gy_cont, CUMO_NA_ARG_READ);
+    if (mean != Qnil) { cumo_na_arg_ready(mean, CUMO_NA_ARG_READ); }
+    if (inv_std != Qnil) { cumo_na_arg_ready(inv_std, CUMO_NA_ARG_READ); }
+    cumo_na_arg_ready(gx, CUMO_NA_ARG_WRITE);
+    cumo_na_arg_ready(ggamma, CUMO_NA_ARG_WRITE);
+    cumo_na_arg_ready(gbeta, CUMO_NA_ARG_WRITE);
 
     mode = cumo_cuda_cudnn_GetBatchNormMode(axis_ndim, int_axis);
     handle = cumo_cuda_cudnn_handle();
+
+    // Then the pointers, with no Ruby left to run.
+    cumo_na_arg_check_shape(x_cont, x_ndim_was, x_shape_was, "x");
+    x_cont_ptr = cumo_na_arg_pointer(x_cont, CUMO_NA_ARG_READ, "x", x_size);
+    gamma_cont_ptr = cumo_na_arg_pointer(gamma_cont, CUMO_NA_ARG_READ, "gamma", gamma_size);
+    gy_cont_ptr = cumo_na_arg_pointer(gy_cont, CUMO_NA_ARG_READ, "gy", gy_size);
+    gx_ptr = cumo_na_arg_pointer(gx, CUMO_NA_ARG_WRITE, "gx", gx_size);
+    ggamma_ptr = cumo_na_arg_pointer(ggamma, CUMO_NA_ARG_WRITE, "ggamma", ggamma_size);
+    gbeta_ptr = cumo_na_arg_pointer(gbeta, CUMO_NA_ARG_WRITE, "gbeta", gbeta_size);
+    if (mean != Qnil) {
+        mean_ptr = cumo_na_arg_pointer(mean, CUMO_NA_ARG_READ, "mean", mean_size);
+    }
+    if (inv_std != Qnil) {
+        inv_std_ptr = cumo_na_arg_pointer(inv_std, CUMO_NA_ARG_READ, "inv_std", inv_std_size);
+    }
 
     status = cumo_cuda_cudnn_CreateTensorDescriptor(&x_desc, x_cont, cudnn_dtype);
     if (status != CUDNN_STATUS_SUCCESS) goto BATCH_NORM_BACKWARD_ERROR;

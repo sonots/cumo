@@ -1044,6 +1044,201 @@ class CUDNNTest < Test::Unit::TestCase
     end
   end
 
+  # Giving an argument its buffer runs allocate, which is Ruby, and the
+  # pointer of an argument taken before that reached cuDNN even though the
+  # Ruby in there had freed it: the pool hands that block to the next array,
+  # so the call read or wrote memory with a new owner. Seven of these ran
+  # without a word before.
+  sub_test_case "an argument another one's allocate took away" do
+    # Frees victim from inside the trap array's allocate, which the call runs
+    # after it has taken victim's pointer.
+    def trap_free(trap, victim)
+      trap.define_singleton_method(:allocate) do
+        victim.free unless @done
+        @done = true
+        super()
+      end
+    end
+
+    # The autotune reads the pointers again, so a call whose shape it has not
+    # seen would pick up the new ones and hide the defect this pins.
+    def max_pool_mode
+      Cumo::CUDA::CUDNN::CUDNN_POOLING_MAX
+    end
+
+    def warm(x, w)
+      x.conv(w, y: Cumo::SFloat.new(*x.shape))
+      x.conv_transpose(w, y: Cumo::SFloat.new(*x.shape))
+      x.conv_grad_w(Cumo::SFloat.new(*x.shape).fill(1.0), w.shape, gw: Cumo::SFloat.new(*w.shape))
+    end
+
+    def refusal
+      yield
+      "no error"
+    rescue StandardError => e
+      "#{e.class}: #{e.message}"
+    end
+
+    test "every call refuses it rather than reading another array's memory" do
+      w = Cumo::SFloat.new(1, 1, 1, 1).fill(1.0)
+      warm(Cumo::SFloat.new(1, 1, 4, 4).seq(1), w)
+      lost = "RuntimeError: %s lost its buffer before the call"
+      got = {}
+      want = {}
+
+      got[:conv] = refusal do
+        x = Cumo::SFloat.new(1, 1, 4, 4).seq(1)
+        y = Cumo::SFloat.new(1, 1, 4, 4)
+        trap_free(y, x)
+        x.conv(w, y: y)
+      end
+      want[:conv] = lost % "x"
+
+      got[:conv_bias] = refusal do
+        x = Cumo::SFloat.new(1, 1, 4, 4).seq(1)
+        b = Cumo::SFloat.new(1).fill(0.5)
+        y = Cumo::SFloat.new(1, 1, 4, 4)
+        trap_free(y, b)
+        x.conv(w, b: b, y: y)
+      end
+      want[:conv_bias] = lost % "b"
+
+      got[:conv_transpose] = refusal do
+        x = Cumo::SFloat.new(1, 1, 4, 4).seq(1)
+        y = Cumo::SFloat.new(1, 1, 4, 4)
+        trap_free(y, x)
+        x.conv_transpose(w, y: y)
+      end
+      want[:conv_transpose] = lost % "x"
+
+      got[:conv_grad_w] = refusal do
+        x = Cumo::SFloat.new(1, 1, 4, 4).seq(1)
+        gw = Cumo::SFloat.new(1, 1, 1, 1)
+        trap_free(gw, x)
+        x.conv_grad_w(Cumo::SFloat.new(1, 1, 4, 4).fill(1.0), [1, 1, 1, 1], gw: gw)
+      end
+      want[:conv_grad_w] = lost % "x"
+
+      got[:pooling_forward] = refusal do
+        x = Cumo::SFloat.new(1, 1, 4, 4).seq(1)
+        y = Cumo::SFloat.new(1, 1, 2, 2)
+        trap_free(y, x)
+        x.pooling_forward(max_pool_mode, 2, y: y)
+      end
+      want[:pooling_forward] = lost % "x"
+
+      got[:pooling_backward] = refusal do
+        x = Cumo::SFloat.new(1, 1, 4, 4).seq(1)
+        y = x.pooling_forward(max_pool_mode, 2)
+        gx = Cumo::SFloat.new(1, 1, 4, 4)
+        trap_free(gx, y)
+        x.pooling_backward(max_pool_mode, y, Cumo::SFloat.new(1, 1, 2, 2).fill(1.0), 2, gx: gx)
+      end
+      want[:pooling_backward] = lost % "y"
+
+      got[:batch_norm] = refusal do
+        gamma = Cumo::SFloat.new(4).fill(1.0)
+        y = Cumo::SFloat.new(8, 4)
+        trap_free(y, gamma)
+        Cumo::SFloat.new(8, 4).seq(1).batch_norm(gamma, Cumo::SFloat.new(4).fill(0.0), y: y)
+      end
+      want[:batch_norm] = lost % "gamma"
+
+      # The optional outputs come after y, so this one goes through a later
+      # one of them rather than through y.
+      got[:batch_norm_running] = refusal do
+        running_mean = Cumo::SFloat.new(4).fill(0.0)
+        inv_std = Cumo::SFloat.new(4)
+        trap_free(inv_std, running_mean)
+        Cumo::SFloat.new(8, 4).seq(1).batch_norm(
+          Cumo::SFloat.new(4).fill(1.0), Cumo::SFloat.new(4).fill(0.0),
+          running_mean: running_mean, running_var: Cumo::SFloat.new(4).fill(1.0),
+          inv_std: inv_std, y: Cumo::SFloat.new(8, 4)
+        )
+      end
+      want[:batch_norm_running] = lost % "running_mean"
+
+      got[:batch_norm_backward] = refusal do
+        gamma = Cumo::SFloat.new(4).fill(1.0)
+        gx = Cumo::SFloat.new(8, 4)
+        trap_free(gx, gamma)
+        Cumo::SFloat.new(8, 4).seq(1).batch_norm_backward(gamma, Cumo::SFloat.new(8, 4).fill(1.0), gx: gx)
+      end
+      want[:batch_norm_backward] = lost % "gamma"
+
+      got[:fixed_batch_norm] = refusal do
+        gamma = Cumo::SFloat.new(4).fill(1.0)
+        y = Cumo::SFloat.new(8, 4)
+        trap_free(y, gamma)
+        Cumo::SFloat.new(8, 4).seq(1).fixed_batch_norm(
+          gamma, Cumo::SFloat.new(4).fill(0.0), Cumo::SFloat.new(4).fill(0.0),
+          Cumo::SFloat.new(4).fill(1.0), y: y
+        )
+      end
+      want[:fixed_batch_norm] = lost % "gamma"
+
+      # free and a private initialize leave an array holding less than the
+      # call was set up for, which its pointer alone does not say.
+      got[:shrunk] = refusal do
+        x = Cumo::SFloat.new(1, 1, 4, 4).seq(1)
+        y = Cumo::SFloat.new(1, 1, 4, 4)
+        y.define_singleton_method(:allocate) do
+          unless @done
+            @done = true
+            x.free
+            x.__send__(:initialize, 1, 1, 1, 1)
+            x.allocate
+          end
+          super()
+        end
+        x.conv(w, y: y)
+      end
+      want[:shrunk] = "Cumo::NArray::ShapeError: x no longer holds the 16 elements the call needs"
+
+      # cuDNN sizes every parameter array from the channels it finds in x's
+      # shape, and the descriptors read that shape after the Ruby: the same
+      # number of elements in another shape wrote past the end of ggamma and
+      # gbeta, into whatever the pool had put after them.
+      got[:reshaped] = refusal do
+        x = Cumo::SFloat.new(8, 16).seq(1)
+        gx = Cumo::SFloat.new(8, 16)
+        gx.define_singleton_method(:allocate) do
+          unless @done
+            @done = true
+            x.free
+            x.__send__(:initialize, 4, 32)
+            x.allocate
+          end
+          super()
+        end
+        x.batch_norm_backward(Cumo::SFloat.new(16).fill(1.0), Cumo::SFloat.new(8, 16).fill(1.0), gx: gx)
+      end
+      want[:reshaped] = "Cumo::NArray::ShapeError: x no longer has the shape the call needs"
+
+      # cuDNN blends the running statistics with what they already hold, so an
+      # unallocated one used to mix in whatever the pool left in its block.
+      got[:unallocated_running] = refusal do
+        Cumo::SFloat.new(8, 4).seq(1).batch_norm(
+          Cumo::SFloat.new(4).fill(1.0), Cumo::SFloat.new(4).fill(0.0),
+          running_mean: Cumo::SFloat.new(4), running_var: Cumo::SFloat.new(4).fill(1.0)
+        )
+      end
+      want[:unallocated_running] = "RuntimeError: cannot read unallocated NArray"
+
+      # The frozen check runs where the array is given its buffer, which is
+      # Ruby, so freezing it from in there has to be caught where the pointer
+      # is taken.
+      got[:frozen] = refusal do
+        y = Cumo::SFloat.new(1, 1, 4, 4)
+        y.define_singleton_method(:allocate) { super().tap { freeze } }
+        Cumo::SFloat.new(1, 1, 4, 4).seq(1).conv(w, y: y)
+      end
+      want[:frozen] = "RuntimeError: cannot write to frozen NArray."
+
+      assert_equal(want, got)
+    end
+  end
+
   sub_test_case "Ractor" do
     test "two Ractors searching algorithms for new shapes at once share the cache" do
       omit("no Ractor") unless defined?(Ractor)

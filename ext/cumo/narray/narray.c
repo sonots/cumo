@@ -1056,6 +1056,71 @@ cumo_na_get_pointer_for_write_now(VALUE self)
     return cumo_na_get_pointer_for_rw(self, WRITE|NOALLOC);
 }
 
+// Gives an array its buffer, which runs allocate and so is Ruby. Every
+// argument of a call to the device goes through this before any pointer is
+// taken, because that Ruby is free to take the buffer of an array already
+// held, or to leave it holding fewer elements than the call was set up for.
+void
+cumo_na_arg_ready(VALUE a, int mode)
+{
+    switch (mode) {
+    case CUMO_NA_ARG_READ:
+        cumo_na_get_offset_pointer_for_read(a);
+        break;
+    case CUMO_NA_ARG_WRITE:
+        cumo_na_get_offset_pointer_for_write(a);
+        break;
+    default:
+        cumo_na_get_offset_pointer_for_read_write(a);
+        break;
+    }
+}
+
+// Refuses an array that no longer has the shape the call was set up with.
+// The element count alone does not say: a call that sizes one argument from
+// another's shape, as cuDNN sizes the parameters of a batch norm from the
+// channels of its input, would read and write past the end of the one it
+// sized. Runs no Ruby, so it goes with the pointers.
+void
+cumo_na_arg_check_shape(VALUE a, size_t ndim, const size_t *shape, const char *name)
+{
+    cumo_narray_t *na;
+    size_t i;
+
+    CumoGetNArray(a, na);
+    if ((size_t)na->ndim != ndim) {
+        rb_raise(cumo_na_eShapeError, "%s no longer has the shape the call needs", name);
+    }
+    for (i = 0; i < ndim; ++i) {
+        if (na->shape[i] != shape[i]) {
+            rb_raise(cumo_na_eShapeError, "%s no longer has the shape the call needs", name);
+        }
+    }
+}
+
+// The pointer of an array that still holds what the call reads and writes,
+// which runs no Ruby. size is how many elements that is, from the shape the
+// call was set up with rather than from the array as it is now: free and a
+// private initialize are enough to leave it holding fewer. One that lost its
+// buffer, or that Ruby froze, is refused rather than handed over.
+char *
+cumo_na_arg_pointer(VALUE a, int mode, const char *name, size_t size)
+{
+    cumo_narray_t *na;
+    char *p = (mode & CUMO_NA_ARG_WRITE) ? cumo_na_get_pointer_for_write_now(a) : cumo_na_get_pointer(a);
+
+    CumoGetNArray(a, na);
+    if (CUMO_NA_SIZE(na) != size) {
+        rb_raise(cumo_na_eShapeError, "%s no longer holds the %"PRIuSIZE" elements the call needs", name, size);
+    }
+    // An array of no elements has no buffer to begin with, which is not the
+    // same as having lost one.
+    if (p == NULL && size > 0) {
+        rb_raise(rb_eRuntimeError, "%s lost its buffer before the call", name);
+    }
+    return p == NULL ? NULL : p + cumo_na_get_offset(a);
+}
+
 int
 cumo_na_has_pending_scalar(VALUE self)
 {
