@@ -1,3 +1,32 @@
+# 0.17.0 (2026/12/08)
+
+Breaking changes:
+
+* `initialize_copy` raises `ArgumentError` when the receiver is a view, raises `RuntimeError` before it stores anything when the source cannot be read, and lets a 0-dimensional cast lose the value it was holding lazily when the shape changes, as `initialize` does (PR #689)
+* `NArray#free` answers `false` rather than freeing the buffer while an operation walks the array, and `reshape!` is refused on such an array and on every view of it. The C API drops `cumo_na_release_lock`, and `cumo_na_lock` and `cumo_na_unlock` take a `cumo_narray_t *` (PR #688)
+* `Cumo::CUDA::Device.get_currend_id` is gone, and the method is now `Device.current_id` (PR #666)
+
+Fixes:
+
+* Fix a cuDNN batch norm writing its output through a descriptor built for a shape the output no longer has. A `y`, a `gx`, a `ggamma` or a `gbeta` reshaped from inside another argument's `allocate` now raises `Cumo::NArray::ShapeError` (PR #694)
+* Fix `conv`, `conv_transpose`, `conv_grad_w`, `pooling_forward` and `pooling_backward` reading past the end of an argument's shape. The key the algorithm cache is looked up with reads as many dimensions as the call was set up with, so an argument reshaped to the same number of elements and fewer dimensions, from inside another argument's `allocate` or inside the `to_int` of a `stride`, left it reading heap it does not own. Such an argument now raises `Cumo::NArray::ShapeError` (PR #693)
+* Fix the eight cuDNN methods computing with another array's memory. Giving an argument its device buffer runs `allocate`, and making one contiguous runs `dup`, so the Ruby in either could free or reshape an argument whose pointer had already been taken, and the memory pool handed that block to the next array. Of ten paths measured, seven ran without a word, and `conv` answered the values of the array that took the freed block. `batch_norm` also no longer accepts a `running_mean` or a `running_var` with no buffer, since it blends them with what they already hold (PR #692)
+* Fix the thirteen cuSOLVER routines computing with another array's memory, for the same reason. `Cumo::Linalg.eigh` answered the eigenvalues of a matrix of zeros rather than of the one it was given, and six of the eleven routines that take more than one array were measured overwriting another live array's memory (PR #691)
+* Fix the CUDA bindings using memory and handles that Ruby freed while the arguments were being converted. A kernel launch refuses an array frozen inside `allocate`, `Cumo::CUDA::Driver.narray_view_layout` raises `RuntimeError` for a view with no buffer, and NVRTC refuses a string that gained a NUL after it was checked (PR #690)
+* Fix `initialize_copy` writing outside the buffer it allocated when the source is read through Ruby, which could take the receiver apart in between (PR #689)
+* Fix a segmentation fault when the method of an RObject element frees, reshapes or replaces the array the loop is walking. Six such paths were reproduced (PR #688)
+* Fix `divmod` on an RObject array refusing an element whose `divmod` answers an object that is not exactly a two-element Array, which Ruby itself accepts (PR #687)
+* Fix the memory of a destroyed stream going to another stream before the work on it is done. `Stream#destroy` now waits for the whole device (PR #686)
+* Fix a stream destroyed in another Ractor taking the process down at the next launch, which now raises `ArgumentError` (PR #685)
+* Fix `[]=` silently writing nothing where an index array of more than one dimension points (PR #684)
+* Fix `gemm` returning uninitialized memory when `beta` is given with no `c` for it to scale, which now raises `ArgumentError`. `Cumo::Blas.gemm` is affected too (PR #682)
+* Fix `rand` with a range returning its upper bound, which rounding could reach (PR #681)
+* Fix work queued after `Stream.null.with` overtaking the work inside it on a non-blocking stream (PR #677)
+
+Changes:
+
+* The constants and methods meant for Cumo's own use are no longer part of the API reference, and such a constant raises `NameError` where it used to answer a value (PR #665)
+
 # 0.16.1 (2026/11/23)
 
 Changes:

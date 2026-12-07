@@ -2,7 +2,7 @@
 
 module Cumo
   # The version of the cumo gem.
-  VERSION = "0.16.1"
+  VERSION = "0.17.0"
 
   spec = Gem.loaded_specs["cumo"] if defined?(Gem)
   # The git revision the activated cumo gem was built from, such as
