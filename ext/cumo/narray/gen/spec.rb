@@ -393,7 +393,7 @@ unary "reciprocal", desc: reciprocal_desc
 
 sign_desc =
   if is_complex
-    "Returns the sign of the real and of the imaginary part of each element, each as -1, 0 or 1. A NaN part is kept as it is."
+    "Returns the sign of each element."
   elsif is_unsigned
     "Returns 0 for a zero element and 1 for any other, since this class holds no negative value."
   elsif is_object
@@ -446,7 +446,7 @@ if is_float
     if is_object
       "Returns a bit set where self and other are within the rounding error of a double: the difference is at most the sum of the two magnitudes times twice the epsilon of a double. Each element is read as a float first, so one that does not convert raises whatever the conversion raises."
     else
-      "Returns a bit set where self and other are within the rounding error of the type the two promote to: the difference is at most the sum of the two magnitudes times twice its EPSILON. An infinity is therefore near every finite value and not near itself."
+      "Returns a bit set where self and other are within the rounding error of the type the two promote to: the difference is at most the sum of the two magnitudes times twice its EPSILON."
     end
   cond_binary "nearly_eq", desc: nearly_eq_desc
 else
@@ -712,7 +712,7 @@ if is_comparable && !is_object
   def_method "sort", desc: sort_desc
   def_method "sort_index"
   median_desc = "Returns the median of the elements, the middle one in sorted order. For an even count, it is the mean of the two middle ones"
-  median_desc += is_int ? ", truncated toward zero." : "."
+  median_desc += is_int ? ", kept in the class of self." : "."
   def_method "median", desc: median_desc + nan_left_out + empty_raises
   # Cumo::NArray#searchsorted casts its operands before it calls this
   def_method "insertion_points", "searchsorted", private: true
