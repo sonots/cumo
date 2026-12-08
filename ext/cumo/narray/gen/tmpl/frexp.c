@@ -12,7 +12,7 @@ static void
 }
 
 /*
-  Splits each element of x into a fraction and an exponent, and returns them as a pair where x = mantissa * 2**exponent.
+  Splits each element of x into a mantissa and an exponent, and returns them as a pair where x = mantissa * 2**exponent.
   The magnitude of a nonzero mantissa is at least 0.5 and less than 1, and zero gives zero for both.
 
   @overload <%=name%>(x)

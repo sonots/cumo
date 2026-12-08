@@ -698,7 +698,7 @@ def_module do
   math "atanh", desc: real_or_principal.call("inverse hyperbolic tangent", " 1 and -1 give infinities, and an element beyond them gives a NaN.")
   math "sinc", desc: "Returns sin(x) / x for each element of x, the unnormalized sinc, which is 1 at zero." + converts_x
   if !is_c
-    math "atan2", 2, desc: "Returns the angle in radians from the positive x axis to the point (a2, a1) for each pair of elements, as Ruby's Math.atan2(y, x) does. It lies from -pi to pi, and the sign of a zero a1 chooses between pi and -pi." + converts_both
+    math "atan2", 2, desc: "Returns the angle in radians from the positive x axis to the point (a2, a1) for each pair of elements, as Ruby's Math.atan2(y, x) does. It lies from -pi to pi. Where a2 is negative, the sign of a zero a1 chooses between pi and -pi." + converts_both
     math "hypot", 2, desc: "Returns sqrt(a1**2 + a2**2) for each pair of elements, without overflowing where the squares would." + converts_both
     math "erf", desc: "Returns the error function of each element of x." + converts_x
     math "erfc", desc: "Returns the complementary error function 1 - erf(x) of each element of x. It stays accurate where erf(x) is close to 1." + converts_x
