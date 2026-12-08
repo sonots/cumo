@@ -49,9 +49,9 @@ static void
 }
 
 /*
-  Condition of <%=name%>.
+  <%=description%>
   @overload <%=name%>
-    @return [Cumo::Bit] Condition of <%=name%>.
+    @return [Cumo::Bit]
 */
 static VALUE
 <%=c_func(0)%>(VALUE self)

@@ -31,10 +31,10 @@ static void
 }
 
 /*
-  Binary <%=name%>.
+  <%=description%>
   @overload <%=op_map%> other
     @param [Cumo::NArray,Numeric] other
-    @return [Cumo::NArray] <%=name%> of self and other.
+    @return [Cumo::Bit]
 */
 static VALUE
 <%=c_func(1)%>(VALUE self, VALUE other)

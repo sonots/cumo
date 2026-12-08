@@ -108,10 +108,10 @@ static VALUE
 }
 
 /*
-  Comparison <%=name%> other.
+  <%=description%>
   @overload <%=op_map%> other
     @param [Cumo::NArray,Numeric] other
-    @return [Cumo::Bit] result of self <%=name%> other.
+    @return [Cumo::Bit]
 */
 static VALUE
 <%=c_func(1)%>(VALUE self, VALUE other)

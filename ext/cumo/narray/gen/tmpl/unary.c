@@ -121,9 +121,9 @@ static void
 }
 
 /*
-  Unary <%=name%>.
+  <%=description%>
   @overload <%=op_map%>
-    @return [Cumo::<%=class_name%>] <%=name%> of self.
+    @return [Cumo::<%=class_name%>]
 */
 static VALUE
 <%=c_func(0)%>(VALUE self)

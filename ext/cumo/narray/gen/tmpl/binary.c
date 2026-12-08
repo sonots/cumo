@@ -260,7 +260,7 @@ static VALUE
 }
 
 /*
-  Binary <%=name%>.
+  <%=description%>
   @overload <%=op_map%> other
     @param [Cumo::NArray,Numeric] other
     @return [Cumo::NArray] self <%=op_map%> other

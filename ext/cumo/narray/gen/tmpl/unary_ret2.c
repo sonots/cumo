@@ -12,7 +12,7 @@ static void
 }
 
 /*
-  <%=name%> of self.
+  <%=description%>
   @overload <%=name%>
     @return [Array(Cumo::<%=real_class_name%>, Cumo::<%=real_class_name%>)] the fractional and the integral parts of self, each with the sign of self.
 */
