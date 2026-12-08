@@ -352,7 +352,7 @@ static void
   @overload <%=name%>(<%=args_v%>)
     <%=params%>
     @return [Cumo::<%=class_name%>] returns alpha \* self \* b + beta \* c, the matrix product of self and b over their last two axes. An inplace c receives the result, and any other c is left as it is.
-    @raise [ArgumentError] when c is not given and beta does not reach cuBLAS as zero, since there is no c for it to scale. A beta too small for this class to hold reaches it as zero, and scales nothing.
+    @raise [ArgumentError] when c is not given and beta does not reach cuBLAS as zero, since there is no c for it to scale. A beta too small for <%= %w[hfloat bfloat].include?(type_name) ? 'the C float that cuBLAS takes for this class' : 'this class' %> to hold reaches it as zero, and scales nothing.
 <%=description%>
 */
 static VALUE

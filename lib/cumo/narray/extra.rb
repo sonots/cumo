@@ -522,8 +522,8 @@ module Cumo
 
     class << self
     # Joins arrays along axis.
-    # Cumo::NArray.concatenate picks a class that can hold all of them, and a class such as Cumo::DFloat.concatenate converts them to itself.
-    # The arrays have to agree on every other axis, or Cumo::NArray::ShapeError is raised.
+    # Cumo::NArray.concatenate picks the class by the same promotion as arithmetic, and a class such as Cumo::DFloat.concatenate converts them to itself.
+    # An array with fewer axes gets leading axes of length 1 first. The lengths outside axis then have to agree, or Cumo::NArray::ShapeError is raised.
     # @param arrays [Array<Cumo::NArray, Numeric, Array>] the arrays to join.
     # @param axis [Integer] the axis to join along. A negative one counts from the last.
     # @return [Cumo::NArray]
@@ -731,7 +731,7 @@ module Cumo
 
     # Returns self followed by the given arrays, joined along axis.
     # A Numeric or an Array is taken as an array too.
-    # The arrays have to agree on every other axis, or Cumo::NArray::ShapeError is raised.
+    # Each has to have as many axes as self, or the shape of one slice of self when joining along the first axis. The lengths outside axis have to agree, or Cumo::NArray::ShapeError is raised.
     # @param arrays [Cumo::NArray, Numeric, Array] the arrays to put after self.
     # @param axis [Integer] the axis to join along. A negative one counts from the last.
     # @return [Cumo::NArray]
@@ -803,7 +803,7 @@ module Cumo
     end
 
     # Splits self along axis into an Array of views.
-    # An Integer divides the axis into that many pieces as evenly as it can, and the earlier pieces take one more element where it does not divide.
+    # A positive Integer divides the axis into that many pieces as evenly as it can, and the earlier pieces take one more element where it does not divide.
     # An Array or an NArray of positions splits before each of them. A position at or past the end leaves an empty piece after it, and the piece before stops at the end.
     # @param indices_or_sections [Integer, Array<Integer>, Cumo::NArray] the number of pieces, or the positions to split at.
     # @param axis [Integer] the axis to split along.
@@ -1007,7 +1007,7 @@ module Cumo
 
     # Returns each element of self repeated.
     # With no axis, self is flattened first.
-    # @param arg [Integer, Array<Integer>, Cumo::NArray] one positive count for every element, or a count for each element along the axis, where zero drops the element.
+    # @param arg [Integer, #to_a] one positive count for every element, or a count for each element along the axis, where zero drops the element.
     # @param axis [Integer, nil] the axis to repeat along.
     # @return [Cumo::NArray]
     # @example
