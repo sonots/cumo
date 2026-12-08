@@ -3,7 +3,7 @@
 
 <% end %>
 /*
-  Store elements to Cumo::<%=class_name%> from other.
+  <%=description%>
   @overload store(other)
     @param [Object] other
     @return [Cumo::<%=class_name%>] self

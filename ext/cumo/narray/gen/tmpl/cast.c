@@ -3,7 +3,7 @@
 
 <% end %>
 /*
-  Cast object to Cumo::<%=class_name%>.
+  <%=description%>
   @overload [](*elements)
     @param [Numeric,Array,Range,Cumo::NArray] elements  the elements of a 1-dimensional array, with a Range expanded, or the rows of a multi-dimensional one.
     @return [Cumo::<%=class_name%>]

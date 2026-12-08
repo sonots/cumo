@@ -153,7 +153,34 @@ def_method "extract"
 def_method "extract_cpu"
 def_method "new_dim0"
 
-def_method "store" do
+# Ruby converts an Integer to a C int, unsigned int, long or unsigned long
+# first, raising RangeError where it does not fit, and the class cuts the rest.
+integer_range =
+  case get(:type_name)
+  when "int8", "int16"
+    " An Integer from -2**31 to 2**31 - 1 that lies outside the range of the class wraps around, and one beyond that raises RangeError."
+  when "uint8", "uint16"
+    " An Integer from -2**31 to 2**32 - 1 that lies outside the range of the class wraps around, and one beyond that raises RangeError."
+  when "uint32"
+    " A negative Integer down to -2**31 wraps around, and one below that or above the range of the class raises RangeError."
+  when "uint64"
+    " A negative Integer down to -2**63 wraps around, and one below that or above the range of the class raises RangeError."
+  else
+    " An Integer outside the range of the class raises RangeError."
+  end
+converted =
+  if is_bit
+    " A nonzero number sets a bit, and zero clears it. In an Array, true sets a bit and false and nil clear it, but on their own they raise Cumo::NArray::CastError. A complex NArray raises Cumo::NArray::CastError."
+  elsif is_int && !is_object
+    " A float within the range of the class is truncated toward zero." + integer_range + " A complex NArray raises Cumo::NArray::CastError."
+  elsif is_float && !is_complex && !is_object
+    " A Ruby Complex converts as Complex#to_f does, raising RangeError unless its imaginary part is an exact zero, and a complex NArray raises Cumo::NArray::CastError. In an Array, nil gives a NaN."
+  else
+    ""
+  end
+
+store_desc = "Copies other into self and returns self. An NArray is broadcast to the shape of self, raising Cumo::NArray::ShapeError where it cannot be. A Ruby Array is laid out from the first axis: positions it does not reach are set to zero, and elements beyond the shape of self are dropped. A single number is set to every element." + converted
+def_method "store", desc: store_desc do
   extend StoreFrom
   store_numeric
   store_from "Bit"
@@ -180,7 +207,7 @@ end
 def_method "extract_data"
 
 def_method "cast_array"
-def_singleton_method "cast"
+def_singleton_method "cast", desc: "Returns the given elements as a Cumo::#{cn}. A nested Array gives an array of its shape. An NArray of another class is converted. cast returns an array of this class as it is and gives an empty array for nil. [] instead takes its arguments as the elements of a new array, so [nil] holds one element and [a] adds an axis to a." + converted
 
 def_method "aref", op:"[]"
 def_method "aref_cpu"
@@ -188,10 +215,52 @@ def_method "aset", op:"[]="
 def_method "at"
 
 def_method "coerce_cast"
-def_method "to_a"
-def_method "fill"
-def_method "format"
-def_method "format_to_a"
+element_kind =
+  if is_bit
+    "Each bit is the Integer 0 or 1."
+  elsif is_object
+    "Each element is the stored object itself."
+  elsif is_complex
+    "Each element is a Complex."
+  elsif is_int
+    "Each element is an Integer."
+  else
+    "Each element is a Float."
+  end
+def_method "to_a", desc: "Returns the elements as nested Ruby Arrays of the shape of self. A 0-dimensional array gives an Array of its one element. " + element_kind
+fill_desc =
+  if is_bit
+    "Sets every bit of self to other and returns self."
+  elsif is_object
+    "Sets every element of self to other and returns self. Every element refers to the same object."
+  else
+    fill_converted =
+      if is_int
+        converted
+      elsif !is_complex
+        " A complex value converts as Complex#to_f does, raising RangeError unless its imaginary part is an exact zero, and nil sets a NaN."
+      else
+        ""
+      end
+    "Sets every element of self to other and returns self. other has to be a single value, not an Array." + fill_converted
+  end
+def_method "fill", desc: fill_desc
+default_format =
+  if is_bit
+    "as 0 or 1"
+  elsif is_object
+    "with to_s"
+  elsif is_complex
+    "with %g for each part, like 1+2i"
+  elsif is_int
+    "in decimal"
+  else
+    "with %g"
+  end
+format_tail = " With no format, each element is formatted #{default_format}. Otherwise String#% applies format to each element."
+format_tail += " For a complex class that is the whole Complex, so a format for a float raises RangeError, as String#% does." if is_complex
+def_method "format", desc: "Returns each element formatted as a String, in a Cumo::RObject of the shape of self." + format_tail
+def_method "format_to_a", desc: "Returns each element formatted as a String, in nested Ruby Arrays of the shape of self. A 0-dimensional array gives an Array of its one String." + format_tail
 def_method "inspect"
 
 

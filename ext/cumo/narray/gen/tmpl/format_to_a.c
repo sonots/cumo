@@ -30,7 +30,7 @@ static void
 }
 
 /*
-  Format elements into strings.
+  <%=description%>
   @overload <%=name%>(format = nil)
     @param [String,nil] format  a format String#% applies to each element.
       nil, the default, uses the format of the class.

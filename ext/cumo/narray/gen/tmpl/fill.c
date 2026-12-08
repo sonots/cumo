@@ -49,9 +49,9 @@ static void
 }
 
 /*
-  Fill elements with other.
+  <%=description%>
   @overload <%=name%> other
-    @param [Numeric] other
+    @param [<%= is_object ? 'Object' : (is_float && !is_complex ? 'Numeric, nil' : 'Numeric') %>] other
     @return [Cumo::<%=class_name%>] self.
 */
 static VALUE
