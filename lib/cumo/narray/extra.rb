@@ -59,12 +59,12 @@ module Cumo
       self.class.new(*shape).fill(value)
     end
 
-    # Returns each element converted from radians to degrees, computed in floating point, so an integer class gives a Cumo::DFloat.
+    # Returns each element converted from radians to degrees. An integer class gives a Cumo::DFloat.
     def rad2deg
       self * (180 / Math::PI)
     end
 
-    # Returns each element converted from degrees to radians, computed in floating point, so an integer class gives a Cumo::DFloat.
+    # Returns each element converted from degrees to radians. An integer class gives a Cumo::DFloat.
     def deg2rad
       self * (Math::PI / 180)
     end
@@ -293,6 +293,7 @@ module Cumo
 
 
     # Yields a view of each slice of self along axis, the first one by default, and returns self. With no block it returns an Enumerator.
+    # A 1-dimensional self yields 0-dimensional views, which compatible_mode turns into Ruby numbers.
     # @example
     #   > a = Cumo::DFloat.new(2,2,2).seq
     #   > p a
@@ -607,7 +608,8 @@ module Cumo
       result
     end
 
-    # Stacks arrays along the first axis, where a 1-dimensional array becomes a row. The class is picked by the same promotion as arithmetic.
+    # Stacks arrays along the first axis, where a 1-dimensional array becomes a row.
+    # Cumo::NArray.vstack picks the class by the same promotion as arithmetic, and a class such as Cumo::DFloat.vstack converts them to itself.
     # @example
     #   a = Cumo::Int32[1,2,3]
     #   b = Cumo::Int32[2,3,4]
@@ -1423,7 +1425,7 @@ module Cumo
     GEMM_TYPES = [BFloat, HFloat, SFloat, DFloat, SComplex, DComplex].freeze
     private_constant :GEMM_TYPES
 
-    # Returns the dot product of self and b. Two 1-dimensional arrays give their inner product. Otherwise it sums over the last axis of self and the second-to-last axis of b, as matrix multiplication does. A complex array is not conjugated.
+    # Returns the dot product of self and b. Two 1-dimensional arrays give their inner product. Otherwise it sums over the last axis of self and the second-to-last axis of b, or the only axis of a 1-dimensional b, as matrix multiplication does. A complex array is not conjugated.
     # @param b [Cumo::NArray]
     # @return [Cumo::NArray, Numeric]  return dot product, a Ruby number under
     #   compatible mode where the result is 0-dimensional and not a product of
@@ -1540,7 +1542,7 @@ module Cumo
       end
     end
 
-    # Returns the q-th percentile of the elements, along axis if one is given, interpolated linearly between the two nearest elements. A NaN makes the result a NaN.
+    # Returns the q-th percentile of the elements, along axis if one is given, interpolated linearly between the two nearest elements.
     #
     # @param q [Integer, Float] from 0 to 100
     # @param axis [Integer, nil] applied axis (default=nil, the flattened array)

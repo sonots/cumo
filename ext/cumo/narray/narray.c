@@ -2769,7 +2769,7 @@ cumo_na_set_reduce(VALUE v, VALUE reduce)
 }
 
 /*
-  Returns true if self is flagged as column-major. No Cumo method sets that flag, and a transpose does not change it.
+  Returns true if self is flagged as column-major. Cumo's operations never set that flag, and a transpose does not change it. Only Marshal.load restores it from the data.
 */
 static VALUE cumo_na_column_major_p( VALUE self )
 {
@@ -2780,7 +2780,7 @@ static VALUE cumo_na_column_major_p( VALUE self )
 }
 
 /*
-  Returns true unless self is flagged as column-major. No Cumo method sets that flag, and a transpose does not change it.
+  Returns true unless self is flagged as column-major. Cumo's operations never set that flag, and a transpose does not change it. Only Marshal.load restores it from the data.
 */
 static VALUE cumo_na_row_major_p( VALUE self )
 {
@@ -2792,7 +2792,7 @@ static VALUE cumo_na_row_major_p( VALUE self )
 
 
 /*
-  Returns true if the elements are stored in the byte order opposite to the host's, as swap_byte leaves them.
+  Returns true if the elements are stored in the byte order opposite to the host's. Each swap_byte flips it.
 */
 static VALUE cumo_na_byte_swapped_p( VALUE self )
 {
@@ -2825,7 +2825,7 @@ static VALUE cumo_na_inplace( VALUE self )
 }
 
 /*
-  Flags self so that operations on it write their result into self, and returns self. The flag stays until out_of_place! clears it.
+  Flags self so that an operation whose result has the shape and class of self writes it into self, and returns self. Other operations return a new array as usual. The flag stays until out_of_place! clears it.
   @return [Cumo::NArray] self
 */
 static VALUE cumo_na_inplace_bang( VALUE self )
