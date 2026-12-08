@@ -199,15 +199,15 @@ def_method "inspect"
 
 def_method "each"
 if !is_bit
-  map_desc = "Returns a new array of the same class holding the result of the block for each element."
-  map_desc += " A float the block returns is truncated toward zero." if is_int && !is_object
-  map_desc += " It raises LocalJumpError when no block is given."
+  map_desc = "Returns an array of the same class holding the result of the block for each element."
+  map_desc += " A float the block returns is truncated toward zero, and a value too large for the class wraps around." if is_int && !is_object
+  map_desc += " A nonempty array raises LocalJumpError when no block is given."
   unary "map", desc: map_desc
 end
 def_method "each_with_index"
 
 if is_bit
-  bit_tail = " A nonzero value in other counts as a set bit."
+  bit_tail = " It reads other as a bit set first, where a nonzero number sets a bit and zero, false or nil clears it."
   unary  "copy", desc: "Returns a new bit set holding the same bits as self, as an array of its own rather than a view."
   unary  "not", "~", desc: "Returns a bit set with every bit of self flipped."
   binary "and", "&", desc: "Returns the bitwise and of self and other." + bit_tail
@@ -259,9 +259,11 @@ binary "sub", "-", desc: "Returns the elementwise difference of self and other."
 binary "mul", "*", desc: "Returns the elementwise product of self and other."
 div_desc =
   if is_object
-    "Returns the elementwise quotient of self and other, taken with the division of each element, so an Integer element rounds the quotient down as Ruby does."
+    "Returns the elementwise quotient of self and other, taken with the division of each element, so two Integer elements round the quotient down as Ruby does."
+  elsif is_unsigned
+    "Returns the elementwise quotient of self and other. An integer zero in other raises ZeroDivisionError, and a float in other promotes the division to floating point."
   elsif is_int
-    "Returns the elementwise quotient of self and other, truncated toward zero, so -7 divided by 2 is -3 where Ruby's Integer division answers -4. A zero in other raises ZeroDivisionError."
+    "Returns the elementwise quotient of self and other. Two integers divide with the quotient truncated toward zero, so -7 divided by 2 is -3 where Ruby's Integer division answers -4. An integer zero in other raises ZeroDivisionError, and a float in other promotes the division to floating point."
   elsif is_complex
     "Returns the elementwise quotient of self and other. A zero in other gives a NaN rather than raising."
   else
@@ -270,18 +272,34 @@ div_desc =
 binary "div", "/", desc: div_desc
 
 if !is_complex
-  mod_desc = "Returns the elementwise modulo of self and other, which takes the sign of other as Ruby's modulo does."
-  mod_desc += " A zero in other raises ZeroDivisionError." if is_int && !is_object
+  mod_desc =
+    if is_object
+      "Returns the elementwise modulo of self and other, taken with the modulo of each element, so an Integer element gives the remainder the sign of other as Ruby does."
+    elsif is_unsigned
+      "Returns the elementwise remainder of self divided by other. A zero in other raises ZeroDivisionError."
+    elsif is_int
+      "Returns the elementwise modulo of self and other, where a nonzero remainder takes the sign of other as Ruby's modulo does. A zero in other raises ZeroDivisionError."
+    else
+      "Returns the elementwise modulo of self and other, where a nonzero remainder takes the sign of other as Ruby's modulo does. An exact zero keeps the sign of self, and a zero in other gives a NaN where Ruby raises."
+    end
   binary "mod", "%", desc: mod_desc
-  divmod_desc = "Returns the elementwise quotient and remainder of self divided by other, as Ruby's divmod does: the quotient is rounded down and the remainder takes the sign of other."
-  divmod_desc += " The quotient can differ from the one the division operator gives, which truncates toward zero instead." if is_int && !is_object
+  divmod_desc =
+    if is_object
+      "Returns the elementwise quotient and remainder of self divided by other, taken with the divmod of each element."
+    elsif is_unsigned
+      "Returns the elementwise quotient and remainder of self divided by other. A zero in other raises ZeroDivisionError."
+    elsif is_int
+      "Returns the elementwise quotient and remainder of self divided by other, as Ruby's divmod does: the quotient is rounded down and the remainder takes the sign of other. The quotient can differ from the one the division operator gives, which truncates toward zero instead. A zero in other raises ZeroDivisionError."
+    else
+      "Returns the elementwise quotient and remainder of self divided by other, as Ruby's divmod does: the quotient is rounded down and a nonzero remainder takes the sign of other. A zero in other gives two NaNs where Ruby raises."
+    end
   binary2 "divmod", desc: divmod_desc
 end
 
 
 if !is_bit
   pow_desc = "Returns each element of self raised to the matching element of other."
-  pow_desc += " A negative integer exponent raises Cumo::NArray::ValueError, since the result would not be an integer." if is_int && !is_object
+  pow_desc += " A negative integer exponent raises Cumo::NArray::ValueError, even where the result would be an integer." if is_int && !is_object
   pow_desc += " A negative element raised to a fractional power gives a NaN." if is_float && !is_complex && !is_object
   pow desc: pow_desc
   def_id "**","pow"
@@ -297,6 +315,8 @@ unary "minus", "-@", desc: minus_desc
 reciprocal_desc =
   if is_object
     "Returns the result of calling reciprocal on each element, which neither Integer nor Float answers, so those raise NoMethodError."
+  elsif is_unsigned
+    "Returns one divided by each element in integer arithmetic, so 1 gives 1 and every larger element becomes zero. A zero element raises ZeroDivisionError."
   elsif is_int
     "Returns one divided by each element in integer arithmetic, so every element but 1 and -1 becomes zero. A zero element raises ZeroDivisionError."
   else
@@ -306,7 +326,7 @@ unary "reciprocal", desc: reciprocal_desc
 
 sign_desc =
   if is_complex
-    "Returns the sign of the real and of the imaginary part of each element, each as -1, 0 or 1."
+    "Returns the sign of the real and of the imaginary part of each element, each as -1, 0 or 1. A NaN part is kept as it is."
   elsif is_unsigned
     "Returns 0 for a zero element and 1 for any other, since this class holds no negative value."
   elsif is_object
@@ -357,9 +377,9 @@ cond_binary "ne", desc: ne_desc
 if is_float
   nearly_eq_desc =
     if is_object
-      "Returns a bit set where self and other are within the rounding error of a double: the difference is at most the sum of the two magnitudes times twice the epsilon of a double. Each element is read as a float first, so one that cannot be raises TypeError."
+      "Returns a bit set where self and other are within the rounding error of a double: the difference is at most the sum of the two magnitudes times twice the epsilon of a double. Each element is read as a float first, so one that does not convert raises whatever the conversion raises."
     else
-      "Returns a bit set where self and other are within the rounding error of this class: the difference is at most the sum of the two magnitudes times twice EPSILON."
+      "Returns a bit set where self and other are within the rounding error of the type the two promote to: the difference is at most the sum of the two magnitudes times twice its EPSILON. An infinity is therefore near every finite value and not near itself."
     end
   cond_binary "nearly_eq", desc: nearly_eq_desc
 else
@@ -381,7 +401,7 @@ if is_int
     binary "bit_or" , "|", desc: "Returns the elementwise bitwise or of self and other."
     binary "bit_xor", "^", desc: "Returns the elementwise bitwise exclusive or of self and other."
     unary  "bit_not", "~", desc: "Returns the elementwise bitwise complement of self."
-    binary "left_shift", "<<", desc: "Returns each element with its bits shifted left by the matching element of other. Bits shifted past the width of this class are dropped, where a Ruby Integer would grow instead."
+    binary "left_shift", "<<", desc: "Returns each element with its bits shifted left by the matching element of other. Bits shifted past the width of the type the two promote to are dropped, where a Ruby Integer would grow instead."
     binary "right_shift", ">>", desc: "Returns each element with its bits shifted right by the matching element of other. " + (is_unsigned ? "Zeros fill the places left empty." : "The sign bit fills the places left empty, so a negative element stays negative.")
   end
   if !is_object
@@ -417,7 +437,7 @@ if is_float
 end
 
 if is_comparable
-  compared_with = is_object ? " Elements are compared with their own comparison operator, which raises ArgumentError when two of them cannot be compared." : ""
+  compared_with = is_object ? " Elements are compared with their own comparison operator, and an exception it raises is passed on, such as the ArgumentError that comparing a String with an Integer raises." : ""
   cond_binary "gt", desc: "Returns a bit set where each element of self is greater than the matching element of other." + compared_with
   cond_binary "ge", desc: "Returns a bit set where each element of self is greater than or equal to the matching element of other." + compared_with
   cond_binary "lt", desc: "Returns a bit set where each element of self is less than the matching element of other." + compared_with
