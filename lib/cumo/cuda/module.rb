@@ -3,6 +3,9 @@
 module Cumo::CUDA
   # CUDA kernel module.
   class Module
+    # Creates a module with nothing loaded yet. With a block, yields it and
+    # unloads it when the block ends.
+    # @yieldparam mod [Cumo::CUDA::Module]
     def initialize
       @ptr = nil
       if block_given?

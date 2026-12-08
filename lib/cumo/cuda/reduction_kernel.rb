@@ -28,6 +28,28 @@ module Cumo::CUDA
 
     attr_reader :name
 
+    # Defines a reduction from its parameters and the expressions the class
+    # describes. Nothing is compiled here. A call that launches the kernel
+    # compiles it for its argument types and dimensions when no earlier call
+    # has, and a long reduction also compiles a second kernel for its last
+    # pass. A mistake in the CUDA C raises CompileError at the first call that
+    # compiles it.
+    # @param in_params [String] the inputs, separated by commas, each a type
+    #   and a name. None may be raw.
+    # @param out_params [String] at least one output, written the same way
+    # @param map_expr [String] maps the inputs of one element
+    # @param reduce_expr [String] combines the two values a and b
+    # @param post_map_expr [String] writes the outputs from the reduced value a
+    # @param identity [String, Integer, Float] the value every reduction starts
+    #   from, as CUDA C or a Ruby number. An infinity or a NaN works as a Float.
+    # @param name [String] the kernel name, a C identifier
+    # @param preamble [String] CUDA C placed before the kernel
+    # @param reduce_type [String, nil] the type of a and b: a type letter of the
+    #   parameters, the C type of a Cumo dtype, or a dtype name such as
+    #   float32. nil takes the type of the first output.
+    # @raise [ArgumentError] when the name or a parameter cannot be read, a
+    #   parameter is raw or named a or b, there is no output, or reduce_type
+    #   is none of the above
     def initialize(in_params, out_params, map_expr, reduce_expr, post_map_expr, identity, name,
                    preamble: "", reduce_type: nil)
       check_name(name)

@@ -9,8 +9,9 @@ module Cumo
       # Cumo::CUDA::CUDNN.available? reports.
       module NArrayMethods
         # @overload max_pool(kernel_size, stride: kernel_size, pad: 0, y: nil)
-        #   Max pooling, which returns
-        #   pooling_forward(CUDNN_POOLING_MAX, kernel_size, ...).
+        #   Returns the largest element of each window of kernel_size over the
+        #   spatial axes, on cuDNN, as
+        #   pooling_forward(CUDNN_POOLING_MAX, kernel_size, ...) does.
         #   @return [Cumo::NArray]
         # @see Cumo::DFloat#pooling_forward
         def max_pool(*args, **kwargs)
@@ -18,7 +19,9 @@ module Cumo
         end
 
         # @overload max_pool_backward(y, gy, kernel_size, stride: kernel_size, pad: 0, gx: nil)
-        #   The gradient of max_pool, which returns
+        #   Returns the gradient of max_pool, shaped like self, where gy goes
+        #   to the largest element of each window. y is the result of max_pool
+        #   and gy its gradient, as in
         #   pooling_backward(CUDNN_POOLING_MAX, y, gy, kernel_size, ...).
         #   @return [Cumo::NArray]
         # @see Cumo::DFloat#pooling_backward
@@ -27,9 +30,10 @@ module Cumo
         end
 
         # @overload avg_pool(kernel_size, stride: kernel_size, pad: 0, pad_value: nil, y: nil)
-        #   Average pooling, which returns pooling_forward with an average
-        #   mode. pad_value: nil, the default, leaves the padding out of the
-        #   average, and pad_value: 0 counts it as zeros.
+        #   Returns the mean of each window of kernel_size over the spatial
+        #   axes, on cuDNN, through pooling_forward. pad_value: nil, the
+        #   default, leaves the padding out of the mean, and pad_value: 0
+        #   counts it as zeros.
         #   @return [Cumo::NArray]
         #   @raise [::RuntimeError] when pad_value is neither nil nor 0.
         # @see Cumo::DFloat#pooling_forward
@@ -46,7 +50,11 @@ module Cumo
         end
 
         # @overload avg_pool_backward(y, gy, kernel_size, stride: kernel_size, pad: 0, pad_value: nil, gx: nil)
-        #   The gradient of avg_pool, with the same pad_value:.
+        #   Returns the gradient of avg_pool, shaped like self, where the
+        #   gradient of each window is divided by its count and given to every
+        #   element in it. y is the result of avg_pool and gy its gradient. The
+        #   count leaves the padding out under pad_value: nil and takes it in
+        #   under pad_value: 0, so pad_value has to be the one avg_pool took.
         #   @return [Cumo::NArray]
         #   @raise [::RuntimeError] when pad_value is neither nil nor 0.
         # @see Cumo::DFloat#pooling_backward
@@ -120,8 +128,8 @@ module Cumo
         end
 
         # @overload max_pool(a, kernel_size, stride: kernel_size, pad: 0, y: nil)
-        #   Max pooling, which returns
-        #   a.pooling_forward(CUDNN_POOLING_MAX, kernel_size, ...).
+        #   Returns a.max_pool(kernel_size, ...), the largest element of each
+        #   window of a.
         #   @return [Cumo::NArray]
         # @see Cumo::DFloat#pooling_forward
         def max_pool(a, *args, **kwargs)
@@ -129,8 +137,8 @@ module Cumo
         end
 
         # @overload max_pool_backward(a, y, gy, kernel_size, stride: kernel_size, pad: 0, gx: nil)
-        #   The gradient of max_pool, which returns
-        #   a.pooling_backward(CUDNN_POOLING_MAX, y, gy, kernel_size, ...).
+        #   Returns a.max_pool_backward(y, gy, kernel_size, ...), the gradient
+        #   of max_pool.
         #   @return [Cumo::NArray]
         # @see Cumo::DFloat#pooling_backward
         def max_pool_backward(a, *args, **kwargs)
@@ -138,8 +146,8 @@ module Cumo
         end
 
         # @overload avg_pool(a, kernel_size, stride: kernel_size, pad: 0, pad_value: nil, y: nil)
-        #   Average pooling, which returns a.pooling_forward with an average mode.
-        #   pad_value: nil, the default, leaves the padding out of the average,
+        #   Returns a.avg_pool(kernel_size, ...), the mean of each window of a.
+        #   pad_value: nil, the default, leaves the padding out of the mean,
         #   and pad_value: 0 counts it as zeros.
         #   @return [Cumo::NArray]
         #   @raise [::RuntimeError] when pad_value is neither nil nor 0.
@@ -149,7 +157,8 @@ module Cumo
         end
 
         # @overload avg_pool_backward(a, y, gy, kernel_size, stride: kernel_size, pad: 0, pad_value: nil, gx: nil)
-        #   The gradient of avg_pool, with the same pad_value:.
+        #   Returns a.avg_pool_backward(y, gy, kernel_size, ...), the gradient
+        #   of avg_pool. pad_value has to be the one avg_pool took.
         #   @return [Cumo::NArray]
         #   @raise [::RuntimeError] when pad_value is neither nil nor 0.
         # @see Cumo::DFloat#pooling_backward
