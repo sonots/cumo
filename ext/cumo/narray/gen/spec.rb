@@ -207,7 +207,7 @@ end
 def_method "extract_data"
 
 def_method "cast_array"
-def_singleton_method "cast", desc: "Returns the given elements as a Cumo::#{cn}. A nested Array gives an array of its shape, and short rows are padded with zeros. An NArray of another class is converted. cast returns an array of this class as it is and gives an empty array for nil. [] instead takes its arguments as the elements of a new array, so [nil] holds one element and [a] adds an axis to a." + converted
+def_singleton_method "cast", desc: "Returns the given elements as a Cumo::#{cn}. A nested Array gives an array of its shape. An NArray of another class is converted. cast returns an array of this class as it is and gives an empty array for nil. [] instead takes its arguments as the elements of a new array, so [nil] holds one element and [a] adds an axis to a." + converted
 
 def_method "aref", op:"[]"
 def_method "aref_cpu"
