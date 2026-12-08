@@ -313,11 +313,9 @@ end
 unary "minus", "-@", desc: minus_desc
 
 reciprocal_desc =
-  if is_object
-    "Returns the result of calling reciprocal on each element, which neither Integer nor Float answers, so those raise NoMethodError."
-  elsif is_unsigned
+  if is_unsigned
     "Returns one divided by each element in integer arithmetic, so 1 gives 1 and every larger element becomes zero. A zero element raises ZeroDivisionError."
-  elsif is_int
+  elsif is_int && !is_object
     "Returns one divided by each element in integer arithmetic, so every element but 1 and -1 becomes zero. A zero element raises ZeroDivisionError."
   else
     "Returns one divided by each element."
@@ -330,7 +328,7 @@ sign_desc =
   elsif is_unsigned
     "Returns 0 for a zero element and 1 for any other, since this class holds no negative value."
   elsif is_object
-    "Returns the result of comparing each element with zero, which is -1, 0 or 1 for a number and nil for an element that cannot be compared with it."
+    "Returns -1, 0 or 1 according to the sign of each element, found by comparing it with zero."
   elsif is_int
     "Returns -1, 0 or 1 according to the sign of each element."
   else
@@ -390,10 +388,10 @@ def_alias "close_to", "nearly_eq"
 # Integer
 if is_int
   if is_object
-    binary "bit_and", "&", desc: "Returns the result of calling bit_and on each element, which Ruby does not define, so an Integer element raises NoMethodError."
-    binary "bit_or" , "|", desc: "Returns the result of calling bit_or on each element, which Ruby does not define, so an Integer element raises NoMethodError."
-    binary "bit_xor", "^", desc: "Returns the result of calling bit_xor on each element, which Ruby does not define, so an Integer element raises NoMethodError."
-    unary  "bit_not", "~", desc: "Returns the result of calling bit_not on each element, which Ruby does not define, so an Integer element raises NoMethodError."
+    binary "bit_and", "&", desc: "Returns the elementwise bitwise and of self and other, taken with the & of each element."
+    binary "bit_or" , "|", desc: "Returns the elementwise bitwise or of self and other, taken with the | of each element."
+    binary "bit_xor", "^", desc: "Returns the elementwise bitwise exclusive or of self and other, taken with the ^ of each element."
+    unary  "bit_not", "~", desc: "Returns the elementwise bitwise complement of self, taken with the ~ of each element."
     binary "left_shift", "<<", desc: "Returns each element with its bits shifted left by the matching element of other, taken with the shift of each element, so a Ruby Integer grows rather than dropping the bits."
     binary "right_shift", ">>", desc: "Returns each element with its bits shifted right by the matching element of other, taken with the shift of each element."
   else
