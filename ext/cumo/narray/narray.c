@@ -1608,6 +1608,10 @@ cumo_na_check_ladder(VALUE self, int start_dim)
     return Qtrue;
 }
 
+/*
+  Returns true if the elements lie in memory one after another in row-major order, as in a newly made array.
+  @return [Boolean]
+*/
 VALUE
 cumo_na_check_contiguous(VALUE self)
 {
@@ -1636,6 +1640,10 @@ cumo_na_check_contiguous(VALUE self)
     return Qfalse;
 }
 
+/*
+  Returns true if the elements lie in memory one after another in column-major order, as in the transpose of a newly made array.
+  @return [Boolean]
+*/
 VALUE
 cumo_na_check_fortran_contiguous(VALUE self)
 {

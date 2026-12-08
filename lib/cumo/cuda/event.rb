@@ -54,6 +54,8 @@ module Cumo::CUDA
       self
     end
 
+    # Returns true if the work that the last record captured has finished, without waiting for it.
+    # An event that was never recorded returns true.
     def done?
       Runtime.cudaEventQuery(handle)
     end

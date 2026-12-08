@@ -521,6 +521,12 @@ module Cumo
     end
 
     class << self
+    # Joins arrays along axis.
+    # Cumo::NArray.concatenate picks a class that can hold all of them, and a class such as Cumo::DFloat.concatenate converts them to itself.
+    # The arrays have to agree on every other axis, or Cumo::NArray::ShapeError is raised.
+    # @param arrays [Array<Cumo::NArray, Numeric, Array>] the arrays to join.
+    # @param axis [Integer] the axis to join along. A negative one counts from the last.
+    # @return [Cumo::NArray]
     # @example
     #   a = Cumo::DFloat[[1, 2], [3, 4]]
     #   # => Cumo::DFloat#shape=[2,2]
@@ -723,6 +729,12 @@ module Cumo
 
     end # class << self
 
+    # Returns self followed by the given arrays, joined along axis.
+    # A Numeric or an Array is taken as an array too.
+    # The arrays have to agree on every other axis, or Cumo::NArray::ShapeError is raised.
+    # @param arrays [Cumo::NArray, Numeric, Array] the arrays to put after self.
+    # @param axis [Integer] the axis to join along. A negative one counts from the last.
+    # @return [Cumo::NArray]
     # @example
     #   a = Cumo::DFloat[[1, 2], [3, 4]]
     #   # => Cumo::DFloat#shape=[2,2]
@@ -790,6 +802,12 @@ module Cumo
       result
     end
 
+    # Splits self along axis into an Array of views.
+    # An Integer divides the axis into that many pieces as evenly as it can, and the earlier pieces take one more element where it does not divide.
+    # An Array or an NArray of positions splits before each of them, and a position past the end gives an empty piece.
+    # @param indices_or_sections [Integer, Array<Integer>, Cumo::NArray] the number of pieces, or the positions to split at.
+    # @param axis [Integer] the axis to split along.
+    # @return [Array<Cumo::NArray>]
     # @example
     #   x = Cumo::DFloat.new(9).seq
     #   # => Cumo::DFloat#shape=[9]
@@ -901,6 +919,9 @@ module Cumo
       split(indices_or_sections, axis:2)
     end
 
+    # Returns self repeated as a whole, a given number of times along each axis counted from the last.
+    # More counts than self has axes add new leading axes. Each count has to be a positive Integer.
+    # @return [Cumo::NArray]
     # @example
     #   a = Cumo::NArray[0,1,2]
     #   # => Cumo::Int32#shape=[3]
@@ -984,6 +1005,10 @@ module Cumo
       self.class.new(*new_shp).store(self[*src_shp]).reshape(*res_shp)
     end
 
+    # Returns each element of self repeated.
+    # With no axis, self is flattened first.
+    # The count is one Integer for every element, or an Array with a count for each element along the axis.
+    # @return [Cumo::NArray]
     # @example
     #   Cumo::NArray[3].repeat(4)
     #   # => Cumo::Int32#shape=[4]
