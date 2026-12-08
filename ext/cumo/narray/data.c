@@ -271,7 +271,7 @@ check_axis(int axis, int ndim)
 }
 
 /*
-  Interchange two axes.
+  Returns a view of self with axis1 and axis2 exchanged.
   @overload  swapaxes(axis1,axis2)
     @param [Integer] axis1
     @param [Integer] axis2
@@ -753,7 +753,7 @@ void cumo_na_diagonal_index_stride_kernel_launch(size_t *idx, size_t *idx0, ssiz
 void cumo_na_diagonal_stride_index_kernel_launch(size_t *idx, ssize_t s0, size_t *idx1, size_t k0, size_t k1, uint64_t n);
 
 /*
-  Returns a diagonal view of NArray
+  Returns a view of the diagonal at offset over two axes, the last two by default.
   @overload  diagonal(offset = 0, axes = [-2, -1])
     @param [Integer] offset  Diagonal offset from the main diagonal.
       The default is 0. k>0 for diagonals above the main diagonal,
@@ -761,8 +761,7 @@ void cumo_na_diagonal_stride_index_kernel_launch(size_t *idx, ssize_t s0, size_t
     @param [Array] axes  Array of axes to be used as the 2-d sub-arrays
       from which the diagonals should be taken. Defaults to last-two
       axes ([-2,-1]). Each argument is taken for offset or axes by its own
-      type, so diagonal(axes) and diagonal(axes, offset) work too, and any
-      other type is ignored.
+      type, so diagonal(axes) and diagonal(axes, offset) work too.
     @return [Cumo::NArray]  diagonal view of NArray.
   @example
     a = Cumo::DFloat.new(4,5).seq

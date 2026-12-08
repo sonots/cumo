@@ -59,12 +59,12 @@ module Cumo
       self.class.new(*shape).fill(value)
     end
 
-    # Convert angles from radians to degrees.
+    # Returns each element converted from radians to degrees. An integer class gives a Cumo::DFloat.
     def rad2deg
       self * (180 / Math::PI)
     end
 
-    # Convert angles from degrees to radians.
+    # Returns each element converted from degrees to radians. An integer class gives a Cumo::DFloat.
     def deg2rad
       self * (Math::PI / 180)
     end
@@ -81,7 +81,7 @@ module Cumo
       reverse(0)
     end
 
-    # Rotate in the plane specified by axes.
+    # Returns a view of self turned 90 degrees counterclockwise k times in the plane of the two axes. A negative k turns clockwise.
     # @example
     #   a = Cumo::Int32.new(2,2).seq
     #   # => Cumo::Int32#shape=[2,2]
@@ -210,7 +210,9 @@ module Cumo
       Numo.const_get(type).from_binary(a.to_host.to_binary, a.shape)
     end
 
-    # parse matrix like matlab, octave
+    # Returns an array parsed from a string written like a MATLAB matrix.
+    # Whitespace separates the elements of a row, a newline or a semicolon separates the rows, and a blank line separates the planes. split1d, split2d and split3d change those separators.
+    # Cumo::NArray.parse picks the class from the values, and a class such as Cumo::DFloat.parse converts to itself. A single row still gives a 2-dimensional array.
     # @example
     #   a = Cumo::DFloat.parse %[
     #    2 -3 5
@@ -290,7 +292,8 @@ module Cumo
     private_class_method :parse_token
 
 
-    # Iterate over an axis
+    # Yields a view of each slice of self along axis, the first one by default, and returns self. With no block it returns an Enumerator.
+    # A 1-dimensional self yields 0-dimensional views, which compatible_mode turns into Ruby numbers.
     # @example
     #   > a = Cumo::DFloat.new(2,2,2).seq
     #   > p a
@@ -338,7 +341,8 @@ module Cumo
     end
 
 
-    # Append values to the end of an narray.
+    # Returns self followed by other, leaving self as it is. With no axis, both are flattened first.
+    # With an axis, other has to have as many axes as self, or Cumo::NArray::DimensionError is raised. They are joined along that axis, and the lengths outside it have to agree.
     # @example
     #   a = Cumo::DFloat[1, 2, 3]
     #   a.append([[4, 5, 6], [7, 8, 9]])
@@ -605,7 +609,8 @@ module Cumo
       result
     end
 
-    # Stack arrays vertically (row wise).
+    # Stacks arrays along the first axis, where a 1-dimensional array becomes a row.
+    # Cumo::NArray.vstack converts each to an array and picks the class their classes promote to, and a class such as Cumo::DFloat.vstack converts them to itself.
     # @example
     #   a = Cumo::Int32[1,2,3]
     #   b = Cumo::Int32[2,3,4]
@@ -1214,7 +1219,7 @@ module Cumo
       (x >= y).where
     end
 
-    # Return the k-th diagonal indices.
+    # Returns the positions of the k-th diagonal of the last two axes of self, counted in one of those matrices flattened. self has to have at least two axes.
     def diag_indices(k=0)
       if ndim < 2
         raise NArray::ShapeError, "must be >= 2-dimensional array"
@@ -1223,7 +1228,7 @@ module Cumo
       NArray.diag_indices(m, n, k)
     end
 
-    # Return the k-th diagonal indices.
+    # Returns the positions of the k-th diagonal of an m by n matrix, counted in the matrix flattened. A positive k is above the main diagonal.
     def self.diag_indices(m, n, k=0)
       x = Cumo::Int64.new(m, 1).seq + k
       y = Cumo::Int64.new(1, n).seq
@@ -1239,7 +1244,7 @@ module Cumo
       a
     end
 
-    # Returns an index array of sort result.
+    # Returns the positions that sort self along an axis, the last one by default. With axis: nil, it sorts all the elements as one sequence and returns positions in self flattened.
     #
     # @example
     #   require 'cumo/narray'
@@ -1421,7 +1426,7 @@ module Cumo
     GEMM_TYPES = [BFloat, HFloat, SFloat, DFloat, SComplex, DComplex].freeze
     private_constant :GEMM_TYPES
 
-    # Dot product of two arrays.
+    # Returns the dot product of self and b. Two 1-dimensional arrays give their inner product. Otherwise it sums over the last axis of self and the second-to-last axis of b, or the only axis of a 1-dimensional b, as matrix multiplication does. A complex array is not conjugated.
     # @param b [Cumo::NArray]
     # @return [Cumo::NArray, Numeric]  return dot product, a Ruby number under
     #   compatible mode where the result is 0-dimensional and not a product of
@@ -1538,7 +1543,7 @@ module Cumo
       end
     end
 
-    # Percentile
+    # Returns the q-th percentile of the elements, along axis if one is given, interpolated linearly between the two nearest elements.
     #
     # @param q [Integer, Float] from 0 to 100
     # @param axis [Integer, nil] applied axis (default=nil, the flattened array)
@@ -1607,17 +1612,16 @@ module Cumo
     end
 
 
-    # Compute a covariance matrix.
+    # Returns the covariance matrix of the variables in the rows of self, and in those of y if it is given. A 1-dimensional self is one variable, so without y it gives its variance.
     #
     # @param y [Cumo::NArray] (optional) If not nil, the covariance matrix of `self` and `y` is computed.
     # @param ddof [Integer] (optional) Delta degrees of freedom, 0 or 1. Without weights the divisor is `N - ddof`,
     #   where `N` represents the number of observations. Weights change the
-    #   divisor, and an integer self then centres in its own dtype, where
-    #   without weights it answers in DFloat.
+    #   divisor.
     # @param fweights [Cumo::NArray] (optional) 1-D array of integer frequency weights.
     # @param aweights [Cumo::NArray] (optional) 1-D array of observation vector weights.
-    # @return [Cumo::NArray, Float]  return covariance matrix, a Float under
-    #   compatible mode for one variable.
+    # @return [Cumo::NArray, Numeric]  return covariance matrix. A 1-dimensional
+    #   self without y gives a Ruby number under compatible mode.
     #
     # @example
     #   x = Cumo::DFloat[4, 5, 6]
