@@ -480,7 +480,7 @@ wide_name = is_unsigned ? "UInt64" : "Int64"
 if is_int && !is_object
   widened = lambda do |noun|
     if wide_int
-      "Returns the #{noun} of the elements as #{is_unsigned ? 'a' : 'an'} #{wide_name}, so it does not wrap around at the range of this class. It still wraps around past the range of #{wide_name}." + empty_raises
+      "Returns the #{noun} of the elements, computed in #{wide_name}, so it does not wrap around at the range of this class. It still wraps around past the range of #{wide_name}." + empty_raises
     else
       "Returns the #{noun} of the elements. It wraps around past the range of #{wide_name}." + empty_raises
     end
@@ -501,7 +501,7 @@ else
 end
 
 if is_double_precision
-  kahan_desc = "Returns the sum of the elements by Kahan's compensated summation. It keeps low-order digits that a plain sum can lose."
+  kahan_desc = "Returns the sum of the elements by compensated summation, in Neumaier's variant of Kahan's method. It keeps low-order digits that a plain sum can lose."
   kahan_desc += " For example, Cumo::DFloat[1e16, 1, -1e16].kahan_sum is 1.0, where sum returns 0.0." unless is_complex
   accum "kahan_sum", "dtype", "cT", desc: kahan_desc + nan_spreads + empty_raises
 end
@@ -509,17 +509,17 @@ end
 if is_float || (is_int && !is_object)
   spread_as =
     if is_complex
-      " The result is a real array."
+      " The result is real."
     elsif is_int && !is_object
-      " The result is a Cumo::DFloat."
+      " It is computed in double precision."
     else
       ""
     end
-  squared = is_complex ? "squared magnitudes" : "squares"
+  squared = is_complex || is_object ? "squared magnitudes" : "squares"
   mean_desc = "Returns the arithmetic mean of the elements."
-  mean_desc += " The result is a Cumo::DFloat, so a sum too large for the class does not wrap around." if is_int && !is_object
+  mean_desc += " It is computed in double precision, so a sum too large for the class does not wrap around." if is_int && !is_object
   var_desc = "Returns the sample variance of the elements. It divides the sum of the #{squared} of their distances from the mean by one less than the count. A single element gives a NaN." + spread_as
-  stddev_desc = "Returns the sample standard deviation of the elements, the square root of var." + spread_as
+  stddev_desc = "Returns the sample standard deviation of the elements, the square root of the sample variance." + spread_as
   rms_desc = "Returns the root mean square of the elements. It is the square root of the mean of their #{squared}." + spread_as
   if is_float
     accum "mean", "dtype", "cT", desc: mean_desc + nan_spreads + empty_raises
@@ -536,8 +536,8 @@ if is_float || (is_int && !is_object)
 end
 
 if %w[sfloat dfloat scomplex dcomplex].include?(get(:type_name))
-  %w[abs_sum abs_max abs_min].each do |name|
-    desc = "Returns what abs.#{name.delete_prefix('abs_')} returns, in one pass. Cumo::Linalg.norm uses it."
+  [%w[abs_sum sum], %w[abs_max largest], %w[abs_min smallest]].each do |name, what|
+    desc = "Returns the #{what} of the absolute values of the elements, without making an array of them. Cumo::Linalg.norm uses it."
     if is_complex
       accum name, "rtype", "cRT", private: true, nan_forms: false, desc: desc
     else
@@ -549,10 +549,10 @@ end
 if is_comparable
   accum "min", "dtype", "cT", desc: "Returns the smallest element." + nan_left_out + compared_by_element + empty_raises
   accum "max", "dtype", "cT", desc: "Returns the largest element." + nan_left_out + compared_by_element + empty_raises
-  ptp_desc = "Returns the largest element minus the smallest, in the class of self."
+  ptp_desc = "Returns the largest element minus the smallest, in the element type of self."
   ptp_desc += " An integer class wraps around when the difference does not fit." if is_int && !is_object
   accum "ptp", "dtype", "cT", desc: ptp_desc + nan_left_out + compared_by_element + empty_raises
-  index_nan = is_float && !is_object ? " A NaN is left out unless every element is a NaN, which gives 0. With nan: true, the result is the position of the first NaN." : ""
+  index_nan = is_float && !is_object ? " A NaN is left out, and a lane of nothing but NaNs gives the position of its first element. With nan: true, the result is the position of the first NaN." : ""
   [%w[max_index largest], %w[min_index smallest]].each do |name, which|
     accum_index name,
                 desc: "Returns the position of the #{which} element in the flattened self. This holds along an axis too, so the result indexes self.flatten. The first of equal elements wins." + index_nan + compared_by_element + empty_raises
@@ -570,7 +570,7 @@ if is_int && !is_object
 end
 
 [%w[cumsum add sums sum +], %w[cumprod mul products product *]].each do |name, cmacro, nouns, noun, op|
-  cum_desc = "Returns the running #{nouns} of the elements along the axis, in the class of self. With no axis, the #{nouns} run over all the elements in order and keep the shape of self."
+  cum_desc = "Returns the running #{nouns} of the elements along the axis, in the element type of self. With no axis given and none marked on self, the #{nouns} run over all the elements in order and keep the shape of self."
   if is_object
     cum_desc += " The #{nouns} are taken with the #{op} of the elements."
   elsif wide_int
@@ -640,7 +640,7 @@ end
 def_method "poly"
 
 if is_comparable && !is_object
-  sort_desc = "Returns the elements of self in ascending order. With no axis, all the elements are sorted as one sequence and laid out in the shape of self."
+  sort_desc = "Returns the elements of self in ascending order. With no axis given and none marked on self, all the elements are sorted as one sequence and laid out in the shape of self."
   sort_desc += " A NaN sorts after every number." if is_float
   def_method "sort", desc: sort_desc
   def_method "sort_index"
