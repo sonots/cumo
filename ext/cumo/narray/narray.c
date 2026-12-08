@@ -2360,7 +2360,7 @@ cumo_na_to_binary(VALUE self)
 }
 
 /*
-  Returns what Marshal.dump stores for self, with the elements copied from the device. A view stores only its own elements.
+  Returns what Marshal.dump stores for self: a version, the shape, the flags and the elements. A view stores only its own elements.
   @overload marshal_dump()
     @return [Array] Array containing marshal data.
  */
@@ -2407,7 +2407,7 @@ cumo_na_marshal_dump(VALUE self)
 
 static VALUE cumo_na_inplace( VALUE self );
 /*
-  Restores self from what marshal_dump returned, as Marshal.load does.
+  Restores self from what marshal_dump returned. Marshal.load calls it on a newly allocated array. A view raises ArgumentError.
   @overload marshal_load(data)
     @param [Array] data  Array containing marshal data.
     @return [Cumo::NArray] self.
@@ -2482,7 +2482,7 @@ cumo_na_marshal_load(VALUE self, VALUE a)
 
 
 /*
-  Returns self converted to the class given. An array of that class is returned as it is.
+  Returns self converted to the class given, as its cast does. When self already has that built-in class, self is returned as it is.
   @overload cast_to(datatype)
     @param [Class] datatype NArray datatype.
     @return [Cumo::NArray]
@@ -2792,7 +2792,7 @@ static VALUE cumo_na_row_major_p( VALUE self )
 
 
 /*
-  Returns true if the elements are stored in the byte order opposite to the host's. Each swap_byte flips it.
+  Returns true if self is flagged as holding its elements in the byte order opposite to the host's. Each swap_byte flips the flag.
 */
 static VALUE cumo_na_byte_swapped_p( VALUE self )
 {
@@ -2802,7 +2802,7 @@ static VALUE cumo_na_byte_swapped_p( VALUE self )
 }
 
 /*
-  Returns true if the elements are stored in the host's byte order, the opposite of byte_swapped?.
+  Returns true if self is flagged as holding its elements in the host's byte order, the opposite of byte_swapped?.
 */
 static VALUE cumo_na_host_order_p( VALUE self )
 {

@@ -341,7 +341,8 @@ module Cumo
     end
 
 
-    # Returns self followed by other, leaving self as it is. With no axis, both are flattened first. With an axis, they are joined along it as concatenate joins them.
+    # Returns self followed by other, leaving self as it is. With no axis, both are flattened first.
+    # With an axis, other has to have as many axes as self, or Cumo::NArray::DimensionError is raised. They are joined along that axis, and the lengths outside it have to agree.
     # @example
     #   a = Cumo::DFloat[1, 2, 3]
     #   a.append([[4, 5, 6], [7, 8, 9]])
@@ -609,7 +610,7 @@ module Cumo
     end
 
     # Stacks arrays along the first axis, where a 1-dimensional array becomes a row.
-    # Cumo::NArray.vstack picks the class by the same promotion as arithmetic, and a class such as Cumo::DFloat.vstack converts them to itself.
+    # Cumo::NArray.vstack converts each to an array and picks the class their classes promote to, and a class such as Cumo::DFloat.vstack converts them to itself.
     # @example
     #   a = Cumo::Int32[1,2,3]
     #   b = Cumo::Int32[2,3,4]
@@ -1243,7 +1244,7 @@ module Cumo
       a
     end
 
-    # Returns the positions that sort self along an axis, the last one by default. Unlike sort, it does not sort all the elements as one sequence when no axis is given.
+    # Returns the positions that sort self along an axis, the last one by default. With axis: nil, it sorts all the elements as one sequence and returns positions in self flattened.
     #
     # @example
     #   require 'cumo/narray'
@@ -1611,17 +1612,16 @@ module Cumo
     end
 
 
-    # Returns the covariance matrix of the variables in the rows of self, and in those of y if it is given. A 1-dimensional self is one variable, which gives its variance.
+    # Returns the covariance matrix of the variables in the rows of self, and in those of y if it is given. A 1-dimensional self is one variable, so without y it gives its variance.
     #
     # @param y [Cumo::NArray] (optional) If not nil, the covariance matrix of `self` and `y` is computed.
     # @param ddof [Integer] (optional) Delta degrees of freedom, 0 or 1. Without weights the divisor is `N - ddof`,
     #   where `N` represents the number of observations. Weights change the
-    #   divisor, and an integer self then centres in its own dtype, where
-    #   without weights it answers in DFloat.
+    #   divisor.
     # @param fweights [Cumo::NArray] (optional) 1-D array of integer frequency weights.
     # @param aweights [Cumo::NArray] (optional) 1-D array of observation vector weights.
-    # @return [Cumo::NArray, Float]  return covariance matrix, a Float under
-    #   compatible mode for one variable.
+    # @return [Cumo::NArray, Numeric]  return covariance matrix. A 1-dimensional
+    #   self without y gives a Ruby number under compatible mode.
     #
     # @example
     #   x = Cumo::DFloat[4, 5, 6]
