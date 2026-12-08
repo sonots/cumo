@@ -61,7 +61,7 @@ static void
 }
 
 /*
-  <%=description%>
+  <%=description%> It converts x to Cumo::<%=class_name%> first.
   @overload <%=name%>(x)
     @param [Cumo::NArray,Numeric] x  input value
     @return [Cumo::<%=class_name%>]

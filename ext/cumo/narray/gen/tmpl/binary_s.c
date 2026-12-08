@@ -65,7 +65,7 @@ static void
 <% end %>
 
 /*
-  <%=description%>
+  <%=description%> It converts a1 and a2 to Cumo::<%=class_name%> first.
   @overload <%=name%>(a1,a2)
     @param [Cumo::NArray,Numeric] a1  first value
     @param [Cumo::NArray,Numeric] a2  second value
