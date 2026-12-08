@@ -41,6 +41,7 @@ module Cumo::CUDA
       end
     end
 
+    # Creates a CUDA stream. A non_blocking stream has no implicit ordering with the null stream in either direction.
     def initialize(non_blocking: false)
       flags = non_blocking ? Runtime::CUDA_STREAM_NON_BLOCKING : Runtime::CUDA_STREAM_DEFAULT
       @ptr = Runtime.cudaStreamCreateWithFlags(flags)
@@ -48,6 +49,7 @@ module Cumo::CUDA
       ObjectSpace.define_finalizer(self, self.class.finalizer(@ptr))
     end
 
+    # Returns true for the null stream, the one Stream.null returns.
     def null?
       @ptr == 0
     end
@@ -100,6 +102,7 @@ module Cumo::CUDA
       self
     end
 
+    # Returns true if everything queued on the stream has finished, without waiting for it.
     def done?
       Runtime.cudaStreamQuery(handle)
     end
