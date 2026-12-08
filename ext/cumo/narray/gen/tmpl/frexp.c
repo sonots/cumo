@@ -12,8 +12,9 @@ static void
 }
 
 /*
-  split the number x into a normalized fraction and an exponent.
-  Returns [mantissa, exponent], where x = mantissa * 2**exponent.
+  Splits each element of x into a mantissa and an exponent, and returns them as a pair where x = mantissa * 2**exponent.
+  For a finite nonzero element, the magnitude of the mantissa is at least 0.5 and less than 1.
+  Zero gives zero for both, and an infinity or a NaN is returned as the mantissa.
 
   @overload <%=name%>(x)
     @param [Cumo::NArray,Numeric]  x

@@ -61,10 +61,10 @@ static void
 }
 
 /*
-  Calculate <%=name%>(x).
+  <%=description%> It converts x to Cumo::<%=class_name%> first.
   @overload <%=name%>(x)
     @param [Cumo::NArray,Numeric] x  input value
-    @return [Cumo::<%=class_name%>] result of <%=name%>(x).
+    @return [Cumo::<%=class_name%>]
 */
 static VALUE
 <%=c_func(1)%>(VALUE mod, VALUE a1)

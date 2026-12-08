@@ -671,40 +671,54 @@ def_module do
   set description: "Element-wise mathematical functions of #{cn}, such as sqrt, exp and sin."
   set module_var: "mTM"
 
-  math "sqrt"
-  math "cbrt"
-  math "log"
-  math "log2"
-  math "log10"
-  math "exp"
-  math "exp2"
-  math "exp10"
-  math "sin"
-  math "cos"
-  math "tan"
-  math "asin"
-  math "acos"
-  math "atan"
-  math "sinh"
-  math "cosh"
-  math "tanh"
-  math "asinh"
-  math "acosh"
-  math "atanh"
-  math "sinc"
+  log_note = " Zero gives -Infinity, and a negative element gives a NaN."
+  principal_or_real = lambda do |what, real_note|
+    is_c ? "Returns the principal #{what} of each element of x." : "Returns the #{what} of each element of x.#{real_note}"
+  end
+  cbrt_desc =
+    if is_c
+      "Returns the principal cube root of each element of x, so the cube root of -8 is about 1+1.73i rather than -2."
+    else
+      "Returns the cube root of each element of x. A negative element gives a negative root."
+    end
+  asin_desc = "Returns the arcsine of each element of x, in radians from -pi/2 to pi/2. An element outside -1 to 1 gives a NaN."
+  acos_desc = "Returns the arccosine of each element of x, in radians from 0 to pi. An element outside -1 to 1 gives a NaN."
+  atan_desc = "Returns the arctangent of each element of x, in radians from -pi/2 to pi/2."
+
+  math "sqrt", desc: principal_or_real.call("square root", " A negative element gives a NaN.")
+  math "cbrt", desc: cbrt_desc
+  math "log", desc: principal_or_real.call("natural logarithm", log_note)
+  math "log2", desc: principal_or_real.call("base 2 logarithm", log_note)
+  math "log10", desc: principal_or_real.call("base 10 logarithm", log_note)
+  math "exp", desc: "Returns e raised to each element of x."
+  math "exp2", desc: "Returns 2 raised to each element of x."
+  math "exp10", desc: "Returns 10 raised to each element of x."
+  math "sin", desc: "Returns the sine of each element of x, taken in radians."
+  math "cos", desc: "Returns the cosine of each element of x, taken in radians."
+  math "tan", desc: "Returns the tangent of each element of x, taken in radians."
+  math "asin", desc: is_c ? "Returns the principal arcsine of each element of x." : asin_desc
+  math "acos", desc: is_c ? "Returns the principal arccosine of each element of x." : acos_desc
+  math "atan", desc: is_c ? "Returns the principal arctangent of each element of x." : atan_desc
+  math "sinh", desc: "Returns the hyperbolic sine of each element of x."
+  math "cosh", desc: "Returns the hyperbolic cosine of each element of x."
+  math "tanh", desc: "Returns the hyperbolic tangent of each element of x."
+  math "asinh", desc: principal_or_real.call("inverse hyperbolic sine", "")
+  math "acosh", desc: principal_or_real.call("inverse hyperbolic cosine", " An element below 1 gives a NaN.")
+  math "atanh", desc: principal_or_real.call("inverse hyperbolic tangent", " 1 and -1 give infinities, and an element beyond them gives a NaN.")
+  math "sinc", desc: "Returns sin(x) / x for each element of x, the unnormalized sinc, which is 1 at zero."
   if !is_c
-    math "atan2", 2
-    math "hypot", 2
-    math "erf"
-    math "erfc"
-    math "gelu"
-    math "gelu_tanh"
-    math "silu"
-    math "sigmoid"
-    math "softplus"
-    math "log1p"
-    math "expm1"
-    math "ldexp", 2
+    math "atan2", 2, desc: "Returns the angle in radians from the positive x axis to the point (a2, a1) for each pair of elements, as Ruby's Math.atan2(y, x) does. It lies from -pi to pi. Where a2 is negative, a negative zero included, the sign of a zero a1 chooses between pi and -pi."
+    math "hypot", 2, desc: "Returns sqrt(a1**2 + a2**2) for each pair of elements. The squares do not overflow on the way, though the result can still exceed the range of the class."
+    math "erf", desc: "Returns the error function of each element of x."
+    math "erfc", desc: "Returns the complementary error function 1 - erf(x) of each element of x. It is computed directly rather than by subtracting, which keeps precision where erf(x) is close to 1."
+    math "gelu", desc: "Returns x * Phi(x) for each element of x, where Phi is the standard normal cumulative distribution, computed with erf. gelu_tanh is the tanh approximation."
+    math "gelu_tanh", desc: "Returns the tanh approximation of gelu, 0.5 * x * (1 + tanh(sqrt(2 / pi) * (x + 0.044715 * x**3))), for each element of x."
+    math "silu", desc: "Returns x / (1 + exp(-x)) for each element of x, which is x * sigmoid(x)."
+    math "sigmoid", desc: "Returns 1 / (1 + exp(-x)) for each element of x. It approaches 0 for a large negative x and 1 for a large positive x, without overflowing."
+    math "softplus", desc: "Returns log(1 + exp(x)) for each element of x. It returns x itself where exp(x) would overflow."
+    math "log1p", desc: "Returns log(1 + x) for each element of x. It stays accurate for x near zero."
+    math "expm1", desc: "Returns exp(x) - 1 for each element of x. It stays accurate for x near zero."
+    math "ldexp", 2, desc: "Returns a1 * 2**a2 for each pair of elements, with a2 truncated toward zero to an integer."
     math "frexp", 1, "frexp"
   end
 end
