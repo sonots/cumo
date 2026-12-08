@@ -65,11 +65,11 @@ static void
 <% end %>
 
 /*
-  Calculate <%=name%>(a1,a2).
+  <%=description%>
   @overload <%=name%>(a1,a2)
     @param [Cumo::NArray,Numeric] a1  first value
     @param [Cumo::NArray,Numeric] a2  second value
-    @return [Cumo::<%=class_name%>] <%=name%>(a1,a2).
+    @return [Cumo::<%=class_name%>]
 */
 static VALUE
 <%=c_func(2)%>(VALUE mod, VALUE a1, VALUE a2)
