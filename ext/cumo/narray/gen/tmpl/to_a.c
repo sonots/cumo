@@ -27,7 +27,7 @@ static void
 }
 
 /*
-  Convert self to Array.
+  <%=description%>
   @overload <%=name%>
     @return [Array]
 */

@@ -49,7 +49,7 @@ static void
 }
 
 /*
-  Fill elements with other.
+  <%=description%>
   @overload <%=name%> other
     @param [Numeric] other
     @return [Cumo::<%=class_name%>] self.

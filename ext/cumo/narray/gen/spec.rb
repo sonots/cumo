@@ -153,7 +153,19 @@ def_method "extract"
 def_method "extract_cpu"
 def_method "new_dim0"
 
-def_method "store" do
+converted =
+  if is_bit
+    " A nonzero number and true set a bit, and zero, false and nil clear it."
+  elsif is_int && !is_object
+    " A float is truncated toward zero. An Integer outside the range of the class wraps around, and one far outside it raises RangeError."
+  elsif is_float && !is_complex && !is_object
+    " A Ruby Complex raises RangeError, and a complex NArray raises Cumo::NArray::CastError."
+  else
+    ""
+  end
+
+store_desc = "Copies other into self and returns self. An NArray is broadcast to the shape of self, raising Cumo::NArray::ShapeError where it cannot be. A Ruby Array is laid out from the first axis: positions it does not reach are set to zero, and elements beyond the shape of self are dropped. A single value is set to every element." + converted
+def_method "store", desc: store_desc do
   extend StoreFrom
   store_numeric
   store_from "Bit"
@@ -180,7 +192,7 @@ end
 def_method "extract_data"
 
 def_method "cast_array"
-def_singleton_method "cast"
+def_singleton_method "cast", desc: "Returns the given object as a Cumo::#{cn}. A nested Array gives an array of its shape, and rows of different lengths are padded with zeros. nil gives an empty array. An NArray of another class is converted, and one of this class is returned as it is." + converted
 
 def_method "aref", op:"[]"
 def_method "aref_cpu"
@@ -188,10 +200,51 @@ def_method "aset", op:"[]="
 def_method "at"
 
 def_method "coerce_cast"
-def_method "to_a"
-def_method "fill"
-def_method "format"
-def_method "format_to_a"
+element_kind =
+  if is_bit
+    "Each bit is the Integer 0 or 1."
+  elsif is_object
+    "Each element is the stored object itself."
+  elsif is_complex
+    "Each element is a Complex."
+  elsif is_int
+    "Each element is an Integer."
+  else
+    "Each element is a Float."
+  end
+def_method "to_a", desc: "Returns the elements as nested Ruby Arrays of the shape of self. A 0-dimensional array gives an Array of its one element. " + element_kind
+fill_desc =
+  if is_bit
+    "Sets every bit of self to other and returns self."
+  elsif is_object
+    "Sets every element of self to other and returns self. Every element refers to the same object."
+  else
+    fill_converted =
+      if is_int
+        converted
+      elsif !is_complex
+        " A complex value raises RangeError, and nil sets a NaN."
+      else
+        ""
+      end
+    "Sets every element of self to other and returns self. other has to be a single value, not an Array." + fill_converted
+  end
+def_method "fill", desc: fill_desc
+default_format =
+  if is_bit
+    "as 0 or 1"
+  elsif is_object
+    "with to_s"
+  elsif is_complex
+    "with %g for each part, like 1+2i"
+  elsif is_int
+    "with %d"
+  else
+    "with %g"
+  end
+format_tail = " With no format, each element is formatted #{default_format}. Otherwise String#% applies format to each element."
+def_method "format", desc: "Returns each element formatted as a String, in a Cumo::RObject of the shape of self." + format_tail
+def_method "format_to_a", desc: "Returns each element formatted as a String, in nested Ruby Arrays of the shape of self." + format_tail
 def_method "inspect"
 
 

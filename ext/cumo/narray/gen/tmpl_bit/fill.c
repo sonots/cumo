@@ -37,7 +37,7 @@ static void
 }
 
 /*
-  Fill elements with other.
+  <%=description%>
   @overload <%=name%> other
     @param [Integer,Boolean] other  0, 1, false or true.
     @return [Cumo::<%=class_name%>] self.
