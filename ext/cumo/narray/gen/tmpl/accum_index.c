@@ -36,7 +36,7 @@ static void
 <% end;end %>
 
 /*
-  <%=name%>. Return an index of result.
+  <%=description%>
 <% if is_float %>
   @overload <%=name%>(axis:nil, keepdims:false, nan:false)
     @param [TrueClass] nan  If true, apply NaN-aware algorithm (return NaN position if exist).

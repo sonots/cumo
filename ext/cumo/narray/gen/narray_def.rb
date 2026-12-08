@@ -64,21 +64,21 @@ module NArrayMethod
     def_method(meth, "accum", **h)
   end
 
-  def accum_index(meth)
-    def_method(meth, "accum_index")
+  def accum_index(meth, desc: nil)
+    def_method(meth, "accum_index", desc:desc)
   end
 
   def accum_arg(meth)
     def_method(meth, "accum_arg")
   end
 
-  def cum(meth, cmacro)
-    def_method(meth, "cum", cmacro:cmacro)
+  def cum(meth, cmacro, desc: nil)
+    def_method(meth, "cum", cmacro:cmacro, desc:desc)
   end
 
-  def accum_binary(meth, ope=nil)
+  def accum_binary(meth, ope=nil, desc: nil)
     ope = meth if ope.nil?
-    def_method(meth, "accum_binary", op:ope, from_types:absorbed_types)
+    def_method(meth, "accum_binary", op:ope, from_types:absorbed_types, desc:desc)
   end
 end
 

@@ -469,55 +469,90 @@ if is_float
   end
 end
 
+empty_raises = " An empty array raises Cumo::NArray::ShapeError."
+nan_spreads = is_float && !is_object ? " A NaN makes the result a NaN, and nan: true leaves it out." : ""
+nan_left_out = is_float && !is_object ? " A NaN is left out, and nan: true makes the result a NaN instead." : ""
+compared_by_element = is_object ? " Elements are compared with their own comparison operator, and an exception it raises is passed on." : ""
+
 if is_int && !is_object
+  wide = is_unsigned ? "a UInt64" : "an Int64"
+  widened = ->(noun) { "Returns the #{noun} of the elements as #{wide}, so a smaller class does not wrap around, though the #{noun} still wraps around when it leaves the range of #{wide.split.last}." + empty_raises }
   if is_unsigned
-    accum "sum", "u_int64_t", "cumo_cUInt64"
-    accum "prod", "u_int64_t", "cumo_cUInt64"
+    accum "sum", "u_int64_t", "cumo_cUInt64", desc: widened.call("sum")
+    accum "prod", "u_int64_t", "cumo_cUInt64", desc: widened.call("product")
   else
-    accum "sum", "int64_t", "cumo_cInt64"
-    accum "prod", "int64_t", "cumo_cInt64"
+    accum "sum", "int64_t", "cumo_cInt64", desc: widened.call("sum")
+    accum "prod", "int64_t", "cumo_cInt64", desc: widened.call("product")
   end
+elsif is_object
+  accum "sum", "dtype", "cT", desc: "Returns the sum of the elements, taken with the + of each element. An Integer 0 takes part in the sum, so an element that cannot add an Integer, such as a String, raises TypeError." + empty_raises
+  accum "prod", "dtype", "cT", desc: "Returns the product of the elements, taken with the * of each element." + empty_raises
 else
-  accum "sum", "dtype", "cT"
-  accum "prod", "dtype", "cT"
+  accum "sum", "dtype", "cT", desc: "Returns the sum of the elements." + nan_spreads + empty_raises
+  accum "prod", "dtype", "cT", desc: "Returns the product of the elements." + nan_spreads + empty_raises
 end
 
 if is_double_precision
-  accum "kahan_sum", "dtype", "cT"
+  kahan_desc = "Returns the sum of the elements by Kahan's compensated summation, which keeps the low-order digits a plain sum can lose"
+  kahan_desc += is_complex ? "." : ": DFloat[1e16, 1, -1e16].kahan_sum is 1.0 where sum answers 0.0."
+  accum "kahan_sum", "dtype", "cT", desc: kahan_desc + nan_spreads + empty_raises
 end
 
-if is_float
-  accum "mean", "dtype", "cT"
-  accum "stddev", "rtype", "cRT"
-  accum "var", "rtype", "cRT"
-  accum "rms", "rtype", "cRT"
-elsif is_int && !is_object
-  # An integer is exact but none of these are, so they answer in double.
-  accum "mean", "double", "cumo_cDFloat"
-  accum "stddev", "double", "cumo_cDFloat"
-  accum "var", "double", "cumo_cDFloat"
-  accum "rms", "double", "cumo_cDFloat"
+if is_float || (is_int && !is_object)
+  spread_as =
+    if is_complex
+      " The result is a real array."
+    elsif is_int && !is_object
+      " The result is a Cumo::DFloat."
+    else
+      ""
+    end
+  squared = is_complex ? "squared magnitudes" : "squares"
+  mean_desc = "Returns the arithmetic mean of the elements"
+  mean_desc += is_int && !is_object ? ", as a Cumo::DFloat, so a sum too large for the class does not wrap around." : "."
+  var_desc = "Returns the sample variance of the elements: the sum of the #{squared} of their distances from the mean, divided by one less than the count, so a single element gives a NaN." + spread_as
+  stddev_desc = "Returns the sample standard deviation of the elements, the square root of what var returns." + spread_as
+  rms_desc = "Returns the root mean square of the elements, the square root of the mean of their #{squared}." + spread_as
+  if is_float
+    accum "mean", "dtype", "cT", desc: mean_desc + nan_spreads + empty_raises
+    accum "stddev", "rtype", "cRT", desc: stddev_desc + nan_spreads + empty_raises
+    accum "var", "rtype", "cRT", desc: var_desc + nan_spreads + empty_raises
+    accum "rms", "rtype", "cRT", desc: rms_desc + nan_spreads + empty_raises
+  else
+    # An integer is exact but none of these are, so they answer in double.
+    accum "mean", "double", "cumo_cDFloat", desc: mean_desc + empty_raises
+    accum "stddev", "double", "cumo_cDFloat", desc: stddev_desc + empty_raises
+    accum "var", "double", "cumo_cDFloat", desc: var_desc + empty_raises
+    accum "rms", "double", "cumo_cDFloat", desc: rms_desc + empty_raises
+  end
 end
 
 if %w[sfloat dfloat scomplex dcomplex].include?(get(:type_name))
   %w[abs_sum abs_max abs_min].each do |name|
+    desc = "Returns what abs.#{name.delete_prefix('abs_')} returns, in one pass. Cumo::Linalg.norm uses it."
     if is_complex
-      accum name, "rtype", "cRT", private: true, nan_forms: false
+      accum name, "rtype", "cRT", private: true, nan_forms: false, desc: desc
     else
-      accum name, "dtype", "cT", private: true, nan_forms: false
+      accum name, "dtype", "cT", private: true, nan_forms: false, desc: desc
     end
   end
 end
 
 if is_comparable
-  accum "min", "dtype", "cT"
-  accum "max", "dtype", "cT"
-  accum "ptp", "dtype", "cT"
-  accum_index "max_index"
-  accum_index "min_index"
+  accum "min", "dtype", "cT", desc: "Returns the smallest element." + nan_left_out + compared_by_element + empty_raises
+  accum "max", "dtype", "cT", desc: "Returns the largest element." + nan_left_out + compared_by_element + empty_raises
+  ptp_desc = "Returns the largest element minus the smallest, in the class of self."
+  ptp_desc += " An integer class wraps around when the difference does not fit." if is_int && !is_object
+  accum "ptp", "dtype", "cT", desc: ptp_desc + nan_left_out + compared_by_element + empty_raises
+  index_nan = is_float && !is_object ? " A NaN is left out, and nan: true answers the position of the first NaN instead." : ""
+  [%w[max_index largest], %w[min_index smallest]].each do |name, which|
+    accum_index name,
+                desc: "Returns the position of the #{which} element counted over the flattened self, also when an axis is given, so the result indexes self.flatten. The first of several equal elements wins." + index_nan + compared_by_element + empty_raises
+  end
   accum_arg   "argmax"
   accum_arg   "argmin"
-  def_method "minmax"
+  minmax_nan = is_float && !is_object ? " A NaN is left out, and nan: true makes both a NaN instead." : ""
+  def_method "minmax", desc: "Returns the smallest and the largest element as a pair." + minmax_nan + compared_by_element + empty_raises
   def_module_function "maximum", "ewcomp", n_arg:2
   def_module_function "minimum", "ewcomp", n_arg:2
 end
@@ -526,11 +561,23 @@ if is_int && !is_object
   def_method "bincount"
 end
 
-cum "cumsum", "add"
-cum "cumprod", "mul"
+[%w[cumsum add sums sum +], %w[cumprod mul products product *]].each do |name, cmacro, nouns, noun, op|
+  cum_desc = "Returns the running #{nouns} of the elements along the axis, in the class of self. With no axis, the #{nouns} run over all the elements in order and keep the shape of self."
+  if is_object
+    cum_desc += " The #{nouns} are taken with the #{op} of each element."
+  elsif is_int
+    cum_desc += " An integer class wraps around rather than widening as #{name.delete_prefix('cum')} does."
+  elsif is_float
+    cum_desc += " A NaN makes every later #{noun} a NaN, and nan: true leaves it out."
+  end
+  cum name, cmacro, desc: cum_desc
+end
 
 # dot
-accum_binary "mulsum"
+mulsum_desc = "Returns the sum of the products of the matching elements of self and other"
+mulsum_desc += is_complex ? ", without conjugating either of them." : "."
+mulsum_desc += " The sum is taken in the class the two promote to, so a small integer class wraps around where sum would widen." if is_int && !is_object
+accum_binary "mulsum", desc: mulsum_desc + nan_spreads + empty_raises
 if (is_float || is_complex) && !is_object
   def_method "gemm"
 end
@@ -579,9 +626,13 @@ end
 def_method "poly"
 
 if is_comparable && !is_object
-  def_method "sort"
+  sort_desc = "Returns a copy of self with the elements in ascending order. With no axis, all the elements are sorted as one sequence and laid out in the shape of self."
+  sort_desc += " A NaN sorts after every number." if is_float
+  def_method "sort", desc: sort_desc
   def_method "sort_index"
-  def_method "median"
+  median_desc = "Returns the median of the elements: the middle one in sorted order, or for an even count the mean of the two middle ones"
+  median_desc += is_int ? ", truncated toward zero." : "."
+  def_method "median", desc: median_desc + nan_left_out + empty_raises
   # Cumo::NArray#searchsorted casts its operands before it calls this
   def_method "insertion_points", "searchsorted", private: true
 end

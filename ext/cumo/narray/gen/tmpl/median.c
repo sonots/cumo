@@ -25,7 +25,7 @@ static void
 <% end %>
 
 /*
-  <%=name%> of self.
+  <%=description%>
 <% if is_float %>
   @overload <%=name%>(axis:nil, keepdims:false, nan:false)
     @param [TrueClass] nan (keyword) If true, propagate NaN. If false, ignore NaN.

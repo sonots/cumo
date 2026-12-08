@@ -35,7 +35,7 @@ static void
 }
 
 /*
-  <%=name%> of self.
+  <%=description%>
 <% if is_float %>
   @overload <%=name%>(axis:nil, nan:false)
     @param [TrueClass] nan  A NaN sorts after every number whether this is true or false.
