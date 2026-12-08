@@ -69,7 +69,7 @@ static VALUE
 }
 
 /*
-  Binary <%=name%>.
+  <%=description%>
   @overload <%=op_map%> other
     @param [Cumo::NArray,Numeric] other
     @return [Array(Cumo::NArray, Cumo::NArray)] the quotient and the remainder of self divided by other.

@@ -198,16 +198,22 @@ def_method "inspect"
 # Array manipulation
 
 def_method "each"
-unary "map" if !is_bit
+if !is_bit
+  map_desc = "Returns an array of the same class holding the result of the block for each element."
+  map_desc += " A float the block returns is truncated toward zero, and a value too large for the class wraps around." if is_int && !is_object
+  map_desc += " A nonempty array raises LocalJumpError when no block is given."
+  unary "map", desc: map_desc
+end
 def_method "each_with_index"
 
 if is_bit
-  unary  "copy"
-  unary  "not", "~"
-  binary "and", "&"
-  binary "or" , "|"
-  binary "xor", "^"
-  binary "eq"
+  bit_tail = " It reads other as a bit set first, where a nonzero number sets a bit and zero, false or nil clears it."
+  unary  "copy", desc: "Returns a new bit set holding the same bits as self, as an array of its own rather than a view."
+  unary  "not", "~", desc: "Returns a bit set with every bit of self flipped."
+  binary "and", "&", desc: "Returns the bitwise and of self and other." + bit_tail
+  binary "or" , "|", desc: "Returns the bitwise or of self and other." + bit_tail
+  binary "xor", "^", desc: "Returns the bitwise exclusive or of self and other." + bit_tail
+  binary "eq", desc: "Returns a bit set where self and other hold the same bit." + bit_tail
   bit_count "count_true"
   def_alias "count_1", "count_true"
   def_alias "count", "count_true"
@@ -234,38 +240,116 @@ def_method "map_with_index"
 
 # Arithmetic
 
-unary2 "abs", "rtype", "cRT"
+abs_desc =
+  if is_complex
+    "Returns the magnitude of each element, as a real array."
+  elsif is_object
+    "Returns the result of calling abs on each element."
+  elsif is_unsigned
+    "Returns the absolute value of each element, which is the element itself for this unsigned class."
+  elsif is_int
+    "Returns the absolute value of each element. The most negative value of this class raises Cumo::NArray::ValueError, since its absolute value does not fit."
+  else
+    "Returns the absolute value of each element."
+  end
+unary2 "abs", "rtype", "cRT", desc: abs_desc
 
-binary "add", "+"
-binary "sub", "-"
-binary "mul", "*"
-binary "div", "/"
+binary "add", "+", desc: "Returns the elementwise sum of self and other."
+binary "sub", "-", desc: "Returns the elementwise difference of self and other."
+binary "mul", "*", desc: "Returns the elementwise product of self and other."
+div_desc =
+  if is_object
+    "Returns the elementwise quotient of self and other, taken with the division of each element, so two Integer elements round the quotient down as Ruby does."
+  elsif is_unsigned
+    "Returns the elementwise quotient of self and other. An integer zero in other raises ZeroDivisionError, and a float in other promotes the division to floating point."
+  elsif is_int
+    "Returns the elementwise quotient of self and other. Two integers divide with the quotient truncated toward zero, so -7 divided by 2 is -3 where Ruby's Integer division answers -4. An integer zero in other raises ZeroDivisionError, and a float in other promotes the division to floating point."
+  elsif is_complex
+    "Returns the elementwise quotient of self and other. A zero in other gives a NaN rather than raising."
+  else
+    "Returns the elementwise quotient of self and other. A zero in other gives an infinity or a NaN rather than raising."
+  end
+binary "div", "/", desc: div_desc
 
 if !is_complex
-  binary "mod", "%"
-  binary2 "divmod"
+  mod_desc =
+    if is_object
+      "Returns the elementwise modulo of self and other, taken with the modulo of each element, so an Integer element gives the remainder the sign of other as Ruby does."
+    elsif is_unsigned
+      "Returns the elementwise remainder of self divided by other. A zero in other raises ZeroDivisionError."
+    elsif is_int
+      "Returns the elementwise modulo of self and other, where a nonzero remainder takes the sign of other as Ruby's modulo does. A zero in other raises ZeroDivisionError."
+    else
+      "Returns the elementwise modulo of self and other, where a nonzero remainder takes the sign of other as Ruby's modulo does. An exact zero keeps the sign of self, and a zero in other gives a NaN where Ruby raises."
+    end
+  binary "mod", "%", desc: mod_desc
+  divmod_desc =
+    if is_object
+      "Returns the elementwise quotient and remainder of self divided by other, taken with the divmod of each element."
+    elsif is_unsigned
+      "Returns the elementwise quotient and remainder of self divided by other. A zero in other raises ZeroDivisionError."
+    elsif is_int
+      "Returns the elementwise quotient and remainder of self divided by other, as Ruby's divmod does: the quotient is rounded down and the remainder takes the sign of other. The quotient can differ from the one the division operator gives, which truncates toward zero instead. A zero in other raises ZeroDivisionError."
+    else
+      "Returns the elementwise quotient and remainder of self divided by other, as Ruby's divmod does: the quotient is rounded down and a nonzero remainder takes the sign of other. A zero in other gives two NaNs where Ruby raises."
+    end
+  binary2 "divmod", desc: divmod_desc
 end
 
 
 if !is_bit
-  pow
+  pow_desc = "Returns each element of self raised to the matching element of other."
+  pow_desc += " A negative integer exponent raises Cumo::NArray::ValueError, even where the result would be an integer." if is_int && !is_object
+  pow_desc += " A negative element raised to a fractional power gives a NaN." if is_float && !is_complex && !is_object
+  pow desc: pow_desc
   def_id "**","pow"
   def_alias "pow","**"
 end
 
-unary "minus", "-@"
-unary "reciprocal"
-unary "sign"
-unary "square"
+minus_desc = "Returns the elementwise negation of self."
+if is_int && !is_object
+  minus_desc += is_unsigned ? " The result wraps around, since this unsigned class holds no negative value." : " The most negative value of this class negates to itself, since its positive counterpart does not fit."
+end
+unary "minus", "-@", desc: minus_desc
+
+reciprocal_desc =
+  if is_object
+    "Returns the result of calling reciprocal on each element, which neither Integer nor Float answers, so those raise NoMethodError."
+  elsif is_unsigned
+    "Returns one divided by each element in integer arithmetic, so 1 gives 1 and every larger element becomes zero. A zero element raises ZeroDivisionError."
+  elsif is_int
+    "Returns one divided by each element in integer arithmetic, so every element but 1 and -1 becomes zero. A zero element raises ZeroDivisionError."
+  else
+    "Returns one divided by each element."
+  end
+unary "reciprocal", desc: reciprocal_desc
+
+sign_desc =
+  if is_complex
+    "Returns the sign of the real and of the imaginary part of each element, each as -1, 0 or 1. A NaN part is kept as it is."
+  elsif is_unsigned
+    "Returns 0 for a zero element and 1 for any other, since this class holds no negative value."
+  elsif is_object
+    "Returns the result of comparing each element with zero, which is -1, 0 or 1 for a number and nil for an element that cannot be compared with it."
+  elsif is_int
+    "Returns -1, 0 or 1 according to the sign of each element."
+  else
+    "Returns -1, 0 or 1 according to the sign of each element. A zero, a negative zero included, gives zero, and a NaN gives a NaN."
+  end
+unary "sign", desc: sign_desc
+
+square_desc = "Returns each element multiplied by itself."
+square_desc += " The result wraps around when the product does not fit." if is_int && !is_object
+unary "square", desc: square_desc
 
 # Complex
 
 if is_complex
-  unary "conj"
-  unary "im"
-  unary2 "real", "rtype", "cRT"
-  unary2 "imag", "rtype", "cRT"
-  unary2 "arg",  "rtype", "cRT"
+  unary "conj", desc: "Returns the complex conjugate of each element."
+  unary "im", desc: "Returns each element multiplied by the imaginary unit."
+  unary2 "real", "rtype", "cRT", desc: "Returns the real part of each element, as a real array."
+  unary2 "imag", "rtype", "cRT", desc: "Returns the imaginary part of each element, as a real array."
+  unary2 "arg",  "rtype", "cRT", desc: "Returns the argument of each element, the angle in radians from the positive real axis, as a real array."
   def_alias "angle", "arg"
   set2 "set_imag", "rtype", "cRT"
   set2 "set_real", "rtype", "cRT"
@@ -280,12 +364,24 @@ def_alias "conjugate", "conj"
 
 # base_cond
 
-cond_binary "eq"
-cond_binary "ne"
+eq_desc = "Returns a bit set where self and other hold equal values. It compares elementwise, unlike the == operator, which answers one true or false for the whole array."
+ne_desc = "Returns a bit set where self and other hold different values."
+if is_float
+  eq_desc += " A NaN equals nothing, itself included."
+  ne_desc += " A NaN differs from everything, itself included."
+end
+cond_binary "eq", desc: eq_desc
+cond_binary "ne", desc: ne_desc
 
 # nearly_eq  : x=~y is true if |x-y| <= (|x|+|y|)*epsilon
 if is_float
-  cond_binary "nearly_eq"
+  nearly_eq_desc =
+    if is_object
+      "Returns a bit set where self and other are within the rounding error of a double: the difference is at most the sum of the two magnitudes times twice the epsilon of a double. Each element is read as a float first, so one that does not convert raises whatever the conversion raises."
+    else
+      "Returns a bit set where self and other are within the rounding error of the type the two promote to: the difference is at most the sum of the two magnitudes times twice its EPSILON. An infinity is therefore near every finite value and not near itself."
+    end
+  cond_binary "nearly_eq", desc: nearly_eq_desc
 else
   def_alias "nearly_eq", "eq"
 end
@@ -293,12 +389,21 @@ def_alias "close_to", "nearly_eq"
 
 # Integer
 if is_int
-  binary "bit_and", "&"
-  binary "bit_or" , "|"
-  binary "bit_xor", "^"
-  unary  "bit_not", "~"
-  binary "left_shift", "<<"
-  binary "right_shift", ">>"
+  if is_object
+    binary "bit_and", "&", desc: "Returns the result of calling bit_and on each element, which Ruby does not define, so an Integer element raises NoMethodError."
+    binary "bit_or" , "|", desc: "Returns the result of calling bit_or on each element, which Ruby does not define, so an Integer element raises NoMethodError."
+    binary "bit_xor", "^", desc: "Returns the result of calling bit_xor on each element, which Ruby does not define, so an Integer element raises NoMethodError."
+    unary  "bit_not", "~", desc: "Returns the result of calling bit_not on each element, which Ruby does not define, so an Integer element raises NoMethodError."
+    binary "left_shift", "<<", desc: "Returns each element with its bits shifted left by the matching element of other, taken with the shift of each element, so a Ruby Integer grows rather than dropping the bits."
+    binary "right_shift", ">>", desc: "Returns each element with its bits shifted right by the matching element of other, taken with the shift of each element."
+  else
+    binary "bit_and", "&", desc: "Returns the elementwise bitwise and of self and other."
+    binary "bit_or" , "|", desc: "Returns the elementwise bitwise or of self and other."
+    binary "bit_xor", "^", desc: "Returns the elementwise bitwise exclusive or of self and other."
+    unary  "bit_not", "~", desc: "Returns the elementwise bitwise complement of self."
+    binary "left_shift", "<<", desc: "Returns each element with its bits shifted left by the matching element of other. Bits shifted past the width of the type the two promote to are dropped, where a Ruby Integer would grow instead."
+    binary "right_shift", ">>", desc: "Returns each element with its bits shifted right by the matching element of other. " + (is_unsigned ? "Zeros fill the places left empty." : "The sign bit fills the places left empty, so a negative element stays negative.")
+  end
   if !is_object
     def_alias "floor", "view"
     def_alias "round", "view"
@@ -309,25 +414,34 @@ if is_int
 end
 
 if is_float
-  unary "floor"
-  unary "round"
-  unary "ceil"
-  unary "trunc"
+  rounded = is_complex ? "Returns each element with its real and its imaginary part " : "Returns each element "
+  if is_object
+    unary "floor", desc: "Returns the result of calling floor on each element."
+    unary "round", desc: "Returns the result of calling round on each element."
+    unary "ceil", desc: "Returns the result of calling ceil on each element."
+    unary "trunc", desc: "Returns the result of calling truncate on each element."
+  else
+    unary "floor", desc: rounded + "rounded down to an integral value."
+    unary "round", desc: rounded + "rounded to the nearest integral value, with a half rounded away from zero."
+    unary "ceil", desc: rounded + "rounded up to an integral value."
+    unary "trunc", desc: rounded + "rounded toward zero to an integral value."
+  end
   if !is_object
-    unary "rint"
-    binary "copysign"
+    unary "rint", desc: rounded + "rounded to the nearest integral value, with a half rounded to the even neighbour."
+    binary "copysign", desc: is_complex ? "Returns each element with the sign of its real and of its imaginary part taken from the matching part of other." : "Returns each element of self with the sign of the matching element of other. A negative zero in other counts as a negative sign."
     if !is_complex
-      cond_unary "signbit"
-      def_method "modf", "unary_ret2"
+      cond_unary "signbit", desc: "Returns a bit set where the sign bit of the element is set, which a negative zero has."
+      def_method "modf", "unary_ret2", desc: "Returns the fractional and the integral parts of each element."
     end
   end
 end
 
 if is_comparable
-  cond_binary "gt"
-  cond_binary "ge"
-  cond_binary "lt"
-  cond_binary "le"
+  compared_with = is_object ? " Elements are compared with their own comparison operator, and an exception it raises is passed on, such as the ArgumentError that comparing a String with an Integer raises." : ""
+  cond_binary "gt", desc: "Returns a bit set where each element of self is greater than the matching element of other." + compared_with
+  cond_binary "ge", desc: "Returns a bit set where each element of self is greater than or equal to the matching element of other." + compared_with
+  cond_binary "lt", desc: "Returns a bit set where each element of self is less than the matching element of other." + compared_with
+  cond_binary "le", desc: "Returns a bit set where each element of self is less than or equal to the matching element of other." + compared_with
   def_alias ">", "gt"
   def_alias ">=", "ge"
   def_alias "<", "lt"
@@ -338,11 +452,21 @@ end
 # Float
 
 if is_float
-  cond_unary "isnan"
-  cond_unary "isinf"
-  cond_unary "isposinf"
-  cond_unary "isneginf"
-  cond_unary "isfinite"
+  if is_object
+    unanswered = " An element that does not answer it counts as a no."
+    cond_unary "isnan", desc: "Returns a bit set where the element answers nan? with true." + unanswered
+    cond_unary "isinf", desc: "Returns a bit set where the element answers infinite? with a truthy value." + unanswered
+    cond_unary "isposinf", desc: "Returns a bit set where the element answers infinite? with a truthy value and is greater than zero." + unanswered
+    cond_unary "isneginf", desc: "Returns a bit set where the element answers infinite? with a truthy value and is less than zero." + unanswered
+    cond_unary "isfinite", desc: "Returns a bit set where the element answers finite? with true." + unanswered
+  else
+    tested = is_complex ? "either part of the element is" : "the element is"
+    cond_unary "isnan", desc: "Returns a bit set where #{tested} a NaN."
+    cond_unary "isinf", desc: "Returns a bit set where #{tested} an infinity."
+    cond_unary "isposinf", desc: "Returns a bit set where #{tested} a positive infinity."
+    cond_unary "isneginf", desc: "Returns a bit set where #{tested} a negative infinity."
+    cond_unary "isfinite", desc: is_complex ? "Returns a bit set where both parts of the element are finite." : "Returns a bit set where the element is neither an infinity nor a NaN."
+  end
 end
 
 if is_int && !is_object

@@ -4,26 +4,26 @@ require_relative 'erbpp2'
 
 module NArrayMethod
 
-  def binary(meth, ope=nil)
+  def binary(meth, ope=nil, desc: nil)
     ope = meth if ope.nil?
-    def_method(meth, "binary", op:ope)
+    def_method(meth, "binary", op:ope, desc:desc)
   end
 
-  def binary2(meth, ope=nil)
+  def binary2(meth, ope=nil, desc: nil)
     ope = meth if ope.nil?
-    def_method(meth, "binary2", op:ope)
+    def_method(meth, "binary2", op:ope, desc:desc)
   end
 
-  def unary(meth, ope=nil)
-    def_method(meth, "unary", op:ope)
+  def unary(meth, ope=nil, desc: nil)
+    def_method(meth, "unary", op:ope, desc:desc)
   end
 
-  def pow
-    def_method("pow", "pow", op:"**")
+  def pow(desc: nil)
+    def_method("pow", "pow", op:"**", desc:desc)
   end
 
-  def unary2(meth, dtype, result_class)
-    h = {dtype:dtype, result_class:result_class}
+  def unary2(meth, dtype, result_class, desc: nil)
+    h = {dtype:dtype, result_class:result_class, desc:desc}
     def_method(meth, "unary2", **h)
   end
 
@@ -32,13 +32,13 @@ module NArrayMethod
     def_method(meth, "set2", **h)
   end
 
-  def cond_binary(meth, op=nil)
+  def cond_binary(meth, op=nil, desc: nil)
     op = meth unless op
-    def_method(meth, "cond_binary", op:op)
+    def_method(meth, "cond_binary", op:op, desc:desc)
   end
 
-  def cond_unary(meth)
-    def_method(meth, "cond_unary")
+  def cond_unary(meth, desc: nil)
+    def_method(meth, "cond_unary", desc:desc)
   end
 
   def bit_count(meth)

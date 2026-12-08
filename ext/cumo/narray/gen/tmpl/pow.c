@@ -231,7 +231,7 @@ static VALUE
 }
 
 /*
-  Binary power.
+  <%=description%>
   @overload <%=op_map%> other
     @param [Cumo::NArray,Numeric] other
     @return [Cumo::NArray] self to the other-th power.
