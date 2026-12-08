@@ -50,9 +50,11 @@ module Cumo
         end
 
         # @overload avg_pool_backward(y, gy, kernel_size, stride: kernel_size, pad: 0, pad_value: nil, gx: nil)
-        #   Returns the gradient of avg_pool, shaped like self, where gy is
-        #   shared out evenly over each window. y is the result of avg_pool, gy
-        #   its gradient, and pad_value has to be the one avg_pool took.
+        #   Returns the gradient of avg_pool, shaped like self, where the
+        #   gradient of each window is divided by its count and given to every
+        #   element in it. y is the result of avg_pool and gy its gradient. The
+        #   count leaves the padding out under pad_value: nil and takes it in
+        #   under pad_value: 0, so pad_value has to be the one avg_pool took.
         #   @return [Cumo::NArray]
         #   @raise [::RuntimeError] when pad_value is neither nil nor 0.
         # @see Cumo::DFloat#pooling_backward

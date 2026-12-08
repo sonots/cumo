@@ -29,10 +29,11 @@ module Cumo::CUDA
     attr_reader :name
 
     # Defines a reduction from its parameters and the expressions the class
-    # describes. Nothing is compiled here. A call compiles the kernel for its
-    # argument types and dimensions when no earlier call has, and a long
-    # reduction also compiles a second kernel for its last pass. A mistake in
-    # the CUDA C raises CompileError at the first call that compiles it.
+    # describes. Nothing is compiled here. A call that launches the kernel
+    # compiles it for its argument types and dimensions when no earlier call
+    # has, and a long reduction also compiles a second kernel for its last
+    # pass. A mistake in the CUDA C raises CompileError at the first call that
+    # compiles it.
     # @param in_params [String] the inputs, separated by commas, each a type
     #   and a name. None may be raw.
     # @param out_params [String] at least one output, written the same way

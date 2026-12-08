@@ -4,7 +4,8 @@ module Cumo::CUDA
   # Raised when NVRTC fails to compile a kernel. Its message is the log of
   # NVRTC, and dump writes the source with it.
   class CompileError < StandardError
-    # Creates the error for a kernel that NVRTC failed to compile.
+    # Creates the error for a kernel that NVRTC failed to compile, or whose
+    # PTX it failed to give.
     # @param msg [String] the log of NVRTC, which message returns
     # @param source [String] the CUDA C source of the kernel
     # @param name [String] the name the source was compiled under
