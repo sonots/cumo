@@ -31,8 +31,9 @@ module Cumo::CUDA
     attr_reader :name
 
     # Defines a kernel from its parameters and the CUDA C it runs for every
-    # element. Nothing is compiled until the kernel is called, so a mistake in
-    # the CUDA C raises CompileError at the first call.
+    # element. Nothing is compiled here. A call compiles the kernel for its
+    # argument types and dimensions when no earlier call has, so a mistake in
+    # the CUDA C raises CompileError at the first call that compiles it.
     # @param in_params [String] the inputs, separated by commas, each a type
     #   and a name, with raw in front of one the operation indexes itself
     # @param out_params [String] the outputs, written the same way

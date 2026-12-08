@@ -156,7 +156,7 @@ module Cumo
 
         # @overload avg_pool_backward(a, y, gy, kernel_size, stride: kernel_size, pad: 0, pad_value: nil, gx: nil)
         #   Returns a.avg_pool_backward(y, gy, kernel_size, ...), the gradient
-        #   of avg_pool.
+        #   of avg_pool. pad_value has to be the one avg_pool took.
         #   @return [Cumo::NArray]
         #   @raise [::RuntimeError] when pad_value is neither nil nor 0.
         # @see Cumo::DFloat#pooling_backward

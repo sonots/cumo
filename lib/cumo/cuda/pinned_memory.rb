@@ -37,6 +37,7 @@ module Cumo::CUDA
     # @param flags [Integer] the cudaHostAlloc flags, such as
     #   Runtime::CUDA_HOST_ALLOC_PORTABLE, or'ed together
     # @raise [ArgumentError] when bytesize is zero
+    # @raise [Cumo::CUDA::RuntimeError] when cudaHostAlloc fails
     def initialize(bytesize, flags: Runtime::CUDA_HOST_ALLOC_DEFAULT)
       @ptr = Runtime.cudaHostAlloc(bytesize, flags)
       @bytesize = bytesize
