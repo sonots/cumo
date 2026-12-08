@@ -1766,7 +1766,7 @@ cumo_na_as_contiguous_array(VALUE a)
  *  call-seq:
  *     narray.view => narray
  *
- *  Return view of NArray
+ *  Returns a view of self, of the same class, that shares its elements.
  */
 VALUE
 cumo_na_make_view(VALUE self)
@@ -2360,7 +2360,7 @@ cumo_na_to_binary(VALUE self)
 }
 
 /*
-  Dump marshal data.
+  Returns what Marshal.dump stores for self, with the elements copied from the device. A view stores only its own elements.
   @overload marshal_dump()
     @return [Array] Array containing marshal data.
  */
@@ -2407,7 +2407,7 @@ cumo_na_marshal_dump(VALUE self)
 
 static VALUE cumo_na_inplace( VALUE self );
 /*
-  Load marshal data.
+  Restores self from what marshal_dump returned, as Marshal.load does.
   @overload marshal_load(data)
     @param [Array] data  Array containing marshal data.
     @return [Cumo::NArray] self.
@@ -2482,7 +2482,7 @@ cumo_na_marshal_load(VALUE self, VALUE a)
 
 
 /*
-  Cast self to another NArray datatype.
+  Returns self converted to the class given. An array of that class is returned as it is.
   @overload cast_to(datatype)
     @param [Class] datatype NArray datatype.
     @return [Cumo::NArray]
@@ -2769,7 +2769,7 @@ cumo_na_set_reduce(VALUE v, VALUE reduce)
 }
 
 /*
-  Return true if column major.
+  Returns true if self is flagged as column-major. No Cumo method sets that flag, and a transpose does not change it.
 */
 static VALUE cumo_na_column_major_p( VALUE self )
 {
@@ -2780,7 +2780,7 @@ static VALUE cumo_na_column_major_p( VALUE self )
 }
 
 /*
-  Return true if row major.
+  Returns true unless self is flagged as column-major. No Cumo method sets that flag, and a transpose does not change it.
 */
 static VALUE cumo_na_row_major_p( VALUE self )
 {
@@ -2792,7 +2792,7 @@ static VALUE cumo_na_row_major_p( VALUE self )
 
 
 /*
-  Return true if byte swapped.
+  Returns true if the elements are stored in the byte order opposite to the host's, as swap_byte leaves them.
 */
 static VALUE cumo_na_byte_swapped_p( VALUE self )
 {
@@ -2802,7 +2802,7 @@ static VALUE cumo_na_byte_swapped_p( VALUE self )
 }
 
 /*
-  Return true if not byte swapped.
+  Returns true if the elements are stored in the host's byte order, the opposite of byte_swapped?.
 */
 static VALUE cumo_na_host_order_p( VALUE self )
 {
@@ -2825,7 +2825,7 @@ static VALUE cumo_na_inplace( VALUE self )
 }
 
 /*
-  Set inplace flag to self.
+  Flags self so that operations on it write their result into self, and returns self. The flag stays until out_of_place! clears it.
   @return [Cumo::NArray] self
 */
 static VALUE cumo_na_inplace_bang( VALUE self )
@@ -2835,7 +2835,7 @@ static VALUE cumo_na_inplace_bang( VALUE self )
 }
 
 /*
-  Return true if inplace flagged.
+  Returns true if self is flagged to receive the results of operations on it.
 */
 static VALUE cumo_na_inplace_p( VALUE self )
 {
@@ -2846,7 +2846,7 @@ static VALUE cumo_na_inplace_p( VALUE self )
 }
 
 /*
-  Unset inplace flag to self.
+  Clears the in-place flag of self and returns self.
   @return [Cumo::NArray] self
 */
 static VALUE cumo_na_out_of_place_bang( VALUE self )
@@ -2883,7 +2883,7 @@ static VALUE cumo_na_profile(VALUE mod)
 }
 
 /*
-  Sets the number that profile returns.
+  Sets the Float that NArray.profile returns. Cumo keeps the value and does not use it.
 
   @overload profile=(val)
     @param [Numeric] val
