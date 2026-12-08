@@ -30,6 +30,17 @@ module Cumo::CUDA
 
     attr_reader :name
 
+    # Defines a kernel from its parameters and the CUDA C it runs for every
+    # element. Nothing is compiled until the kernel is called, so a mistake in
+    # the CUDA C raises CompileError at the first call.
+    # @param in_params [String] the inputs, separated by commas, each a type
+    #   and a name, with raw in front of one the operation indexes itself
+    # @param out_params [String] the outputs, written the same way
+    # @param operation [String] the CUDA C that computes one element
+    # @param name [String] the kernel name, a C identifier
+    # @param preamble [String] CUDA C placed before the kernel, such as helper
+    #   functions
+    # @raise [ArgumentError] when the name or a parameter cannot be read
     def initialize(in_params, out_params, operation, name, preamble: "")
       check_name(name)
       @in_params = parse_params(in_params)

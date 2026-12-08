@@ -5,6 +5,8 @@ module Cumo::CUDA
   class Function
     attr_reader :name
 
+    # Module#get_function makes these from the handle the driver gives.
+    # @private
     def initialize(mod, ptr, name)
       @mod = mod
       @ptr = ptr

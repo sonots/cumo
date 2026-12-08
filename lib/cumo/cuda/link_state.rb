@@ -5,6 +5,8 @@ module Cumo::CUDA
   # block, new yields the link and destroys it after. Without one, call
   # destroy when it is no longer needed.
   class LinkState
+    # Creates a link with the CUDA driver. With a block, yields it and
+    # destroys it when the block ends.
     # @yieldparam link [Cumo::CUDA::LinkState]
     def initialize
       @ptr = Driver.cuLinkCreate

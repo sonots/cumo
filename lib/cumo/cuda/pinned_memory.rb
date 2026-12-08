@@ -32,6 +32,11 @@ module Cumo::CUDA
       end
     end
 
+    # Allocates bytesize bytes of page-locked host memory with cudaHostAlloc.
+    # @param bytesize [Integer] a positive number of bytes
+    # @param flags [Integer] the cudaHostAlloc flags, such as
+    #   Runtime::CUDA_HOST_ALLOC_PORTABLE, or'ed together
+    # @raise [ArgumentError] when bytesize is zero
     def initialize(bytesize, flags: Runtime::CUDA_HOST_ALLOC_DEFAULT)
       @ptr = Runtime.cudaHostAlloc(bytesize, flags)
       @bytesize = bytesize
