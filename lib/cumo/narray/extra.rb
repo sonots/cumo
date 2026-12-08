@@ -804,7 +804,7 @@ module Cumo
 
     # Splits self along axis into an Array of views.
     # An Integer divides the axis into that many pieces as evenly as it can, and the earlier pieces take one more element where it does not divide.
-    # An Array or an NArray of positions splits before each of them, and a position past the end gives an empty piece.
+    # An Array or an NArray of positions splits before each of them. A position at or past the end leaves an empty piece after it, and the piece before stops at the end.
     # @param indices_or_sections [Integer, Array<Integer>, Cumo::NArray] the number of pieces, or the positions to split at.
     # @param axis [Integer] the axis to split along.
     # @return [Array<Cumo::NArray>]
@@ -1007,7 +1007,8 @@ module Cumo
 
     # Returns each element of self repeated.
     # With no axis, self is flattened first.
-    # The count is one Integer for every element, or an Array with a count for each element along the axis.
+    # @param arg [Integer, Array<Integer>, Cumo::NArray] one positive count for every element, or a count for each element along the axis, where zero drops the element.
+    # @param axis [Integer, nil] the axis to repeat along.
     # @return [Cumo::NArray]
     # @example
     #   Cumo::NArray[3].repeat(4)

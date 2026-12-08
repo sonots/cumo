@@ -316,8 +316,8 @@ static void
 }
 
 /*
-  Returns the matrix product of self and b over their last two axes, scaled by alpha and added to beta times c, computed with cuBLAS.
-  Leading axes stack matrices. Both arrays have to hold the same number of matrices, or one of them a single matrix that every matrix of the other uses.
+  Returns the matrix product of self and b over their last two axes, computed with cuBLAS.
+  Leading axes stack matrices. self and b have to hold the same number of them, or one of them a single matrix that every matrix of the other uses. A given c has to hold as many as the result.
 <%
   # ext/numo/linalg/blas/gen/decl.rb
 

@@ -41,7 +41,7 @@ module Cumo::CUDA
       end
     end
 
-    # Creates a CUDA stream. A non_blocking stream is not ordered after the null stream.
+    # Creates a CUDA stream. A non_blocking stream has no implicit ordering with the null stream in either direction.
     def initialize(non_blocking: false)
       flags = non_blocking ? Runtime::CUDA_STREAM_NON_BLOCKING : Runtime::CUDA_STREAM_DEFAULT
       @ptr = Runtime.cudaStreamCreateWithFlags(flags)
