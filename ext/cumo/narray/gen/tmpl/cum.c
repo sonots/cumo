@@ -86,7 +86,7 @@ static void
 <% end %>
 
 /*
-  <%=name%> of self.
+  <%=description%>
 <% if is_float && !is_object %>
   @overload <%=name%>(axis:nil, nan:false)
     @param [Numeric,Array,Range] axis  Performs <%=name%> along the axis. Integers and Ranges can also be given as positional arguments, where an Array is not accepted.
@@ -99,7 +99,7 @@ static void
   @overload <%=name%>(axis:nil)
     @param [Numeric,Array,Range] axis  Performs <%=name%> along the axis. Integers and Ranges can also be given as positional arguments, where an Array is not accepted.
 <% end %>
-    @return [Cumo::<%=class_name%>] <%=name%> of self.
+    @return [Cumo::<%=class_name%>]
 */
 static VALUE
 <%=c_func(-1)%>(int argc, VALUE *argv, VALUE self)

@@ -37,7 +37,7 @@ static void
 <% end %>
 
 /*
-  <%=name%> of self.
+  <%=description%>
 <% if is_float %>
   @overload <%=name%>(axis:nil, keepdims:false, nan:false)
     @param [TrueClass] nan  If true, apply NaN-aware algorithm (return NaN if exist).

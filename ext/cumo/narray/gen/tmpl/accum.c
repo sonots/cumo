@@ -49,7 +49,7 @@ static void
 <% end %>
 
 /*
-  <%=name%> of self.
+  <%=description%>
 <% if nan_forms %>
   @overload <%=name%>(axis:nil, keepdims:false, nan:false)
     @param [TrueClass] nan  If true, apply NaN-aware algorithm (avoid NaN for sum/mean etc, or, return NaN for min/max etc).

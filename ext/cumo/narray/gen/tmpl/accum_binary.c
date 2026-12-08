@@ -136,7 +136,7 @@ static VALUE
 }
 
 /*
-  Binary <%=name%>.
+  <%=description%>
 
 <% if is_float %>
   @overload <%=op_map%>(other, axis:nil, keepdims:false, nan:false)
