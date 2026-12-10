@@ -169,8 +169,8 @@ module DeclMethod
   def def_module_function(m, erb_path=nil, **opts, &block)
     DefModuleFunction.new(self, erb_path || m, name:m, **opts, &block)
   end
-  def def_alias(from, to)
-    DefAlias.new(self, from:from, to:to)
+  def def_alias(from, to, desc: nil)
+    DefAlias.new(self, from:from, to:to, desc:desc)
   end
   def def_const(m, v, **opts, &block)
     DefConst.new(self, name:m, value:v, **opts, &block)
@@ -294,6 +294,13 @@ class DefModuleFunction < DefMethod
 end
 
 class DefAlias < ErbPP
+  # YARD shows an alias only beside its original in the same class, so an
+  # alias of an inherited method needs its own docstring (yard_aliases.rb).
+  def result
+    return unless (d = description)
+    "/*\n  Document-method: #{from}\n  #{d}\n*/"
+  end
+
   def init_def
     "rb_define_alias(#{_mod_var}, \"#{from}\", \"#{to}\");"
   end

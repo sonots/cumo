@@ -423,7 +423,7 @@ if is_complex
   def_alias "imag=", "set_imag"
   def_alias "real=", "set_real"
 else
-  def_alias "conj", "view"
+  def_alias "conj", "view", desc: (is_object ? nil : "Returns a view of self. A real number is its own complex conjugate.")
   def_alias "im", "view"
 end
 
@@ -472,11 +472,12 @@ if is_int
     binary "right_shift", ">>", desc: "Returns each element with its bits shifted right by the matching element of other. " + (is_unsigned ? "Zeros fill the places left empty." : "The sign bit fills the places left empty, so a negative element stays negative.")
   end
   if !is_object
-    def_alias "floor", "view"
-    def_alias "round", "view"
-    def_alias "ceil",  "view"
-    def_alias "trunc", "view"
-    def_alias "rint",  "view"
+    whole = "Returns a view of self. An integer is already whole, so rounding leaves it as it is."
+    def_alias "floor", "view", desc: whole
+    def_alias "round", "view", desc: whole
+    def_alias "ceil",  "view", desc: whole
+    def_alias "trunc", "view", desc: whole
+    def_alias "rint",  "view", desc: whole
   end
 end
 
