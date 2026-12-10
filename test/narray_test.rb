@@ -3997,8 +3997,9 @@ class NArrayTest < Test::Unit::TestCase
   end
 
   test "a flattened reversed view still reads a base shrunk to what it reaches" do
-    b = Cumo::DFloat.new(2, 4).seq
-    w = b.reverse(0).flatten
+    # the base starts larger, so shrinking it is what makes the view be measured
+    b = Cumo::DFloat.new(3, 4).seq
+    w = b[0..1, true].reverse(0).flatten
     b.marshal_load([1, [8], 0, (1..8).map(&:to_f).pack("d*")])
     assert_equal [5.0, 6.0, 7.0, 8.0, 1.0, 2.0, 3.0, 4.0], w.to_a
 
