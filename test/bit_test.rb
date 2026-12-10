@@ -759,6 +759,26 @@ class BitTest < Test::Unit::TestCase
     assert_equal(t.map { |k| ((k % r) * c + k / r).to_f }, f.transpose[a.transpose].to_a)
   end
 
+  # An Int32 holds positions only up to 2**31 - 1, and where kept it up to
+  # 2**32 elements, so a position past that came back negative. Run apart, as
+  # the masks hold a few hundred megabytes.
+  test "where switches to Int64 once a position no longer fits an Int32" do
+    script = <<~RUBY
+      require "cumo/narray"
+      out = [2**31, 2**31 + 10].map do |n|
+        b = Cumo::Bit.zeros(n)
+        b[5] = 1
+        b[n - 1] = 1
+        w = b.where
+        [w.class.name, w.to_a]
+      end
+      print out.inspect
+    RUBY
+    lib = File.expand_path("../lib", __dir__)
+    out = IO.popen([RbConfig.ruby, "-I#{lib}", "-e", script], &:read)
+    assert_equal [["Cumo::Int32", [5, (2**31) - 1]], ["Cumo::Int64", [5, (2**31) + 9]]].inspect, out
+  end
+
   # Short rows keep the host loop, and an index array on the inner axis
   # reaches it as one, on the mask's side, the values' side or both.
   test "where and mask over short rows indexed on the inner axis" do

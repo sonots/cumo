@@ -210,7 +210,9 @@ static VALUE
     size = CUMO_RNARRAY_SIZE(self);
     g = ALLOCA_N(where_opt_t,1);
     g->count = 0;
-    if (size>4294967295ul) {
+    // Positions run up to size - 1, and an Int32 holds them only up to
+    // INT32_MAX.
+    if (size > (size_t)INT32_MAX + 1) {
         idx_1 = cumo_na_new(cumo_cInt64, 1, &n_1);
         g->elmsz = 8;
     } else {

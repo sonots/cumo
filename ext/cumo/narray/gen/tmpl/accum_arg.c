@@ -44,7 +44,7 @@ static void
 <% end %>
     <%= axis_param(:arg) %>
     <%= keepdims_param %>
-    @return [Cumo::Int32,Cumo::Int64,Integer] returns result indices, an Int64 if self has 2**32 or more elements, and 0 for a 0-dimensional self<% unless is_object %>. It is an Integer when the result is 0-dimensional under compatible mode<% end %>.
+    @return [Cumo::Int32,Cumo::Int64,Integer] returns result indices, an Int64 if self has more than 2**31 elements, and 0 for a 0-dimensional self<% unless is_object %>. It is an Integer when the result is 0-dimensional under compatible mode<% end %>.
   @example
       Cumo::NArray[3,4,1,2].<%=name%>
       # => Cumo::Int32#shape=[]
@@ -65,7 +65,7 @@ static VALUE
         if (na->ndim==0) {
             return INT2FIX(0);
         }
-        if (na->size > (~(u_int32_t)0)) {
+        if (na->size > (size_t)INT32_MAX + 1) {
             aout[0].type = cumo_cInt64;
             ndf.func = <%=c_iter%>_arg64;
             reduce = cumo_na_reduce_dimension(argc, argv, 1, &self, &ndf, 0);
@@ -92,7 +92,7 @@ static VALUE
         if (na->ndim==0) {
             return INT2FIX(0);
         }
-        if (na->size > (~(u_int32_t)0)) {
+        if (na->size > (size_t)INT32_MAX + 1) {
             aout[0].type = cumo_cInt64;
             ndf.func = <%=c_iter%>_arg64;
             <% if is_float %>
