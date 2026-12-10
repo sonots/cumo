@@ -295,14 +295,13 @@ end
 
 class DefAlias < ErbPP
   # YARD shows an alias only beside its original in the same class, so an
-  # alias of an inherited method needs its own docstring (yard_aliases.rb).
-  def result
-    return unless (d = description)
-    "/*\n  Document-method: #{from}\n  #{d}\n*/"
-  end
-
+  # alias of an inherited method takes its own docstring (gen/yard/aliases.rb).
   def init_def
-    "rb_define_alias(#{_mod_var}, \"#{from}\", \"#{to}\");"
+    call = "rb_define_alias(#{_mod_var}, \"#{from}\", \"#{to}\");"
+    return call unless (d = description)
+    raise ArgumentError, "the description of alias #{from} closes its C comment" if d.include?("*/")
+
+    "/*\n      #{d}\n      @return [Cumo::#{get(:class_name)}]\n    */\n    #{call}"
   end
 end
 
