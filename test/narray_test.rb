@@ -4029,6 +4029,14 @@ class NArrayTest < Test::Unit::TestCase
       b.send(:initialize_copy, Cumo::DFloat[10.0, 20.0])
       v.to_a
     RUBY
+    # (n - 1) * stride is exactly 2**64 here, so only the multiplication's own
+    # overflow check refuses it: the wrapped product is 0, not negative
+    assert_child_raises("this view was made when its base was larger and no longer fits in it", <<~RUBY)
+      b = Cumo::Int32.new(2**31 + 1, 2**31)
+      v = b[true, 0..0]
+      b.send(:initialize_copy, Cumo::Int32[7])
+      v.to_a
+    RUBY
     # a stride too large for its field
     assert_child_raises("this view was made when its base was larger and no longer fits in it", <<~RUBY)
       b = Cumo::Int8.new(2, 1 << 62)
