@@ -4719,7 +4719,7 @@ class NArrayTest < Test::Unit::TestCase
     # they answered in Int32 up to 2**32 elements, where a position past 2**31
     # came back negative
     omit_unless_room(5)
-    [[2**31, Cumo::Int32], [2**31 + 10, Cumo::Int64]].each do |n, klass|
+    [[2**31, Cumo::Int32], [2**31 + 1, Cumo::Int64]].each do |n, klass|
       a = Cumo::Int8.zeros(n)
       a[n - 1] = 1
       %i[max_index argmax].each do |m|

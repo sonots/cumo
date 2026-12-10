@@ -162,6 +162,14 @@ cumo_is_aligned_step(const ssize_t step, const size_t alignment)
     return ((step) & ((alignment)-1)) == 0;
 }
 
+// Whether the positions of an array of size elements, 0 to size - 1, need an
+// Int64: an Int32 holds them only up to INT32_MAX.
+static inline bool
+cumo_na_positions_need_int64(size_t size)
+{
+    return size > (size_t)INT32_MAX + 1;
+}
+
 // The store_array loops run Ruby code for every element -- m_num_to_data calls
 // to_f / to_int, cumo_na_step_sequence calls to_int on a Range's endpoints --
 // and that can reallocate or shrink the array being read, so neither its buffer

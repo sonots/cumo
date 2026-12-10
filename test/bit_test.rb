@@ -763,7 +763,7 @@ class BitTest < Test::Unit::TestCase
   # 2**32 elements, so a position past that came back negative.
   test "where switches to Int64 once a position no longer fits an Int32" do
     omit_unless_room(2)
-    [[2**31, Cumo::Int32], [2**31 + 10, Cumo::Int64]].each do |n, klass|
+    [[2**31, Cumo::Int32], [2**31 + 1, Cumo::Int64]].each do |n, klass|
       b = Cumo::Bit.zeros(n)
       b[5] = 1
       b[n - 1] = 1

@@ -66,7 +66,7 @@ static VALUE
         if (na->ndim==0) {
             return INT2FIX(0);
         }
-        if (na->size > (size_t)INT32_MAX + 1) {
+        if (cumo_na_positions_need_int64(na->size)) {
             aout[0].type = cumo_cInt64;
             idx = cumo_na_new(cumo_cInt64, na->ndim, na->shape);
             ndf.func = <%=c_iter%>_index64;
@@ -101,7 +101,7 @@ static VALUE
         cumo_ndfunc_t ndf = {0, CUMO_STRIDE_LOOP_NIP|CUMO_NDF_FLAT_REDUCE|CUMO_NDF_EXTRACT|CUMO_NDF_INDEXER_LOOP, 2,1, ain,aout};
 
         CumoGetNArray(self,na);
-        if (na->size > (size_t)INT32_MAX + 1) {
+        if (cumo_na_positions_need_int64(na->size)) {
             aout[0].type = cumo_cInt64;
             ndf.func = <%=c_iter%>_index64;
             <% if is_float %>

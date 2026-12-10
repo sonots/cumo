@@ -65,7 +65,7 @@ static VALUE
         if (na->ndim==0) {
             return INT2FIX(0);
         }
-        if (na->size > (size_t)INT32_MAX + 1) {
+        if (cumo_na_positions_need_int64(na->size)) {
             aout[0].type = cumo_cInt64;
             ndf.func = <%=c_iter%>_arg64;
             reduce = cumo_na_reduce_dimension(argc, argv, 1, &self, &ndf, 0);
@@ -92,7 +92,7 @@ static VALUE
         if (na->ndim==0) {
             return INT2FIX(0);
         }
-        if (na->size > (size_t)INT32_MAX + 1) {
+        if (cumo_na_positions_need_int64(na->size)) {
             aout[0].type = cumo_cInt64;
             ndf.func = <%=c_iter%>_arg64;
             <% if is_float %>
