@@ -10,8 +10,8 @@ static void
 /*
   <%=name%> of self, where a set bit counts as one and a clear bit as zero.
   @overload <%=op_map%>(axis:nil, keepdims:false)
-    @param [Integer,Array,Range] axis  axes to be reduced. Integers and Ranges can also be given as positional arguments, where an Array is not accepted.
-    @param [Boolean] keepdims (keyword) If true, the reduced axes are left in the result array as dimensions with size one.
+    <%= axis_param(:reduce) %>
+    <%= keepdims_param %>
     @return [Cumo::DFloat, Float] returns result of <%=name%>, a Float when the result is 0-dimensional under compatible mode.
 */
 static VALUE
