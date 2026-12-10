@@ -44,7 +44,6 @@
         b = RARRAY_AREF(cumo_divmod_pair,1);                            \
     } while (0)
 #define m_pow(x,y)     rb_funcall(x,cumo_id_pow,1,y)
-#define m_pow_int(x,y) rb_funcall(x,cumo_id_pow,1,y)
 
 #define m_abs(x)       rb_funcall(x,cumo_id_abs,0)
 #define m_minus(x)     rb_funcall(x,cumo_id_minus,0)

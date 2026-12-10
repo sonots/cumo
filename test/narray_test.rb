@@ -7649,6 +7649,21 @@ class NArrayTest < Test::Unit::TestCase
     assert_raise(RangeError) { Cumo::Int32[1, 2]**(2**70) }
   end
 
+  test "RObject ** hands an Integer exponent to each element as a Ruby Integer" do
+    a = Cumo::RObject[2, 3]
+    assert_equal([8, 27], (a**3).to_a)
+    # 8 used to reach the element as an object at address 0x8 and crash.
+    assert_equal([256, 6561], (a**8).to_a)
+    assert_equal([1024, 59_049], (a**10).to_a)
+    assert_equal([1, 1], (a**0).to_a)
+    assert_equal([2**64, 3**64], (a**64).to_a)
+    assert_equal([8, 81], (a**Cumo::Int32[3, 4]).to_a)
+    assert_equal([8, 27], (a**Cumo::Int32.cast(3)).to_a)
+    assert_equal([Rational(1, 2), Rational(1, 3)], (a**-1).to_a)
+    assert_equal([1], (Cumo::RObject[1]**(2**31)).to_a)
+    assert_equal([4, 8], (2**Cumo::RObject[2, 3]).to_a)
+  end
+
   test "a numeric operand compared against allocates only its result" do
     # The operand used to be cast to a 0-dimensional array, which took a whole
     # kernel launch to fill. Measured in a child, or blocks another test left
