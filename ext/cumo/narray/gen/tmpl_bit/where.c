@@ -193,7 +193,7 @@ static void
 /*
   Returns the array of index where the bit is one (true).
   @overload <%=op_map%>
-    @return [Cumo::Int32,Cumo::Int64]
+    @return [Cumo::Int32,Cumo::Int64] an Int64 if self has more than 2**31 elements.
 */
 static VALUE
 <%=c_func(0)%>(VALUE self)
