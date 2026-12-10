@@ -65,22 +65,18 @@ static void
 static void
 <%=c_iter%>_int32(cumo_na_loop_t *const lp)
 {
-    {
-        cumo_na_iarray_t a1 = cumo_na_make_iarray(&lp->args[0]);
-        cumo_na_iarray_t a2 = cumo_na_make_iarray(&lp->args[1]);
-        cumo_na_iarray_t a3 = cumo_na_make_iarray(&lp->args[2]);
-        cumo_na_indexer_t indexer = cumo_na_make_indexer(&lp->args[0]);
+    cumo_na_iarray_t a1 = cumo_na_make_iarray(&lp->args[0]);
+    cumo_na_iarray_t a2 = cumo_na_make_iarray(&lp->args[1]);
+    cumo_na_iarray_t a3 = cumo_na_make_iarray(&lp->args[2]);
+    cumo_na_indexer_t indexer = cumo_na_make_indexer(&lp->args[0]);
 
-        int *negexp = cumo_cuda_runtime_error_flag_new();
-        <%="cumo_#{c_iter}_int32_kernel_launch"%>(&a1,&a2,&a3,&indexer,negexp);
-        //<% if is_int %>
-        <%=c_iter%>_check_negexp(negexp);
-        //<% end %>
-    }
+    int *negexp = cumo_cuda_runtime_error_flag_new();
+    <%="cumo_#{c_iter}_int32_kernel_launch"%>(&a1,&a2,&a3,&indexer,negexp);
+    //<% if is_int %>
+    <%=c_iter%>_check_negexp(negexp);
+    //<% end %>
 }
-<% end %>
 
-<% unless type_name == 'robject' %>
 // A Ruby numeric exponent rides in through opt_ptr instead of being cast to a
 // 0-dimensional array, which costs a kernel launch to fill. An Integer takes
 // the int32 path the same way it does when it is cast.
@@ -143,15 +139,17 @@ static VALUE
 {
     cumo_ndfunc_arg_in_t ain[2] = {{cT,0},{cT,0}};
     cumo_ndfunc_arg_out_t aout[1] = {{cT,0}};
-    <% if type_name == 'robject' %>
+<% if type_name == 'robject' %>
     cumo_ndfunc_t ndf = { <%=c_iter%>, CUMO_STRIDE_LOOP, 2, 1, ain, aout };
-    <% else %>
+
+    // Each element's ** takes the exponent as the Ruby object it converts to,
+    // whatever its width, so no Int32 path is needed here.
+    return cumo_na_ndloop(&ndf, 2, self, other);
+<% else %>
     cumo_ndfunc_arg_in_t ain_i[2] = {{cT,0},{cumo_cInt32,0}};
     cumo_ndfunc_t ndf = { <%=c_iter%>, CUMO_STRIDE_LOOP|CUMO_NDF_INDEXER_LOOP|CUMO_NDF_ANY_ORDER, 2, 1, ain, aout };
     cumo_ndfunc_t ndf_i = { <%=c_iter%>_int32, CUMO_STRIDE_LOOP|CUMO_NDF_INDEXER_LOOP|CUMO_NDF_ANY_ORDER, 2, 1, ain_i, aout };
-    <% end %>
 
-    //<% if type_name != 'robject' %>
     {
         cumo_ndfunc_arg_in_t ain_s[1] = {{cT,0}};
         cumo_ndfunc_arg_in_t ain_i_s[1] = {{cumo_cInt32,0}};
@@ -200,19 +198,13 @@ static VALUE
             return cumo_na_ndloop3(&ndf_s, &sv, 1, self);
         }
     }
-    //<% end %>
-    <% if type_name == 'robject' %>
-    // Each element's ** takes the exponent as the Ruby object it converts to,
-    // whatever its width, so no Int32 path is needed here.
-    return cumo_na_ndloop(&ndf, 2, self, other);
-    <% else %>
     // fixme : use na.integer?
     if (FIXNUM_P(other) || rb_obj_is_kind_of(other,cumo_cInt32)) {
         return cumo_na_ndloop(&ndf_i, 2, self, other);
     } else {
         return cumo_na_ndloop(&ndf, 2, self, other);
     }
-    <% end %>
+<% end %>
 }
 
 /*
