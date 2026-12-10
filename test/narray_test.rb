@@ -4715,6 +4715,25 @@ class NArrayTest < Test::Unit::TestCase
     assert_equal(ones.size, a.count_true.to_i)
   end
 
+  test "max_index and argmax switch to Int64 once a position no longer fits an Int32" do
+    # they answered in Int32 up to 2**32 elements, where a position past 2**31
+    # came back negative
+    omit_unless_room(5)
+    [[2**31, Cumo::Int32], [2**31 + 1, Cumo::Int64]].each do |n, klass|
+      a = Cumo::Int8.zeros(n)
+      a[n - 1] = 1
+      %i[max_index argmax].each do |m|
+        assert_equal(klass, a.send(m).class, "#{m} over #{n}")
+        assert_equal(n - 1, a.send(m).to_a[0], "#{m} over #{n}")
+      end
+      a[n - 1] = -1
+      %i[min_index argmin].each do |m|
+        assert_equal(klass, a.send(m).class, "#{m} over #{n}")
+        assert_equal(n - 1, a.send(m).to_a[0], "#{m} over #{n}")
+      end
+    end
+  end
+
   test "a non-contiguous view of more than 2**32 elements" do
     # below 2**32 elements the flat index is split into per-dimension indices
     # in 32 bits, and this shape is the first one past that. The transpose is

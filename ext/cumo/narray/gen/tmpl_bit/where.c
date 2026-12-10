@@ -193,7 +193,7 @@ static void
 /*
   Returns the array of index where the bit is one (true).
   @overload <%=op_map%>
-    @return [Cumo::Int32,Cumo::Int64]
+    @return [Cumo::Int32,Cumo::Int64] an Int64 if self has more than 2**31 elements.
 */
 static VALUE
 <%=c_func(0)%>(VALUE self)
@@ -210,7 +210,7 @@ static VALUE
     size = CUMO_RNARRAY_SIZE(self);
     g = ALLOCA_N(where_opt_t,1);
     g->count = 0;
-    if (size>4294967295ul) {
+    if (cumo_na_positions_need_int64(size)) {
         idx_1 = cumo_na_new(cumo_cInt64, 1, &n_1);
         g->elmsz = 8;
     } else {

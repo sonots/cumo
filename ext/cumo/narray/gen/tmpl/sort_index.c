@@ -45,7 +45,7 @@ static void
   @overload <%=name%>(axis:nil)
 <% end %>
     <%= axis_param(:sort) %>
-    @return [Cumo::Int32,Cumo::Int64,Integer] returns result index of <%=name%>, an Int64 if self has 2**32 or more elements, and 0 for a 0-dimensional self.
+    @return [Cumo::Int32,Cumo::Int64,Integer] returns result index of <%=name%>, an Int64 if self has more than 2**31 elements, and 0 for a 0-dimensional self.
   @example
       Cumo::NArray[3,4,1,2].sort_index # => Cumo::Int32[2,3,0,1]
 */
@@ -63,7 +63,7 @@ static VALUE
     if (na->ndim==0) {
         return INT2FIX(0);
     }
-    if (na->size > (~(u_int32_t)0)) {
+    if (cumo_na_positions_need_int64(na->size)) {
         ain[1].type =
         aout[0].type = cumo_cInt64;
         idx = cumo_na_new(cumo_cInt64, na->ndim, na->shape);
