@@ -896,13 +896,13 @@ static size_t
 cumo_na_view_reach_end(cumo_narray_view_t *nv, size_t unit)
 {
     int i;
-    size_t reach;
+    ssize_t reach;
 
     if (nv->reach_end != 0 || nv->base.size == 0) {
         return nv->reach_end;
     }
 
-    reach = nv->offset;
+    reach = (ssize_t)nv->offset;
     for (i=0; i < nv->base.ndim; i++) {
         size_t n = nv->base.shape[i];
 
@@ -914,17 +914,22 @@ cumo_na_view_reach_end(cumo_narray_view_t *nv, size_t unit)
             // A negative stride puts the start at the far end, which the
             // offset already accounts for, so only a positive one reaches on.
             if (stride > 0) {
-                reach += (n-1) * (size_t)stride;
+                reach += (ssize_t)(n-1) * stride;
             }
         } else {
+            // An index is a signed distance from the offset kept in a size_t:
+            // flattening a reversed axis leaves some before it, and possibly
+            // all of them, so neither 0 nor an unsigned comparison bounds them.
             size_t *idx = CUMO_SDX_GET_INDEX(nv->stridx[i]);
             VALUE buf = rb_str_tmp_new((long)(sizeof(size_t)*n));
-            size_t *host = (size_t*)RSTRING_PTR(buf);
-            size_t k, max = 0;
+            ssize_t *host = (ssize_t*)RSTRING_PTR(buf);
+            ssize_t max;
+            size_t k;
 
             cumo_cuda_runtime_check_status(
                 cumo_cuda_runtime_memcpy_to_host(host, idx, sizeof(size_t)*n));
-            for (k=0; k<n; k++) {
+            max = host[0];
+            for (k=1; k<n; k++) {
                 if (host[k] > max) {
                     max = host[k];
                 }
@@ -933,7 +938,7 @@ cumo_na_view_reach_end(cumo_narray_view_t *nv, size_t unit)
             reach += max;
         }
     }
-    nv->reach_end = reach + unit;
+    nv->reach_end = (size_t)reach + unit;
     return nv->reach_end;
 }
 

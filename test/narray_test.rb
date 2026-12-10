@@ -3973,6 +3973,42 @@ class NArrayTest < Test::Unit::TestCase
     RUBY
   end
 
+  # Flattening a reversed axis stores indices that lie before the view's
+  # offset. Taken as unsigned they wrapped, and the check let the view through.
+  test "a flattened reversed view is refused when its base shrinks under it" do
+    assert_child_raises("this view was made when its base was larger and no longer fits in it", <<~RUBY)
+      b = Cumo::DFloat.new(2, 4).seq
+      w = b.reverse(0).flatten
+      b.marshal_load([1, [7], 0, ([0.0] * 7).pack("d*")])
+      w.sum
+    RUBY
+    assert_child_raises("this view was made when its base was larger and no longer fits in it", <<~RUBY)
+      b = Cumo::DFloat.new(2, 4).seq
+      w = b.reverse(0).flatten
+      b.marshal_load([1, [7], 0, ([0.0] * 7).pack("d*")])
+      w.fill(1.0)
+    RUBY
+    assert_child_raises("this view was made when its base was larger and no longer fits in it", <<~RUBY)
+      b = Cumo::Bit.new(2, 4).fill(1)
+      w = b.reverse(0).flatten
+      b.marshal_load([1, [7], 0, [0].pack("C")])
+      w.to_a
+    RUBY
+  end
+
+  test "a flattened reversed view still reads a base shrunk to what it reaches" do
+    b = Cumo::DFloat.new(2, 4).seq
+    w = b.reverse(0).flatten
+    b.marshal_load([1, [8], 0, (1..8).map(&:to_f).pack("d*")])
+    assert_equal [5.0, 6.0, 7.0, 8.0, 1.0, 2.0, 3.0, 4.0], w.to_a
+
+    # every index of this view lies before its offset
+    c = Cumo::DFloat.new(2, 10).seq
+    v = c.reverse(0).flatten[10..13]
+    c.marshal_load([1, [4], 0, [5.0, 6.0, 7.0, 8.0].pack("d*")])
+    assert_equal [5.0, 6.0, 7.0, 8.0], v.to_a
+  end
+
   # Cumo::Bit packs its elements, so its byte_size is smaller than the digits
   # holding them. The guard above must not take that for a lie.
   test "to_binary keeps the packed length for a bit array" do
