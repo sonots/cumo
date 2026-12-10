@@ -42,7 +42,7 @@ static void
 <% else %>
   @overload <%=name%>(axis:nil, keepdims:false)
 <% end %>
-    <%= axis_param(:reduce) %>
+    <%= axis_param(:arg) %>
     <%= keepdims_param %>
     @return [Cumo::Int32,Cumo::Int64,Integer] returns result indices, an Int64 if self has 2**32 or more elements, and 0 for a 0-dimensional self<% unless is_object %>. It is an Integer when the result is 0-dimensional under compatible mode<% end %>.
   @example

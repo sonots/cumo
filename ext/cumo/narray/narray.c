@@ -1906,6 +1906,11 @@ void cumo_na_index_reverse_kernel_launch(size_t *idx, size_t *idx1, uint64_t n);
 /*
   Returns a view that reverses the order of the elements along the given
   axes, or along every axis when none is given.
+  The axes take the forms the reductions take. An Integer counts from the last
+  when negative, and a Range or an arithmetic sequence names several. They can
+  be given as arguments, or as an Array with the axis keyword. Without axes,
+  the axes of self marked with :sum, as in a[:sum, true], are the ones reversed
+  if there are any.
 
   @overload reverse(*axes)
   @overload reverse(axis:)
