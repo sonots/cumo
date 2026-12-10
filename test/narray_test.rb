@@ -4022,6 +4022,13 @@ class NArrayTest < Test::Unit::TestCase
       b.marshal_load([1, [1], 0, [1.0].pack("d")])
       u.to_a
     RUBY
+    # an offset past SSIZE_MAX, which a signed cast turns negative
+    assert_child_raises("this view was made when its base was larger and no longer fits in it", <<~RUBY)
+      b = Cumo::DFloat.new(2, (1 << 61) - 1)
+      v = b[1, [1, 2]]
+      b.send(:initialize_copy, Cumo::DFloat[10.0, 20.0])
+      v.to_a
+    RUBY
     # a stride too large for its field
     assert_child_raises("this view was made when its base was larger and no longer fits in it", <<~RUBY)
       b = Cumo::Int8.new(2, 1 << 62)
@@ -4048,6 +4055,12 @@ class NArrayTest < Test::Unit::TestCase
     w = bits[0..1, true].reverse(0).flatten
     bits.marshal_load([1, [10], 0, [0xff, 0x03].pack("C*")])
     assert_equal [1] * 10, w.to_a
+
+    # an empty view keeps its offset, and reaches nothing
+    a = Cumo::DFloat.new(10).seq
+    e = a[5..7][[]]
+    a.marshal_load([1, [0], 0, ""])
+    assert_equal [], e.to_a
   end
 
   # Cumo::Bit packs its elements, so its byte_size is smaller than the digits

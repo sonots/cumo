@@ -906,6 +906,9 @@ cumo_na_view_reach_end(cumo_narray_view_t *nv, size_t unit)
         return nv->reach_end;
     }
 
+    if (nv->offset > (size_t)SSIZE_MAX) {
+        goto unbounded;
+    }
     lo = hi = (ssize_t)nv->offset;
     for (i=0; i < nv->base.ndim; i++) {
         size_t n = nv->base.shape[i];
@@ -918,7 +921,7 @@ cumo_na_view_reach_end(cumo_narray_view_t *nv, size_t unit)
             ssize_t stride = CUMO_SDX_GET_STRIDE(nv->stridx[i]);
             ssize_t span;
 
-            if (__builtin_mul_overflow((ssize_t)(n-1), stride, &span)) {
+            if (__builtin_mul_overflow(n - 1, stride, &span)) {
                 goto unbounded;
             }
             min_step = span < 0 ? span : 0;
@@ -932,6 +935,7 @@ cumo_na_view_reach_end(cumo_narray_view_t *nv, size_t unit)
             ssize_t *host = RB_ALLOCV_N(ssize_t, buf, n);
             size_t k;
 
+            cumo_na_index_wait_fill(nv);
             cumo_cuda_runtime_check_status(
                 cumo_cuda_runtime_memcpy_to_host(host, idx, sizeof(*host)*n));
             min_step = max_step = host[0];

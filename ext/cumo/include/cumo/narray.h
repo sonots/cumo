@@ -257,6 +257,7 @@ typedef struct {
     // offset and strides are in: bits for Cumo::Bit, bytes otherwise. Zero
     // until it has been worked out. What a view reaches never changes, so it
     // is worked out once, and it stays right even after the base has moved on.
+    // SIZE_MAX marks a view that no base can hold.
     size_t   reach_end;
     size_t index_sync_epoch;   // synchronizes counted when the index fills were
                                // issued; SIZE_MAX when that is not known
