@@ -4,6 +4,13 @@ require "erb"
 require_relative "erbln"
 
 class ErbPP
+  AXIS_LEADS = {
+    reduce: "The axes to reduce, all of them by default.",
+    arg: "The axes to search, all of them by default. Over more than one axis, each index counts the positions in those axes taken in row-major order as one sequence.",
+    count: "The axes to count over, all of them by default.",
+    accumulate: "The axes to accumulate along, all of them by default. Over more than one axis, the elements in those axes are taken in row-major order as one sequence, for each position on the other axes.",
+    sort: "The axes to sort along, all of them by default. Over more than one axis, the elements in those axes are sorted as one sequence, for each position on the other axes."
+  }.freeze
 
   def initialize(parent=nil, erb_base=nil, **opts, &block)
     @parent = parent
@@ -45,6 +52,18 @@ class ErbPP
   end
 
   alias desc description
+
+  def axis_param(use)
+    lead = AXIS_LEADS[use] || raise(ArgumentError, "no axis description for #{use.inspect}")
+    "@param [Integer, Range, Enumerator::ArithmeticSequence, Array] axis  #{lead} A negative axis counts from the last. " \
+      "An Array lists any of the other forms and is accepted only with the axis keyword. " \
+      "The other forms can also be given as positional arguments. " \
+      "Without axis, the axes of self marked with :sum, as in a[:sum, true], are used if there are any."
+  end
+
+  def keepdims_param
+    "@param [Boolean] keepdims  If true, each reduced axis stays in the result with length 1."
+  end
 
   alias method_missing_alias method_missing
 
