@@ -61,30 +61,10 @@ static void
     <% end %>
 }
 
+<% unless type_name == 'robject' %>
 static void
 <%=c_iter%>_int32(cumo_na_loop_t *const lp)
 {
-    <% if type_name == 'robject' %>
-    {
-        size_t  i;
-        char   *p1, *p2, *p3;
-        ssize_t s1, s2, s3;
-        dtype   x;
-        int32_t y;
-
-        CUMO_INIT_COUNTER(lp, i);
-        CUMO_INIT_PTR(lp, 0, p1, s1);
-        CUMO_INIT_PTR(lp, 1, p2, s2);
-        CUMO_INIT_PTR(lp, 2, p3, s3);
-        CUMO_SHOW_SYNCHRONIZE_FIXME_WARNING_ONCE("<%=name%>_int32", "<%=type_name%>");
-        for (; i--;) {
-            CUMO_GET_DATA_STRIDE(p1,s1,dtype,x);
-            CUMO_GET_DATA_STRIDE(p2,s2,int32_t,y);
-            x = m_pow_int(x,y);
-            CUMO_SET_DATA_STRIDE(p3,s3,dtype,x);
-        }
-    }
-    <% else %>
     {
         cumo_na_iarray_t a1 = cumo_na_make_iarray(&lp->args[0]);
         cumo_na_iarray_t a2 = cumo_na_make_iarray(&lp->args[1]);
@@ -97,8 +77,8 @@ static void
         <%=c_iter%>_check_negexp(negexp);
         //<% end %>
     }
-    <% end %>
 }
+<% end %>
 
 <% unless type_name == 'robject' %>
 // A Ruby numeric exponent rides in through opt_ptr instead of being cast to a
@@ -162,12 +142,11 @@ static VALUE
 <%=c_func%>_self(VALUE self, VALUE other)
 {
     cumo_ndfunc_arg_in_t ain[2] = {{cT,0},{cT,0}};
-    cumo_ndfunc_arg_in_t ain_i[2] = {{cT,0},{cumo_cInt32,0}};
     cumo_ndfunc_arg_out_t aout[1] = {{cT,0}};
     <% if type_name == 'robject' %>
     cumo_ndfunc_t ndf = { <%=c_iter%>, CUMO_STRIDE_LOOP, 2, 1, ain, aout };
-    cumo_ndfunc_t ndf_i = { <%=c_iter%>_int32, CUMO_STRIDE_LOOP, 2, 1, ain_i, aout };
     <% else %>
+    cumo_ndfunc_arg_in_t ain_i[2] = {{cT,0},{cumo_cInt32,0}};
     cumo_ndfunc_t ndf = { <%=c_iter%>, CUMO_STRIDE_LOOP|CUMO_NDF_INDEXER_LOOP|CUMO_NDF_ANY_ORDER, 2, 1, ain, aout };
     cumo_ndfunc_t ndf_i = { <%=c_iter%>_int32, CUMO_STRIDE_LOOP|CUMO_NDF_INDEXER_LOOP|CUMO_NDF_ANY_ORDER, 2, 1, ain_i, aout };
     <% end %>
@@ -222,12 +201,18 @@ static VALUE
         }
     }
     //<% end %>
+    <% if type_name == 'robject' %>
+    // Each element's ** takes the exponent as the Ruby object it converts to,
+    // whatever its width, so no Int32 path is needed here.
+    return cumo_na_ndloop(&ndf, 2, self, other);
+    <% else %>
     // fixme : use na.integer?
     if (FIXNUM_P(other) || rb_obj_is_kind_of(other,cumo_cInt32)) {
         return cumo_na_ndloop(&ndf_i, 2, self, other);
     } else {
         return cumo_na_ndloop(&ndf, 2, self, other);
     }
+    <% end %>
 }
 
 /*
