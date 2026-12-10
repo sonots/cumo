@@ -7660,6 +7660,7 @@ class NArrayTest < Test::Unit::TestCase
     assert_equal([8, 27], (a**Cumo::Int32[3, 3]).to_a)
     assert_equal([Rational(1, 2), Rational(1, 3)], (a**-1).to_a)
     assert_equal([1], (Cumo::RObject[1]**(2**31)).to_a)
+    assert_equal([4, 8], (2**Cumo::RObject[2, 3]).to_a)
   end
 
   test "a numeric operand compared against allocates only its result" do
