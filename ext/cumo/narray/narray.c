@@ -892,53 +892,72 @@ cumo_na_free_data_ptr(VALUE self, void *ptr, size_t byte_size)
 // A dimension addressed by an index list has to be read to be measured. Those
 // indices belong to the view, not to the base, so reading them late still
 // gives the right answer.
+//
+// A view that would also reach before the start of its base, or whose reach
+// does not fit, is given SIZE_MAX so that no base holds it. A valid view never
+// starts below 0, but a stride too large for its field wraps to a negative one.
 static size_t
 cumo_na_view_reach_end(cumo_narray_view_t *nv, size_t unit)
 {
     int i;
-    ssize_t reach;
+    ssize_t lo, hi;
 
     if (nv->reach_end != 0 || nv->base.size == 0) {
         return nv->reach_end;
     }
 
-    reach = (ssize_t)nv->offset;
+    lo = hi = (ssize_t)nv->offset;
     for (i=0; i < nv->base.ndim; i++) {
         size_t n = nv->base.shape[i];
+        ssize_t min_step, max_step;
 
         if (n == 0) {
             return 0;
         }
         if (CUMO_SDX_IS_STRIDE(nv->stridx[i])) {
             ssize_t stride = CUMO_SDX_GET_STRIDE(nv->stridx[i]);
-            // A negative stride puts the start at the far end, which the
-            // offset already accounts for, so only a positive one reaches on.
-            if (stride > 0) {
-                reach += (ssize_t)(n-1) * stride;
+            ssize_t span;
+
+            if (__builtin_mul_overflow((ssize_t)(n-1), stride, &span)) {
+                goto unbounded;
             }
+            min_step = span < 0 ? span : 0;
+            max_step = span > 0 ? span : 0;
         } else {
             // An index is a signed distance from the offset kept in a size_t:
             // flattening a reversed axis leaves some before it, and possibly
-            // all of them, so neither 0 nor an unsigned comparison bounds them.
+            // all of them.
             size_t *idx = CUMO_SDX_GET_INDEX(nv->stridx[i]);
-            VALUE buf = rb_str_tmp_new((long)(sizeof(size_t)*n));
-            ssize_t *host = (ssize_t*)RSTRING_PTR(buf);
-            ssize_t max;
+            VALUE buf;
+            ssize_t *host = RB_ALLOCV_N(ssize_t, buf, n);
             size_t k;
 
             cumo_cuda_runtime_check_status(
-                cumo_cuda_runtime_memcpy_to_host(host, idx, sizeof(size_t)*n));
-            max = host[0];
+                cumo_cuda_runtime_memcpy_to_host(host, idx, sizeof(*host)*n));
+            min_step = max_step = host[0];
             for (k=1; k<n; k++) {
-                if (host[k] > max) {
-                    max = host[k];
+                if (host[k] < min_step) {
+                    min_step = host[k];
+                }
+                if (host[k] > max_step) {
+                    max_step = host[k];
                 }
             }
-            RB_GC_GUARD(buf);
-            reach += max;
+            RB_ALLOCV_END(buf);
+        }
+        if (__builtin_add_overflow(lo, min_step, &lo) ||
+            __builtin_add_overflow(hi, max_step, &hi)) {
+            goto unbounded;
         }
     }
-    nv->reach_end = (size_t)reach + unit;
+    if (lo < 0 || (size_t)hi > SIZE_MAX - unit) {
+        goto unbounded;
+    }
+    nv->reach_end = (size_t)hi + unit;
+    return nv->reach_end;
+
+unbounded:
+    nv->reach_end = SIZE_MAX;
     return nv->reach_end;
 }
 

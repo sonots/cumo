@@ -3994,6 +3994,41 @@ class NArrayTest < Test::Unit::TestCase
       b.marshal_load([1, [7], 0, [0].pack("C")])
       w.to_a
     RUBY
+    # every index before the offset, one element short
+    assert_child_raises("this view was made when its base was larger and no longer fits in it", <<~RUBY)
+      c = Cumo::DFloat.new(2, 10).seq
+      v = c.reverse(0).flatten[10..13]
+      c.marshal_load([1, [3], 0, ([0.0] * 3).pack("d*")])
+      v.to_a
+    RUBY
+    # a bit view off a byte boundary, one bit short
+    assert_child_raises("this view was made when its base was larger and no longer fits in it", <<~RUBY)
+      b = Cumo::Bit.new(2, 5).fill(1)
+      w = b.reverse(0).flatten
+      b.marshal_load([1, [9], 0, [0, 0].pack("C*")])
+      w.to_a
+    RUBY
+    # an index list whose largest entry comes first
+    assert_child_raises("this view was made when its base was larger and no longer fits in it", <<~RUBY)
+      a = Cumo::DFloat.new(1024).seq
+      v = a[Cumo::Int32[1023, 0]]
+      a.marshal_load([1, [1023], 0, ([0.0] * 1023).pack("d*")])
+      v.to_a
+    RUBY
+    # a view that starts before its base
+    assert_child_raises("this view was made when its base was larger and no longer fits in it", <<~RUBY)
+      b = Cumo::DFloat.new(2, (1 << 60) - 1)
+      u = b[0..1, 0..1].flatten[2..2]
+      b.marshal_load([1, [1], 0, [1.0].pack("d")])
+      u.to_a
+    RUBY
+    # a stride too large for its field
+    assert_child_raises("this view was made when its base was larger and no longer fits in it", <<~RUBY)
+      b = Cumo::Int8.new(2, 1 << 62)
+      v = b[0..1, 0..0]
+      b.marshal_load([1, [1], 0, [1].pack("c")])
+      v.to_a
+    RUBY
   end
 
   test "a flattened reversed view still reads a base shrunk to what it reaches" do
@@ -4008,6 +4043,11 @@ class NArrayTest < Test::Unit::TestCase
     v = c.reverse(0).flatten[10..13]
     c.marshal_load([1, [4], 0, [5.0, 6.0, 7.0, 8.0].pack("d*")])
     assert_equal [5.0, 6.0, 7.0, 8.0], v.to_a
+
+    bits = Cumo::Bit.new(3, 5).fill(1)
+    w = bits[0..1, true].reverse(0).flatten
+    bits.marshal_load([1, [10], 0, [0xff, 0x03].pack("C*")])
+    assert_equal [1] * 10, w.to_a
   end
 
   # Cumo::Bit packs its elements, so its byte_size is smaller than the digits
