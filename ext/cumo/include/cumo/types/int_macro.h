@@ -16,7 +16,7 @@ static inline dtype m_floored_mod(dtype x, dtype y) {
 
 static inline dtype m_floored_div(dtype x, dtype y) {
     dtype q = x / y;
-    if (q * y != x && ((x < 0) != (y < 0))) {
+    if (((x < 0) != (y < 0)) && q * y != x) {
         q -= 1;
     }
     return q;
