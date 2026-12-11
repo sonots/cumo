@@ -17,8 +17,18 @@ __host__ __device__ static inline dtype m_floored_mod(dtype x, dtype y) {
     return r;
 }
 
+__host__ __device__ static inline dtype m_floored_div(dtype x, dtype y) {
+    dtype q = x / y;
+    if (((x < 0) != (y < 0)) && q * y != x) {
+        q -= 1;
+    }
+    return q;
+}
+
+#undef m_div
 #undef m_mod
 #undef m_divmod
+#define m_div(x,y) m_floored_div(x,y)
 #define m_mod(x,y) m_floored_mod(x,y)
 // The quotient is corrected rather than worked out from the remainder: x-b
 // overflows when x is near the low end of the type, and it costs a second

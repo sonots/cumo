@@ -2303,6 +2303,46 @@ class NArrayTest < Test::Unit::TestCase
     end
   end
 
+  test "division rounds the quotient down as Ruby does on every signed type" do
+    xs = [7, -7, 7, -7, 6, -6, 6, -6]
+    ys = [2, 2, -2, -2, 2, 2, -2, -2]
+    want = xs.zip(ys).map { |x, y| x / y }
+    [Cumo::Int8, Cumo::Int16, Cumo::Int32, Cumo::Int64].each do |dtype|
+      a = dtype[*xs]
+      b = dtype[*ys]
+      assert_equal(want, (a / b).to_a, "#{dtype} array by array")
+      assert_equal(want, a.divmod(b)[0].to_a, "#{dtype} divmod")
+      assert_equal(xs.map { |x| x / -2 }, (a / -2).to_a, "#{dtype} array by scalar")
+      assert_equal(ys.map { |y| -7 / y }, (-7 / b).to_a, "#{dtype} scalar by array")
+      c = a.dup
+      c.inplace / b
+      assert_equal(want, c.to_a, "#{dtype} inplace")
+      d = a.dup
+      d.inplace / -2
+      assert_equal(xs.map { |x| x / -2 }, d.to_a, "#{dtype} inplace by scalar")
+    end
+  end
+
+  # DATA_MIN / -1 is left out: Ruby's answer does not fit the type
+  test "division rounds the quotient down at the ends of a signed type" do
+    { Cumo::Int8 => 8, Cumo::Int16 => 16, Cumo::Int32 => 32, Cumo::Int64 => 64 }.each do |dtype, bits|
+      low = -(1 << (bits - 1))
+      high = (1 << (bits - 1)) - 1
+      pairs = [[low, 3], [low, -3], [low, 1], [low, high], [high, low], [low, low], [high, -1], [0, -1], [-1, 2], [1, -2]]
+      xs, ys = pairs.transpose
+      assert_equal(pairs.map { |x, y| x / y }, (dtype[*xs] / dtype[*ys]).to_a, dtype.to_s)
+    end
+  end
+
+  test "division rounds the quotient down with a transposed operand on either side" do
+    x = Cumo::Int32.new(64, 64).seq(-2048)
+    y = Cumo::Int32.cast(Array.new(64) { |i| Array.new(64) { |j| [-3, -2, -1, 1, 2, 3][(i + j) % 6] } })
+    [[x.transpose, y], [x, y.transpose]].each do |p, q|
+      want = p.to_a.flatten.zip(q.to_a.flatten).map { |s, t| s / t }
+      assert_equal(want, (p / q).to_a.flatten)
+    end
+  end
+
   # The quotient a float divmod answers is a whole number, which it only is
   # once it has been rounded: (x - r) / y lands beside one often enough that a
   # third of a percent of double pairs miss it.
