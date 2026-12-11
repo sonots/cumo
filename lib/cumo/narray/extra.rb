@@ -1623,8 +1623,9 @@ module Cumo
     #   divisor.
     # @param fweights [Cumo::NArray] (optional) 1-D array of integer frequency weights.
     # @param aweights [Cumo::NArray] (optional) 1-D array of observation vector weights.
-    # @return [Cumo::NArray, Numeric]  return covariance matrix. A 1-dimensional
-    #   self without y gives a Ruby number under compatible mode.
+    # @return [Cumo::NArray, Numeric]  return covariance matrix. Integer self and
+    #   y give a Cumo::DFloat. A 1-dimensional self without y gives a Ruby number
+    #   under compatible mode.
     #
     # @example
     #   x = Cumo::DFloat[4, 5, 6]
@@ -1654,6 +1655,9 @@ module Cumo
       else
         m = self
       end
+      # mean already promotes integer data. Promote it before weighting too, so
+      # that centring and scaling do not divide in integers.
+      m = m.class::UPCAST[Float].cast(m)
       w = nil
       if fweights
         fweights = NArray.cast(fweights) unless fweights.is_a?(NArray)
@@ -1682,7 +1686,9 @@ module Cumo
         fact = w.sum - ddof
       else
         w_sum = w.sum
-        fact = w_sum - ddof * (w * aweights).sum / w_sum
+        # integer weights would square and divide in integers
+        wf = w.class::UPCAST[Float].cast(w)
+        fact = w_sum - ddof * (wf * aweights).sum / w_sum
       end
       # numo's sum answers with a Ruby number, cumo's with a zero-dimensional
       # array, and every object is truthy.
