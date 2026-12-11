@@ -975,14 +975,21 @@ class NArrayExtraTest < CumoTestBase
     fw = Cumo::Int32[1, 4, 2, 1]
     aw = Cumo::Int32[2, 1, 3, 1]
     [{ fweights: fw }, { aweights: aw }, { fweights: fw, aweights: aw }].each do |weights|
-      want = xf.cov(**weights.transform_values { |v| Cumo::DFloat.cast(v) })
-      [xi, xf].each do |x|
-        c = x.cov(**weights)
-        label = "#{x.class} #{weights.keys}"
-        assert_equal(Cumo::DFloat, c.class, label)
-        assert_operator((want - c).abs.max.extract_cpu, :<, 1e-12, label)
+      [0, 1].each do |ddof|
+        want = xf.cov(ddof: ddof, **weights.transform_values { |v| Cumo::DFloat.cast(v) })
+        [xi, xf].each do |data|
+          c = data.cov(ddof: ddof, **weights)
+          label = "#{data.class} #{weights.keys} ddof: #{ddof}"
+          assert_equal(Cumo::DFloat, c.class, label)
+          assert_operator((want - c).abs.max.extract_cpu, :<, 1e-12, label)
+        end
       end
     end
+    assert_in_delta(53.fdiv(22), Cumo::DFloat[[1, 2, 4]].cov(aweights: Cumo::Int32[1, 2, 3]).to_a[0][0], 1e-12)
+    # squaring the weights in their own class would wrap them to zero
+    assert_in_delta(0.5, Cumo::DFloat[[0, 1]].cov(aweights: Cumo::UInt8[16, 16]).to_a[0][0], 1e-12)
+    # object weights keep their exact arithmetic
+    assert_equal([[Rational(1, 2)]], Cumo::RObject[[0r, 1r]].cov(aweights: Cumo::RObject[1r, 2r]).to_a)
 
     x = Cumo::SFloat[[3, -1, 2, 0]]
     c = x.cov(fweights: fw, aweights: aw)
