@@ -190,17 +190,17 @@ __host__ __device__ static inline dtype c_exp(dtype x) {
 
 __host__ __device__ static inline dtype c_exp2(dtype x) {
     dtype z;
-    rtype a = r_exp(CUMO_REAL(x)*M_LN2);
-    CUMO_REAL(z) = a*r_cos(CUMO_IMAG(x)*M_LN2);
-    CUMO_IMAG(z) = a*r_sin(CUMO_IMAG(x)*M_LN2);
+    rtype a = r_exp(CUMO_REAL(x)*(rtype)M_LN2);
+    CUMO_REAL(z) = a*r_cos(CUMO_IMAG(x)*(rtype)M_LN2);
+    CUMO_IMAG(z) = a*r_sin(CUMO_IMAG(x)*(rtype)M_LN2);
     return z;
 }
 
 __host__ __device__ static inline dtype c_exp10(dtype x) {
     dtype z;
-    rtype a = r_exp(CUMO_REAL(x)*M_LN10);
-    CUMO_REAL(z) = a*r_cos(CUMO_IMAG(x)*M_LN10);
-    CUMO_IMAG(z) = a*r_sin(CUMO_IMAG(x)*M_LN10);
+    rtype a = r_exp(CUMO_REAL(x)*(rtype)M_LN10);
+    CUMO_REAL(z) = a*r_cos(CUMO_IMAG(x)*(rtype)M_LN10);
+    CUMO_IMAG(z) = a*r_sin(CUMO_IMAG(x)*(rtype)M_LN10);
     return z;
 }
 
