@@ -800,7 +800,6 @@ class NArrayExtraTest < CumoTestBase
       b = dtype[1..6].reshape(2, 3)
       assert_equal(dtype[[9, 12, 15], [19, 26, 33], [29, 40, 51]], a.dot(b))
       assert_equal(dtype[[22, 28], [49, 64]], b.dot(a))
-      # a vector with stacked matrices keeps the stacking axis
       a = dtype[1..12].reshape(2, 2, 3)
       b = dtype[1..3]
       assert_equal([2, 2], a.dot(b).shape, dtype.name)
@@ -809,6 +808,12 @@ class NArrayExtraTest < CumoTestBase
       b = dtype[1..12].reshape(2, 2, 3)
       assert_equal([2, 3], a.dot(b).shape, dtype.name)
       assert_equal(dtype[[9, 12, 15], [27, 30, 33]], a.dot(b))
+      a = dtype[1..3]
+      b = dtype[1..6].reshape(1, 3, 2)
+      assert_equal([1, 2], a.dot(b).shape, dtype.name)
+      assert_equal(dtype[[22, 28]], a.dot(b))
+      assert_equal([1, 1, 2], a.dot(b.reshape(1, 1, 3, 2)).shape, dtype.name)
+      assert_equal([1, 2], b.transpose(0, 2, 1).dot(a).shape, dtype.name)
       # matrix.dot(matrix) with incorrect shape
       a = dtype[1..6].reshape(3, 2)
       b = dtype[1..9].reshape(3, 3)

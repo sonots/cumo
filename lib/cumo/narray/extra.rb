@@ -1450,14 +1450,15 @@ module Cumo
           when 1
             a.mulsum(b, axis:-1)
           else
-            c = a[:new, false].gemm(b)
-            c.reshape(*c.shape[0...-2], c.shape[-1])
+            # gemm takes the shape of whichever operand has more batches, so
+            # with a single batch it drops b's leading 1s along with the axis
+            # added here. Both shapes come from the operands instead.
+            a[:new, false].gemm(b).reshape(*b.shape[0...-2], b.shape[-1])
           end
         else
           case b.ndim
           when 1
-            c = a.gemm(b[false, :new])
-            c.reshape(*c.shape[0...-1])
+            a.gemm(b[false, :new]).reshape(*a.shape[0...-1])
           else
             a.gemm(b)
           end
