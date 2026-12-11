@@ -964,6 +964,33 @@ class NArrayExtraTest < CumoTestBase
     assert_equal(x.cov(aweights: aw), x.cov(aweights: [2, 0.5, 0.25]))
   end
 
+  def test_cov_integer_data_and_weights
+    x = Cumo::Int32[[1, -1, 0, 0], [-1, 1, 0, 0]]
+    c = x.cov(fweights: Cumo::Int32[1, 1, 1, 1])
+    assert_equal(Cumo::DFloat, c.class)
+    assert_equal([[2.fdiv(3), -2.fdiv(3)], [-2.fdiv(3), 2.fdiv(3)]], c.to_a)
+
+    xi = Cumo::Int32[[3, -1, 2, 0], [-2, 5, 8, 1]]
+    xf = Cumo::DFloat.cast(xi)
+    fw = Cumo::Int32[1, 4, 2, 1]
+    aw = Cumo::Int32[2, 1, 3, 1]
+    [{ fweights: fw }, { aweights: aw }, { fweights: fw, aweights: aw }].each do |weights|
+      want = xf.cov(**weights.transform_values { |v| Cumo::DFloat.cast(v) })
+      [xi, xf].each do |x|
+        c = x.cov(**weights)
+        label = "#{x.class} #{weights.keys}"
+        assert_equal(Cumo::DFloat, c.class, label)
+        assert_operator((want - c).abs.max.extract_cpu, :<, 1e-12, label)
+      end
+    end
+
+    x = Cumo::SFloat[[3, -1, 2, 0]]
+    c = x.cov(fweights: fw, aweights: aw)
+    assert_equal(Cumo::SFloat, c.class)
+    want = Cumo::DFloat.cast(x).cov(fweights: Cumo::DFloat.cast(fw), aweights: Cumo::DFloat.cast(aw))
+    assert_in_delta(want.to_a[0][0], c.to_a[0][0], 1e-5)
+  end
+
   def test_cov_invalid_argument
     x = Cumo::DFloat[[3, 1, 2], [2, 5, 8]]
     a = Cumo::DFloat.new(2, 2, 3).seq
