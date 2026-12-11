@@ -813,7 +813,9 @@ class NArrayExtraTest < CumoTestBase
       assert_equal([1, 2], a.dot(b).shape, dtype.name)
       assert_equal(dtype[[22, 28]], a.dot(b))
       assert_equal([1, 1, 2], a.dot(b.reshape(1, 1, 3, 2)).shape, dtype.name)
+      assert_equal(dtype[[[22, 28]]], a.dot(b.reshape(1, 1, 3, 2)))
       assert_equal([1, 2], b.transpose(0, 2, 1).dot(a).shape, dtype.name)
+      assert_equal(dtype[[22, 28]], b.transpose(0, 2, 1).dot(a))
       # matrix.dot(matrix) with incorrect shape
       a = dtype[1..6].reshape(3, 2)
       b = dtype[1..9].reshape(3, 3)
