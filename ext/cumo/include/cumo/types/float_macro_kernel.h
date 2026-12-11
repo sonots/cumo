@@ -113,7 +113,7 @@ __host__ __device__ static inline dtype m_floored_mod(dtype x, dtype y) {
 #define m_atanh(x)   atanh(x)
 #define m_atan2(x,y) atan2(x,y)
 #define m_hypot(x,y) hypot(x,y)
-#define m_sinc(x)    (sin(x)/(x))
+#define m_sinc(x)    cumo_sinc(x)
 
 #define m_erf(x)     erf(x)
 #define m_erfc(x)    erfc(x)
@@ -166,6 +166,11 @@ __host__ __device__ static inline dtype f_seq(dtype x, dtype y, double c)
 __host__ __device__ static inline dtype cumo_gelu(dtype x)
 {
     return (dtype)0.5 * x * ((dtype)1 + erf(x * (dtype)CUMO_M_SQRT1_2));
+}
+
+__host__ __device__ static inline dtype cumo_sinc(dtype x)
+{
+    return (x == 0) ? (dtype)1 : sin(x) / x;
 }
 
 // The approximation GPT-2 and the transformers after it were trained with.

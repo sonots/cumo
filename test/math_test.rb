@@ -394,18 +394,25 @@ class NArrayMathTest < CumoTestBase
   def test_acosh
     FLOAT_TYPES.each do |dtype|
       a = if complex_type?(dtype)
-            dtype[1 + 2i, 3 + 4i, 2 - 1i, 4 - 3i]
+            dtype[1 + 2i, 3 + 4i, 2 - 1i, 4 - 3i, -2 + 1i, -3 - 4i, -2, -1i]
           else
             dtype[1, 2, 3, 4]
           end
       b = Cumo::NMath.acosh(a)
-      expected = if complex_type?(dtype)
-                   dtype[zacosh(1 + 2i), zacosh(3 + 4i), zacosh(2 - 1i), zacosh(4 - 3i)]
-                 else
-                   dtype[Math.acosh(1), Math.acosh(2), Math.acosh(3), Math.acosh(4)]
-                 end
       assert_kind_of(dtype, b)
-      assert_close(expected, b)
+      if complex_type?(dtype)
+        # the principal value is the one cosh takes back whose real part is not
+        # negative and whose imaginary part lies in [-pi, pi] with the sign of
+        # the argument's, which checks it without the formula the code uses
+        assert_close(a, dtype[*b.to_a.map { |w| zcosh(w) }])
+        a.to_a.zip(b.to_a).each do |z, w|
+          assert_operator(w.real, :>=, 0, "acosh(#{z})")
+          assert_operator(w.imag.abs, :<=, Math::PI + 1e-6, "acosh(#{z})")
+          assert_equal(z.imag >= 0, w.imag >= 0, "acosh(#{z}) = #{w}")
+        end
+      else
+        assert_close(dtype[Math.acosh(1), Math.acosh(2), Math.acosh(3), Math.acosh(4)], b)
+      end
     end
   end
 
@@ -876,6 +883,8 @@ class NArrayMathTest < CumoTestBase
     # binary16 keeps 11 bits of significand and bfloat16 only 8, so neither
     # holds a result to 1e-6
     rtol ||= expected.is_a?(Cumo::BFloat) ? 1e-2 : expected.is_a?(Cumo::HFloat) ? 1e-3 : 1e-6
+    # max passes over a NaN, so a NaN where a number was expected would pass
+    assert_equal(expected.isnan.to_a, actual.isnan.to_a, "where NaN is")
     scale = [1.0, expected.abs.max.extract_cpu].max
     assert_operator((expected - actual).abs.max.extract_cpu, :<, rtol * scale)
   end
@@ -916,17 +925,11 @@ class NArrayMathTest < CumoTestBase
   end
 
   def zexp2(z)
-    exp_real = Math.exp(z.real * Math.log(2))
-    real_part = exp_real * Math.cos(z.imag)
-    imag_part = exp_real * Math.sin(z.imag)
-    real_part + (1i * imag_part)
+    2**z
   end
 
   def zexp10(z)
-    exp_real = Math.exp(z.real * Math.log(10))
-    real_part = exp_real * Math.cos(z.imag)
-    imag_part = exp_real * Math.sin(z.imag)
-    real_part + (1i * imag_part)
+    10**z
   end
 
   def zsin(z)
@@ -971,10 +974,6 @@ class NArrayMathTest < CumoTestBase
 
   def zasinh(z)
     zlog(z + zsqrt((z * z) + 1))
-  end
-
-  def zacosh(z)
-    zlog(z + zsqrt((z * z) - 1))
   end
 
   def zatanh(z)

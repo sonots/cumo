@@ -187,17 +187,19 @@ static inline dtype c_exp(dtype x) {
 
 static inline dtype c_exp2(dtype x) {
     dtype z;
-    rtype a = r_exp(CUMO_REAL(x)*M_LN2);
-    CUMO_REAL(z) = a*r_cos(CUMO_IMAG(x));
-    CUMO_IMAG(z) = a*r_sin(CUMO_IMAG(x));
+    rtype a = r_exp(CUMO_REAL(x)*(rtype)M_LN2);
+    rtype t = CUMO_IMAG(x)*(rtype)M_LN2;
+    CUMO_REAL(z) = a*r_cos(t);
+    CUMO_IMAG(z) = a*r_sin(t);
     return z;
 }
 
 static inline dtype c_exp10(dtype x) {
     dtype z;
-    rtype a = r_exp(CUMO_REAL(x)*M_LN10);
-    CUMO_REAL(z) = a*r_cos(CUMO_IMAG(x));
-    CUMO_IMAG(z) = a*r_sin(CUMO_IMAG(x));
+    rtype a = r_exp(CUMO_REAL(x)*(rtype)M_LN10);
+    rtype t = CUMO_IMAG(x)*(rtype)M_LN10;
+    CUMO_REAL(z) = a*r_cos(t);
+    CUMO_IMAG(z) = a*r_sin(t);
     return z;
 }
 
@@ -206,6 +208,13 @@ static inline dtype c_sin(dtype x) {
     CUMO_REAL(z) = r_sin(CUMO_REAL(x))*r_cosh(CUMO_IMAG(x));
     CUMO_IMAG(z) = r_cos(CUMO_REAL(x))*r_sinh(CUMO_IMAG(x));
     return z;
+}
+
+static inline dtype c_sinc(dtype x) {
+    if (c_is_zero(x)) {
+        return c_one();
+    }
+    return c_div(c_sin(x), x);
 }
 
 static inline dtype c_sinh(dtype x) {
@@ -308,14 +317,17 @@ static inline dtype c_acos(dtype x) {
 }
 
 static inline dtype c_acosh(dtype x) {
-    dtype z, y;
-    y = c_square(x);
-    CUMO_REAL(y) -= 1;
-    y = c_sqrt(y);
+    dtype y, w;
+    // sqrt(x+1)*sqrt(x-1) rather than sqrt(x*x-1): squaring x drops its sign,
+    // which took the branch with a negative real part wherever Re(x) < 0.
+    y = x;
+    CUMO_REAL(y) += 1;
+    w = x;
+    CUMO_REAL(w) -= 1;
+    y = c_mul(c_sqrt(y), c_sqrt(w));
     CUMO_REAL(y) += CUMO_REAL(x);
     CUMO_IMAG(y) += CUMO_IMAG(x);
-    z = c_log(y);
-    return z;
+    return c_log(y);
 }
 
 static inline dtype c_atan(dtype x) {
