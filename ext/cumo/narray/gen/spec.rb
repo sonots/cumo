@@ -332,7 +332,7 @@ div_desc =
   elsif is_unsigned
     "Returns the elementwise quotient of self and other. An integer zero in other raises ZeroDivisionError, and a float in other promotes the division to floating point."
   elsif is_int
-    "Returns the elementwise quotient of self and other. Two integers divide with the quotient truncated toward zero, so -7 divided by 2 is -3 where Ruby's Integer division answers -4. An integer zero in other raises ZeroDivisionError, and a float in other promotes the division to floating point."
+    "Returns the elementwise quotient of self and other. Two integers divide with the quotient rounded down as Ruby's Integer division does, so -7 divided by 2 is -4. An integer zero in other raises ZeroDivisionError, and a float in other promotes the division to floating point."
   elsif is_complex
     "Returns the elementwise quotient of self and other. A zero in other gives a NaN rather than raising."
   else
@@ -358,7 +358,7 @@ if !is_complex
     elsif is_unsigned
       "Returns the elementwise quotient and remainder of self divided by other. A zero in other raises ZeroDivisionError."
     elsif is_int
-      "Returns the elementwise quotient and remainder of self divided by other, as Ruby's divmod does: the quotient is rounded down and the remainder takes the sign of other. The quotient can differ from the one the division operator gives, which truncates toward zero instead. A zero in other raises ZeroDivisionError."
+      "Returns the elementwise quotient and remainder of self divided by other, as Ruby's divmod does: the quotient is rounded down and the remainder takes the sign of other. A zero in other raises ZeroDivisionError."
     else
       "Returns the elementwise quotient and remainder of self divided by other, as Ruby's divmod does: the quotient is rounded down and a nonzero remainder takes the sign of other. A zero in other gives two NaNs where Ruby raises."
     end

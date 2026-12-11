@@ -2303,6 +2303,35 @@ class NArrayTest < Test::Unit::TestCase
     end
   end
 
+  test "division rounds the quotient down as Ruby does on every signed type" do
+    xs = [7, -7, 7, -7, 6, -6, 6, -6]
+    ys = [2, 2, -2, -2, 2, 2, -2, -2]
+    want = xs.zip(ys).map { |x, y| x / y }
+    [Cumo::Int8, Cumo::Int16, Cumo::Int32, Cumo::Int64].each do |dtype|
+      a = dtype[*xs]
+      b = dtype[*ys]
+      assert_equal(want, (a / b).to_a, "#{dtype} array by array")
+      assert_equal(want, a.divmod(b)[0].to_a, "#{dtype} divmod")
+      assert_equal(xs.map { |x| x / -2 }, (a / -2).to_a, "#{dtype} array by scalar")
+      assert_equal(ys.map { |y| -7 / y }, (-7 / b).to_a, "#{dtype} scalar by array")
+      c = a.dup
+      c.inplace / b
+      assert_equal(want, c.to_a, "#{dtype} inplace")
+    end
+  end
+
+  test "division rounds the quotient down through every kernel" do
+    n = 1 << 16
+    a = Cumo::Int32.new(n).seq(-n / 2)
+    assert_equal((0...n).map { |i| (i - n / 2) / -3 }, (a / -3).to_a)
+
+    # a transposed operand is staged through a tile
+    x = Cumo::Int32.new(64, 64).seq(-2048).transpose
+    y = (Cumo::Int32.new(64, 64).seq % 5) - 7
+    want = x.to_a.flatten.zip(y.to_a.flatten).map { |p, q| p / q }
+    assert_equal(want, (x / y).to_a.flatten)
+  end
+
   # The quotient a float divmod answers is a whole number, which it only is
   # once it has been rounded: (x - r) / y lands beside one often enough that a
   # third of a percent of double pairs miss it.
