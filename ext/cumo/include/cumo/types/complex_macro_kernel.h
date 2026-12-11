@@ -124,7 +124,7 @@ __host__ __device__ static inline dtype c_from_dcomplex(cumo_dcomplex x) {
 #define m_acosh(x)   c_acosh(x)
 #define m_atanh(x)   c_atanh(x)
 #define m_hypot(x,y) c_hypot(x,y)
-#define m_sinc(x)    ((CUMO_REAL(x)==0 && CUMO_IMAG(x)==0) ? c_new(1,0) : c_div(c_sin(x),x))
+#define m_sinc(x)    c_sinc(x)
 
 #define m_sum_init 0
 #define m_mulsum_init 0

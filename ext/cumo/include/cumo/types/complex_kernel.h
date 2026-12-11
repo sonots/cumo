@@ -191,16 +191,18 @@ __host__ __device__ static inline dtype c_exp(dtype x) {
 __host__ __device__ static inline dtype c_exp2(dtype x) {
     dtype z;
     rtype a = r_exp(CUMO_REAL(x)*(rtype)M_LN2);
-    CUMO_REAL(z) = a*r_cos(CUMO_IMAG(x)*(rtype)M_LN2);
-    CUMO_IMAG(z) = a*r_sin(CUMO_IMAG(x)*(rtype)M_LN2);
+    rtype t = CUMO_IMAG(x)*(rtype)M_LN2;
+    CUMO_REAL(z) = a*r_cos(t);
+    CUMO_IMAG(z) = a*r_sin(t);
     return z;
 }
 
 __host__ __device__ static inline dtype c_exp10(dtype x) {
     dtype z;
     rtype a = r_exp(CUMO_REAL(x)*(rtype)M_LN10);
-    CUMO_REAL(z) = a*r_cos(CUMO_IMAG(x)*(rtype)M_LN10);
-    CUMO_IMAG(z) = a*r_sin(CUMO_IMAG(x)*(rtype)M_LN10);
+    rtype t = CUMO_IMAG(x)*(rtype)M_LN10;
+    CUMO_REAL(z) = a*r_cos(t);
+    CUMO_IMAG(z) = a*r_sin(t);
     return z;
 }
 
@@ -209,6 +211,13 @@ __host__ __device__ static inline dtype c_sin(dtype x) {
     CUMO_REAL(z) = r_sin(CUMO_REAL(x))*r_cosh(CUMO_IMAG(x));
     CUMO_IMAG(z) = r_cos(CUMO_REAL(x))*r_sinh(CUMO_IMAG(x));
     return z;
+}
+
+__host__ __device__ static inline dtype c_sinc(dtype x) {
+    if (c_is_zero(x)) {
+        return c_one();
+    }
+    return c_div(c_sin(x), x);
 }
 
 __host__ __device__ static inline dtype c_sinh(dtype x) {

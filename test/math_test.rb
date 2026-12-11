@@ -402,9 +402,14 @@ class NArrayMathTest < CumoTestBase
       assert_kind_of(dtype, b)
       if complex_type?(dtype)
         # the principal value is the one cosh takes back whose real part is not
-        # negative, which checks it without the formula the code computes it by
+        # negative and whose imaginary part lies in [-pi, pi] with the sign of
+        # the argument's, which checks it without the formula the code uses
         assert_close(a, dtype[*b.to_a.map { |w| zcosh(w) }])
-        assert_operator(b.real.min.extract_cpu, :>=, 0)
+        a.to_a.zip(b.to_a).each do |z, w|
+          assert_operator(w.real, :>=, 0, "acosh(#{z})")
+          assert_operator(w.imag.abs, :<=, Math::PI + 1e-6, "acosh(#{z})")
+          assert_equal(z.imag >= 0, w.imag >= 0, "acosh(#{z}) = #{w}")
+        end
       else
         assert_close(dtype[Math.acosh(1), Math.acosh(2), Math.acosh(3), Math.acosh(4)], b)
       end
