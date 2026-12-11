@@ -1450,12 +1450,14 @@ module Cumo
           when 1
             a.mulsum(b, axis:-1)
           else
-            a[:new, false].gemm(b).flatten
+            c = a[:new, false].gemm(b)
+            c.reshape(*c.shape[0...-2], c.shape[-1])
           end
         else
           case b.ndim
           when 1
-            a.gemm(b[false, :new]).flatten
+            c = a.gemm(b[false, :new])
+            c.reshape(*c.shape[0...-1])
           else
             a.gemm(b)
           end
