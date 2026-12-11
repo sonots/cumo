@@ -191,16 +191,16 @@ __host__ __device__ static inline dtype c_exp(dtype x) {
 __host__ __device__ static inline dtype c_exp2(dtype x) {
     dtype z;
     rtype a = r_exp(CUMO_REAL(x)*M_LN2);
-    CUMO_REAL(z) = a*r_cos(CUMO_IMAG(x));
-    CUMO_IMAG(z) = a*r_sin(CUMO_IMAG(x));
+    CUMO_REAL(z) = a*r_cos(CUMO_IMAG(x)*M_LN2);
+    CUMO_IMAG(z) = a*r_sin(CUMO_IMAG(x)*M_LN2);
     return z;
 }
 
 __host__ __device__ static inline dtype c_exp10(dtype x) {
     dtype z;
     rtype a = r_exp(CUMO_REAL(x)*M_LN10);
-    CUMO_REAL(z) = a*r_cos(CUMO_IMAG(x));
-    CUMO_IMAG(z) = a*r_sin(CUMO_IMAG(x));
+    CUMO_REAL(z) = a*r_cos(CUMO_IMAG(x)*M_LN10);
+    CUMO_IMAG(z) = a*r_sin(CUMO_IMAG(x)*M_LN10);
     return z;
 }
 
@@ -311,14 +311,17 @@ __host__ __device__ static inline dtype c_acos(dtype x) {
 }
 
 __host__ __device__ static inline dtype c_acosh(dtype x) {
-    dtype z, y;
-    y = c_square(x);
-    CUMO_REAL(y) -= 1;
-    y = c_sqrt(y);
+    dtype y, w;
+    // sqrt(x+1)*sqrt(x-1) rather than sqrt(x*x-1): squaring x drops its sign,
+    // which took the branch with a negative real part wherever Re(x) < 0.
+    y = x;
+    CUMO_REAL(y) += 1;
+    w = x;
+    CUMO_REAL(w) -= 1;
+    y = c_mul(c_sqrt(y), c_sqrt(w));
     CUMO_REAL(y) += CUMO_REAL(x);
     CUMO_IMAG(y) += CUMO_IMAG(x);
-    z = c_log(y);
-    return z;
+    return c_log(y);
 }
 
 __host__ __device__ static inline dtype c_atan(dtype x) {
