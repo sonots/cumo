@@ -4715,6 +4715,28 @@ class NArrayTest < Test::Unit::TestCase
     assert_equal(ones.size, a.count_true.to_i)
   end
 
+  test "bincount counts in UInt64 once a row holds more than 2**32 - 1 elements" do
+    # it chose the count width by the number of bins alone, so one bin that
+    # held every element of a long row wrapped around in UInt32
+    omit_unless_room(14)
+    a = Cumo::UInt8.zeros((2**32) + 1)
+    [[a[0...((2**32) - 1)], Cumo::UInt32, (2**32) - 1], [a, Cumo::UInt64, (2**32) + 1]].each do |x, klass, count|
+      r = x.bincount
+      assert_equal(klass, r.class, "#{x.size} elements")
+      assert_equal([count], r.to_a, "#{x.size} elements")
+    end
+
+    # the width follows a row, not the whole array
+    rows = a[0...(2**32)].reshape(2, 2**31).bincount
+    assert_equal(Cumo::UInt32, rows.class)
+    assert_equal([[2**31], [2**31]], rows.to_a)
+
+    # a signed class sizes the output from minmax instead of max
+    s = Cumo::Int8.zeros((2**32) + 1)
+    assert_equal(Cumo::UInt64, s.bincount.class)
+    assert_equal([(2**32) + 1], s.bincount.to_a)
+  end
+
   test "max_index and argmax switch to Int64 once a position no longer fits an Int32" do
     # they answered in Int32 up to 2**32 elements, where a position past 2**31
     # came back negative

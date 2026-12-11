@@ -137,8 +137,9 @@ static VALUE
     @param [Integer] minlength (keyword, optional) Minimum size along
       last axis for the output array. nil is not accepted.
     @return [Cumo::UInt32,Cumo::UInt64,Cumo::SFloat,Cumo::DFloat]
-      Returns Float NArray if weight array is supplied,
-      otherwise returns UInt32 or UInt64 depending on the size along last axis.
+      Returns Float NArray if weight array is supplied. Otherwise it returns
+      a UInt64 if the output or the last axis of self is longer than
+      2**32 - 1, and a UInt32 otherwise.
   @example
     Cumo::Int32[0..4].bincount
     # => Cumo::UInt32#shape=[5]
@@ -203,7 +204,13 @@ static VALUE
     }
 
     if (NIL_P(weight)) {
-        if (length > 4294967295ul) {
+        // A bin counts at most every element of its row, so a row longer
+        // than UINT32_MAX can overflow a UInt32 count even with one bin.
+        cumo_narray_t *na;
+        size_t row;
+        CumoGetNArray(self, na);
+        row = CUMO_NA_NDIM(na) > 0 ? CUMO_NA_SHAPE(na)[CUMO_NA_NDIM(na) - 1] : CUMO_NA_SIZE(na);
+        if (length > UINT32_MAX || row > UINT32_MAX) {
             return <%=c_func%>_64(self, length);
         } else {
             return <%=c_func%>_32(self, length);
