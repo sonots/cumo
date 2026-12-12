@@ -1,3 +1,24 @@
+# 0.18.0 (2026/12/12)
+
+Breaking changes:
+
+* Integer division on `Int8`, `Int16`, `Int32` and `Int64` rounds the quotient down, as Ruby's `Integer#/` does, where it truncated toward zero. `Cumo::Int64[-7] / 2` answers -4 where it answered -3, so `/` now agrees with `divmod` and `%`, which already followed Ruby. A quotient that is negative and not exact comes out one less than before. Numo truncates `/`, `%` and `divmod` alike. Code moved from Numo now gets a different quotient from `/` without an error, where only `%` and `divmod` differed before. Unsigned classes, floats and `RObject` are unchanged (PR #713)
+
+Fixes:
+
+* Fix `cov` dividing in integers when given integer weights. `Cumo::Int32[[0, 1]].cov(fweights: Cumo::Int32[1, 1])` answered 1 instead of 0.5. Integer `aweights` also made the correction to the divisor an integer division whatever the class of self, so `Cumo::DFloat[[1, 2, 4]].cov(aweights: Cumo::Int32[1, 2, 3])` answered 2.208 where numpy answers 2.409, and a narrow class such as `UInt8` wrapped when the weights were squared. Integer data is now computed in `DFloat`, as it already was without weights, and `cov` of a `Bit` array answers a `DFloat` where it raised `NoMethodError` (PR #714)
+* Fix `dot` flattening the result of a vector with stacked matrices on the classes that go through `gemm`. `Cumo::DFloat.new(2, 2, 3).dot(Cumo::DFloat[1, 2, 3])` had shape [4], where the integer classes and numpy give [2, 2] (PR #712)
+* Fix `Math.sinc` answering NaN at 0 on `DFloat`, `SFloat`, `DComplex` and `SComplex`. Fix complex `exp2` and `exp10` leaving ln 2 and ln 10 out of the phase, so `exp2(1i)` answered `Math::E ** 1i`. Fix complex `acosh` taking the branch with a negative real part wherever the real part of the argument is negative, so `acosh(-2)` gave -1.317+3.142i. On `SComplex`, `exp2` and `exp10` now compute in single precision throughout, so a large argument can come out a few ULP coarser than before (PR #711)
+* Fix `bincount` without weights wrapping a count past `2**32 - 1` around in `UInt32`. It picked `UInt32` or `UInt64` by the number of bins alone, so `Cumo::UInt8.zeros(2**32 + 1).bincount` gave `UInt32` [1]. It now counts in `UInt64` when the bins or the last axis of self are longer than `2**32 - 1` (PR #710)
+* Fix `Bit#where`, `where2`, `max_index`, `min_index`, `argmax`, `argmin` and `sort_index` answering negative positions on an array of more than `2**31` elements. They answered in `Int32` up to `2**32 - 1` elements, and now answer in `Int64` past `2**31` (PR #709)
+* Fix a view reading or writing past or before its base after `marshal_load` made the base smaller. A view flattened from one with a reversed axis, an offset or a stride too large for its field could pass the check. Using such a view now raises, as a view that reaches past the end of the base already did (PR #707)
+* Fix `**` on `RObject` crashing or answering wrong with an `Integer` exponent. `Cumo::RObject[2] ** 3` gave 2 and `Cumo::RObject[2] ** 8` crashed the process. Exponents past the `Int32` range work too (PR #706)
+
+Changes:
+
+* The API reference says what each method does, where many descriptions restated the method name, such as "Binary sub." for `-`. The descriptions come from running each method. Every reduction, cum and sort describes `axis` and `keepdims` the same way, 87 aliases that showed nowhere in the typed classes are listed, and the methods and constructors that had no summary have one (PR #705, PR #704, PR #703, PR #702, PR #701, PR #700, PR #699, PR #698, PR #697, PR #696)
+* The gem links its documentation to rubydoc.info again, since gemdocs.org leaves out every description written in C, which is almost all of Cumo's (PR #695)
+
 # 0.17.0 (2026/12/08)
 
 Breaking changes:
