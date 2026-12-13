@@ -244,7 +244,7 @@ gemm_expand_batch(VALUE x, const size_t *batch_shape, int batch_ndim)
     memcpy(shape, batch_shape, sizeof(size_t) * batch_ndim);
     shape[batch_ndim] = ROW_SIZE(nx);
     shape[batch_ndim + 1] = COL_SIZE(nx);
-    return rb_funcall(cumo_na_new(cT, batch_ndim + 2, shape), rb_intern("store"), 1, x);
+    return <%=find_tmpl("store").c_func%>(cumo_na_new(cT, batch_ndim + 2, shape), x);
 }
 
 static gemm_layout_t
@@ -443,6 +443,23 @@ static VALUE
     shape = ALLOCA_N(size_t, batch_ndim + 2);
     batch = gemm_broadcast_batch(na, nb, shape, batch_ndim);
 
+    // cuBLAS walks each operand with one stride, which reaches an operand
+    // holding a single matrix (stride 0) or as many as the result, and a
+    // shorter one would be read past its end.
+    a_batch = gemm_batch_count(na);
+    b_batch = gemm_batch_count(nb);
+    if (a_batch != 1 && a_batch != batch) {
+        a = gemm_expand_batch(a, shape, batch_ndim);
+    }
+    if (b_batch != 1 && b_batch != batch) {
+        b = gemm_expand_batch(b, shape, batch_ndim);
+    }
+
+    // na and nb still point into the operands replaced above, which nothing
+    // may hold any longer.
+    CumoGetNArray(a, na);
+    CumoGetNArray(b, nb);
+
     if (c == Qnil) { // c is not given.
         // cuBLAS reads c where beta is not zero, and the allocation below does
         // not fill it, so beta would scale whatever the memory pool left there.
@@ -480,18 +497,6 @@ static VALUE
         if (!is_c_contiguous(c)) {
             rb_raise(cumo_na_eShapeError, "c must be contiguous");
         }
-    }
-
-    // cuBLAS walks each operand with one stride, which reaches an operand
-    // holding a single matrix (stride 0) or as many as the result, and a
-    // shorter one would be read past its end.
-    a_batch = gemm_batch_count(na);
-    b_batch = gemm_batch_count(nb);
-    if (a_batch != 1 && a_batch != batch) {
-        a = gemm_expand_batch(a, shape, batch_ndim);
-    }
-    if (b_batch != 1 && b_batch != batch) {
-        b = gemm_expand_batch(b, shape, batch_ndim);
     }
 
     <%=c_iter%>(a, b, c, &g);
