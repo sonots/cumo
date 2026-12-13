@@ -1426,7 +1426,7 @@ module Cumo
     GEMM_TYPES = [BFloat, HFloat, SFloat, DFloat, SComplex, DComplex].freeze
     private_constant :GEMM_TYPES
 
-    # Returns the dot product of self and b. Two 1-dimensional arrays give their inner product. Otherwise it sums over the last axis of self and the second-to-last axis of b, or the only axis of a 1-dimensional b, as matrix multiplication does. A complex array is not conjugated.
+    # Returns the dot product of self and b. Two 1-dimensional arrays give their inner product. Otherwise it sums over the last axis of self and the second-to-last axis of b, or the only axis of a 1-dimensional b, as matrix multiplication does. Leading axes that stack matrices broadcast against each other. A complex array is not conjugated.
     # @param b [Cumo::NArray]
     # @return [Cumo::NArray, Numeric]  return dot product, a Ruby number under
     #   compatible mode where the result is 0-dimensional and not a product of
@@ -1450,8 +1450,6 @@ module Cumo
           when 1
             a.mulsum(b, axis:-1)
           else
-            # gemm takes its shape from the operand with more batches, which with
-            # one batch each drops b's leading 1s, so the shape comes from b.
             *batch, _, n = b.shape
             a[:new, false].gemm(b).reshape!(*batch, n)
           end
