@@ -205,6 +205,48 @@ gemm_batch_count(cumo_narray_t *na)
     return matrix_size == 0 ? 0 : gemm_int(CUMO_NA_SIZE(na) / matrix_size, "batch count");
 }
 
+// Broadcasts the batch dimensions of a and b against each other, aligned from
+// the last, and writes the result's batch dimensions into shape.
+static int
+gemm_broadcast_batch(cumo_narray_t *na, cumo_narray_t *nb, size_t *shape, int batch_ndim)
+{
+    int i;
+    int a_skip = batch_ndim - (CUMO_NA_NDIM(na) - 2);
+    int b_skip = batch_ndim - (CUMO_NA_NDIM(nb) - 2);
+    size_t count = 1;
+
+    for (i = 0; i < batch_ndim; i++) {
+        size_t da = i < a_skip ? 1 : CUMO_NA_SHAPE(na)[i - a_skip];
+        size_t db = i < b_skip ? 1 : CUMO_NA_SHAPE(nb)[i - b_skip];
+        if (da != db && da != 1 && db != 1) {
+            rb_raise(cumo_na_eShapeError, "batch dimensions of a and b do not broadcast: %"SZF"u against %"SZF"u",
+                    da, db);
+        }
+        shape[i] = da == 1 ? db : da;
+        // Every dimension is at least 1, since an empty operand is refused.
+        if (count > INT_MAX / shape[i]) {
+            rb_raise(rb_eRangeError, "batch count is too large for cuBLAS");
+        }
+        count *= shape[i];
+    }
+    return (int)count;
+}
+
+// Copies x out to the result's batch dimensions, for an operand whose matrices
+// repeat in a pattern that the one stride cuBLAS takes per operand cannot walk.
+static VALUE
+gemm_expand_batch(VALUE x, const size_t *batch_shape, int batch_ndim)
+{
+    cumo_narray_t *nx;
+    size_t *shape = ALLOCA_N(size_t, batch_ndim + 2);
+
+    CumoGetNArray(x, nx);
+    memcpy(shape, batch_shape, sizeof(size_t) * batch_ndim);
+    shape[batch_ndim] = ROW_SIZE(nx);
+    shape[batch_ndim + 1] = COL_SIZE(nx);
+    return rb_funcall(cumo_na_new(cT, batch_ndim + 2, shape), rb_intern("store"), 1, x);
+}
+
 static gemm_layout_t
 make_gemm_layout(VALUE a)
 {
@@ -317,7 +359,7 @@ static void
 
 /*
   Returns the matrix product of self and b over their last two axes, computed with cuBLAS.
-  Leading axes stack matrices. self and b have to hold the same number of them, or one of them a single matrix that every matrix of the other uses. A given c has to hold as many as the result.
+  Leading axes stack matrices, and broadcast against each other as the axes of an elementwise operation do, so the result's leading axes take their broadcast shape. A given c has to hold as many matrices as the result.
 <%
   # ext/numo/linalg/blas/gen/decl.rb
 
@@ -360,7 +402,8 @@ static VALUE
 {
     VALUE a=self, b, c=Qnil, alpha, beta;
     cumo_narray_t *na, *nb;
-    int a_batch, b_batch, batch;
+    int a_batch, b_batch, batch, batch_ndim;
+    size_t *shape;
 
     gemm_args_t g;
     VALUE kw_hash = Qnil;
@@ -396,20 +439,11 @@ static VALUE
     g.k = gemm_int(COL_SIZE(na), "column size of a");
     g.n = gemm_int(COL_SIZE(nb), "column size of b");
 
-    // The batch dimensions reach cuBLAS as one stride per operand, so both
-    // operands must hold the same number of matrices. An operand holding a
-    // single matrix is broadcast over the batch; anything else cannot be
-    // expressed with a single stride and would read past the shorter operand.
-    a_batch = gemm_batch_count(na);
-    b_batch = gemm_batch_count(nb);
-    if (a_batch != b_batch && a_batch != 1 && b_batch != 1) {
-        rb_raise(cumo_na_eShapeError,"batch count of a=%d must equal to batch count of b=%d",
-                a_batch, b_batch);
-    }
-    batch = a_batch > b_batch ? a_batch : b_batch;
+    batch_ndim = CUMO_NA_NDIM(na) > CUMO_NA_NDIM(nb) ? CUMO_NA_NDIM(na) - 2 : CUMO_NA_NDIM(nb) - 2;
+    shape = ALLOCA_N(size_t, batch_ndim + 2);
+    batch = gemm_broadcast_batch(na, nb, shape, batch_ndim);
 
     if (c == Qnil) { // c is not given.
-        cumo_narray_t *nbase = a_batch >= b_batch ? na : nb;
         // cuBLAS reads c where beta is not zero, and the allocation below does
         // not fill it, so beta would scale whatever the memory pool left there.
         if (!<%=beta_is_zero%>) {
@@ -418,12 +452,9 @@ static VALUE
         // A negative zero compares equal to zero but is another bit pattern, so
         // the scalar handed over is the plain one cuBLAS reads no c for.
         g.beta = <%=scalar_zero%>;
-        int ndim = CUMO_NA_NDIM(nbase);
-        size_t *shape = ALLOCA_N(size_t, ndim);
-        memcpy(shape, CUMO_NA_SHAPE(nbase), sizeof(size_t) * (ndim - 2)); // batch dimensions
-        shape[ndim - 2] = g.m; // ... x m x n
-        shape[ndim - 1] = g.n;
-        c = cumo_na_new(cT, ndim, shape);
+        shape[batch_ndim] = g.m; // ... x m x n
+        shape[batch_ndim + 1] = g.n;
+        c = cumo_na_new(cT, batch_ndim + 2, shape);
     } else {
         cumo_narray_t *nc;
         COPY_OR_CAST_TO(c, cT);
@@ -449,6 +480,18 @@ static VALUE
         if (!is_c_contiguous(c)) {
             rb_raise(cumo_na_eShapeError, "c must be contiguous");
         }
+    }
+
+    // cuBLAS walks each operand with one stride, which reaches an operand
+    // holding a single matrix (stride 0) or as many as the result, and a
+    // shorter one would be read past its end.
+    a_batch = gemm_batch_count(na);
+    b_batch = gemm_batch_count(nb);
+    if (a_batch != 1 && a_batch != batch) {
+        a = gemm_expand_batch(a, shape, batch_ndim);
+    }
+    if (b_batch != 1 && b_batch != batch) {
+        b = gemm_expand_batch(b, shape, batch_ndim);
     }
 
     <%=c_iter%>(a, b, c, &g);

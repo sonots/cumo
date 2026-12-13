@@ -1440,6 +1440,17 @@ class NArrayTest < Test::Unit::TestCase
         b = dtype[1..9].reshape(3, 3)
         assert_raise(Cumo::NArray::ShapeError) { a.dot(b) }
       end
+      test "matrix.dot(matrix) broadcasts the batch dimensions as mulsum does" do
+        [[[2, 3], [1, 3, 2]], [[1, 2, 3], [1, 1, 3, 2]], [[1, 1, 2, 3], [5, 3, 2]],
+         [[5, 2, 3], [1, 1, 3, 2]], [[2, 1, 2, 3], [1, 3, 3, 2]], [[3, 1, 2, 3], [1, 3, 3, 2]],
+         [[2, 4, 2, 3], [4, 3, 2]], [[4, 1, 2, 3], [4, 3, 2]]].each do |sa, sb|
+          a = dtype.cast(Cumo::Int32.new(*sa).seq % 4)
+          b = dtype.cast(Cumo::Int32.new(*sb).seq(1) % 3)
+          expected = a[false, :new].mulsum(b[false, :new, true, true], axis: -2)
+          assert_equal expected.shape, a.dot(b).shape, "#{sa} against #{sb}"
+          assert { a.dot(b) == expected }
+        end
+      end
     end
 
     if [Cumo::DComplex, Cumo::SComplex, Cumo::DFloat, Cumo::SFloat].include?(dtype)
@@ -1489,6 +1500,40 @@ class NArrayTest < Test::Unit::TestCase
           a = dtype.new(4, 2, 3).seq
           b = dtype.new(3, 3, 4).seq
           assert_raise(Cumo::NArray::ShapeError) { a.gemm(b) }
+        end
+        test "matrix.gemm(matrix) broadcasts the batch dimensions" do
+          [[[], [1]], [[1], [1, 1]], [[1, 1], [5]], [[5], [1, 1]], [[4], [4]],
+           [[4, 1], [4]], [[2, 4], [4]], [[3, 1], [1, 3]], [[2, 1], [1, 3]]].each do |sa, sb|
+            a = dtype.new(*sa, 2, 3).seq(1)
+            b = dtype.new(*sb, 3, 4).seq(2)
+            nd = [sa.size, sb.size].max
+            pa = [1] * (nd - sa.size) + sa
+            pb = [1] * (nd - sb.size) + sb
+            shape = pa.zip(pb).map(&:max)
+            c = a.gemm(b)
+            assert_equal shape + [2, 4], c.shape, "#{sa} against #{sb}"
+            shape.inject([[]]) { |acc, d| acc.product((0...d).to_a).map(&:flatten) }.each do |idx|
+              ia = idx.zip(pa).map { |i, d| d == 1 ? 0 : i }.last(sa.size)
+              ib = idx.zip(pb).map { |i, d| d == 1 ? 0 : i }.last(sb.size)
+              assert { c[*idx, true, true] == a[*ia, true, true].gemm(b[*ib, true, true]) }
+            end
+          end
+        end
+        test "matrix.gemm(matrix) copies out a view whose matrices repeat" do
+          a = dtype.new(2, 1, 2, 3).seq(1)
+          b = dtype.new(3, 4, 3).seq(2).transpose(0, 2, 1)
+          c = a.gemm(b)
+          assert { c.shape == [2, 3, 2, 4] }
+          2.times { |i| 3.times { |j| assert { c[i, j, true, true] == a[i, 0, true, true].gemm(b[j, true, true]) } } }
+          given = dtype.zeros(6, 2, 4)
+          a.gemm(b, given.inplace, beta: 1)
+          assert { given.reshape(2, 3, 2, 4) == c }
+        end
+        test "matrix.gemm(matrix) rejects batch dimensions that do not broadcast" do
+          a = dtype.new(2, 3, 2, 3).seq
+          b = dtype.new(6, 3, 4).seq
+          assert_raise(Cumo::NArray::ShapeError) { a.gemm(b) }
+          assert_raise(Cumo::NArray::ShapeError) { a.dot(b) }
         end
         test "matrix.gemm(matrix) rejects an empty operand" do
           assert_raise(Cumo::NArray::ShapeError) { dtype.new(2, 3).seq.gemm(dtype.new(3, 0)) }
