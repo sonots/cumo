@@ -635,17 +635,19 @@ cumo_cuda_cudnn_FindConvolutionBackwardFilterAlgorithm(
     return status;
 }
 
-// TODO(sonots): Support other than 4, 5 dimensional arrays by reshaping into 4-dimensional arrays as Chainer does.
+// x reaches cuDNN as N, C and the rest, and cuDNN normalizes over N alone
+// (PER_ACTIVATION) or over every axis but C (SPATIAL). Any other axis would be
+// normalized as one of these without a word, so it is refused.
 cudnnBatchNormMode_t
-cumo_cuda_cudnn_GetBatchNormMode(size_t ndim, int* axis) {
-    if (ndim == 1) {
-        return CUDNN_BATCHNORM_SPATIAL;
+cumo_cuda_cudnn_GetBatchNormMode(size_t x_ndim, size_t axis_ndim, int* axis) {
+    bool all_but_channel = x_ndim >= 2 && axis_ndim == x_ndim - 1 && axis[0] == 0;
+    for (size_t i = 1; all_but_channel && i < axis_ndim; ++i) {
+        all_but_channel = axis[i] == (int)(i + 1);
     }
-    if (ndim == 2) {
-        return CUDNN_BATCHNORM_SPATIAL;
+    if (x_ndim > 5) {
+        rb_raise(rb_eArgError, "batch normalization on cuDNN takes up to 5 dimensions, not %d", (int)x_ndim);
     }
-    if ((ndim == 3 && axis[0] == 0 && axis[1] == 2 && axis[2] == 3) ||
-        (ndim == 4 && axis[0] == 0 && axis[1] == 2 && axis[2] == 3 && axis[3] == 4)) {  // (1, channels, (1, )1, 1)
+    if (all_but_channel) {
         // CUDNN_BATCHNORM_SPATIAL_PERSISTENT is not worth taking. The overflow
         // check it asks for is cheap, but the mode is faster only where the
         // spatial extent is large, and slower on 32x256x14x14 backward.
@@ -656,7 +658,11 @@ cumo_cuda_cudnn_GetBatchNormMode(size_t ndim, int* axis) {
         // 9.0.0 besides.
         return CUDNN_BATCHNORM_SPATIAL;
     }
-    rb_raise(rb_eRuntimeError, "Invalid axis for BatchNorm using cuDNN. Expected 1, 3 or 4 dimensions.");
+    if (axis_ndim == 1 && axis[0] == 0) {
+        return CUDNN_BATCHNORM_PER_ACTIVATION;
+    }
+    rb_raise(rb_eArgError,
+             "batch normalization on cuDNN takes axis [0] or every axis but 1, as [0, 2, 3] for 4 dimensions");
 }
 
 cudnnStatus_t

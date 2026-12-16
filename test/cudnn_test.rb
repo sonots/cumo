@@ -335,6 +335,111 @@ class CUDNNTest < Test::Unit::TestCase
       end
     end
 
+    # cuDNN normalizes over the batch alone or over every axis but the channel,
+    # and handed the other mode it answers for the wrong groups without a word.
+    sub_test_case "batch_norm against the axes it normalizes over" do
+      setup do
+        @tol = { Cumo::HFloat => 2e-2, Cumo::BFloat => 1e-1, Cumo::SFloat => 1e-4, Cumo::DFloat => 1e-10 }[dtype]
+        @dtype = dtype
+        @param_type = param_type
+      end
+
+      # max skips NaN unless asked not to, and a NaN in the result is a failure
+      def assert_close(expected, actual, tol, message)
+        assert_equal(expected.size, actual.size, message)
+        diff = (expected - Cumo::DFloat.cast(actual).reshape(*expected.shape)).abs
+        assert_operator(Float(diff.max(nan: true)), :<=, tol, message)
+      end
+
+      def check(shape, axis)
+        Cumo::NArray.srand(shape.sum + axis.sum)
+        x = @dtype.cast(Cumo::DFloat.new(*shape).rand_norm)
+        gy = @dtype.cast(Cumo::DFloat.new(*shape).rand_norm)
+        pshape = shape.each_with_index.map { |d, i| axis.include?(i) ? 1 : d }
+        gamma = @param_type.cast(Cumo::DFloat.new(*pshape).rand + 0.5)
+        beta = @param_type.cast(Cumo::DFloat.new(*pshape).rand)
+
+        eps = 2e-5
+        xd = Cumo::DFloat.cast(x)
+        gd = Cumo::DFloat.cast(gamma)
+        bd = Cumo::DFloat.cast(beta)
+        count = xd.size / gd.size
+        mean = xd.mean(axis: axis, keepdims: true)
+        var = ((xd - mean)**2).mean(axis: axis, keepdims: true)
+        inv_std = 1 / Cumo::NMath.sqrt(var + eps)
+        xhat = (xd - mean) * inv_std
+        expected = (gd * xhat) + bd
+
+        saved_mean = @param_type.zeros(*pshape)
+        saved_inv_std = @param_type.zeros(*pshape)
+        running_mean = @param_type.zeros(*pshape)
+        running_var = @param_type.ones(*pshape)
+        y = x.batch_norm(gamma, beta, axis: axis, mean: saved_mean, inv_std: saved_inv_std,
+                                      running_mean: running_mean, running_var: running_var)
+        assert_equal(shape, y.shape)
+        assert_close(expected, y, @tol, "batch_norm #{shape} #{axis}")
+        assert_close(expected, x.batch_norm(gamma, beta), @tol, "batch_norm #{shape} default axis") if axis == [0]
+        assert_close(mean, saved_mean, @tol, "saved mean #{shape} #{axis}")
+        assert_close(inv_std, saved_inv_std, @tol * inv_std.max(nan: true).to_f, "saved inv_std #{shape} #{axis}")
+        assert_close(mean * 0.1, running_mean, @tol, "running_mean #{shape} #{axis}")
+        unbiased = var * count / (count - 1)
+        assert_close((unbiased * 0.1) + 0.9, running_var, @tol * 4, "running_var #{shape} #{axis}")
+
+        # statistics other than this batch's, so that fixed_batch_norm is seen to use them
+        other_mean = mean + 0.5
+        other_var = (var * 2) + 0.25
+        fixed = x.fixed_batch_norm(gamma, beta, @param_type.cast(other_mean), @param_type.cast(other_var), axis: axis)
+        assert_close((gd * (xd - other_mean) / Cumo::NMath.sqrt(other_var + eps)) + bd, fixed, @tol,
+                     "fixed_batch_norm #{shape} #{axis}")
+
+        gyd = Cumo::DFloat.cast(gy)
+        gbeta = gyd.sum(axis: axis, keepdims: true)
+        ggamma = (gyd * xhat).sum(axis: axis, keepdims: true)
+        gx = gd * inv_std * (gyd - ((gbeta + (xhat * ggamma)) / count))
+        recomputed = x.batch_norm_backward(gamma, gy, axis: axis)
+        from_saved = x.batch_norm_backward(gamma, gy, axis: axis, mean: saved_mean, inv_std: saved_inv_std)
+        [recomputed, from_saved].each do |got|
+          assert_equal(shape, got[0].shape)
+          assert_close(gx, got[0], @tol * 10, "gx #{shape} #{axis}")
+          assert_close(ggamma, got[1], @tol * 10, "ggamma #{shape} #{axis}")
+          assert_close(gbeta, got[2], @tol * 10, "gbeta #{shape} #{axis}")
+        end
+      end
+
+      test "over the batch alone #{dtype}" do
+        check([5, 3], [0])
+        check([4, 3, 6], [0])
+        check([3, 3, 4, 5], [0])
+        check([3, 3, 2, 3, 2], [0])
+      end
+
+      test "over every axis but the channel #{dtype}" do
+        check([4, 3, 6], [0, 2])
+        check([3, 3, 4, 5], [0, 2, 3])
+        check([3, 3, 2, 3, 2], [0, 2, 3, 4])
+      end
+
+      test "any other axis is refused #{dtype}" do
+        x = dtype.new(2, 3, 4, 5).seq
+        { [1] => 40, [0, 1] => 20, [0, 2] => 15, [0, 3] => 12 }.each do |axis, size|
+          assert_raise(ArgumentError, axis.inspect) { x.batch_norm(param_type.ones(size), param_type.zeros(size), axis: axis) }
+        end
+        assert_raise(ArgumentError) { x.batch_norm(param_type.ones(3), param_type.zeros(3), axis: [1]) }
+        assert_raise(ArgumentError) { x.batch_norm(param_type.ones(120), param_type.zeros(120), axis: []) }
+        assert_raise(ArgumentError) { dtype.new(5, 3).seq.batch_norm(param_type.ones(5), param_type.zeros(5), axis: [1]) }
+        assert_raise(ArgumentError) do
+          x.fixed_batch_norm(param_type.ones(40), param_type.zeros(40), param_type.zeros(40), param_type.ones(40), axis: [1])
+        end
+        assert_raise(ArgumentError) { x.batch_norm_backward(param_type.ones(40), dtype.ones(2, 3, 4, 5), axis: [1]) }
+        six = dtype.new(2, 2, 1, 1, 1, 1).seq
+        one = param_type.ones(2)
+        zero = param_type.zeros(2)
+        assert_raise(ArgumentError) { six.batch_norm(one, zero, axis: [0, 2, 3, 4, 5]) }
+        assert_raise(ArgumentError) { six.fixed_batch_norm(one, zero, zero, one, axis: [0, 2, 3, 4, 5]) }
+        assert_raise(ArgumentError) { six.batch_norm_backward(one, dtype.ones(2, 2, 1, 1, 1, 1), axis: [0, 2, 3, 4, 5]) }
+      end
+    end
+
     sub_test_case "batch_norm with an axis that folds the channel away" do
       setup do
         @x = dtype.new(8, 256).seq
@@ -372,15 +477,10 @@ class CUDNNTest < Test::Unit::TestCase
       end
     end
 
-    # The mode cuDNN is given comes from x's shape, not from the axis, so an
-    # axis that names nothing in x answers as though a different one had been
-    # given rather than failing. The sizes below are the ones that reach the
-    # kernel, so nothing else can raise first.
     # cuDNN derives the parameter descriptor from x, giving it x's own type
     # except for a sixteen-bit x, where it widens to float. What keeps the
-    # descriptor
-    # and the buffer behind it in step is that every parameter is held to
-    # exactly the class that descriptor carries.
+    # descriptor and the buffer behind it in step is that every parameter is
+    # held to exactly the class that descriptor carries.
     sub_test_case "a parameter of another dtype" do
       setup do
         @other = (param_type == Cumo::DFloat) ? Cumo::SFloat : Cumo::DFloat
@@ -420,6 +520,9 @@ class CUDNNTest < Test::Unit::TestCase
       end
     end
 
+    # An axis that names nothing in x is refused before anything is taken from
+    # it. The sizes below are the ones that reach the kernel, so nothing else
+    # can raise first.
     sub_test_case "an axis that does not name x's dimensions" do
       setup do
         @x = dtype.new(2, 4, 3, 3).seq(1)
@@ -879,10 +982,10 @@ class CUDNNTest < Test::Unit::TestCase
       x = sf.ones(2, 3, 4, 5)
       g = sf.ones(5)
       b = sf.zeros(5)
-      msg = /Invalid axis for BatchNorm/
-      assert_raise_message(msg) { x.batch_norm(g, b, axis: [0, 1, 2]) }
-      assert_raise_message(msg) { x.batch_norm_backward(g, sf.ones(2, 3, 4, 5), axis: [0, 1, 2]) }
-      assert_raise_message(msg) { x.fixed_batch_norm(g, b, sf.zeros(5), sf.ones(5), axis: [0, 1, 2]) }
+      msg = /takes axis \[0\] or every axis but 1/
+      assert_raise_with_message(ArgumentError, msg) { x.batch_norm(g, b, axis: [0, 1, 2]) }
+      assert_raise_with_message(ArgumentError, msg) { x.batch_norm_backward(g, sf.ones(2, 3, 4, 5), axis: [0, 1, 2]) }
+      assert_raise_with_message(ArgumentError, msg) { x.fixed_batch_norm(g, b, sf.zeros(5), sf.ones(5), axis: [0, 1, 2]) }
     end
   end
 

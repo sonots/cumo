@@ -15,17 +15,16 @@ static VALUE
   Batch normalization for inference, on cuDNN, with the given mean and var
   in place of those of the batch. It returns
   gamma * (self - mean) / sqrt(var + eps) + beta.
-  cuDNN normalizes each channel, the elements that share an index on axis 1,
-  over all the other axes. axis has to name those other axes, as [0] for
-  [N, C], [0, 2, 3] for [N, C, H, W] and [0, 2, 3, 4] for five dimensions.
-  gamma, beta and the statistics then have C elements in any shape, such as
-  [C] or [1, C, 1, 1]<% if param_class != class_name %>, and are Cumo::SFloat for Cumo::<%=class_name%><% end %>.
-  Another axis of one or two entries, such as the default [0] for four
-  dimensions, also normalizes per channel. gamma and the rest then have as
-  many elements as the axis leaves, and an axis that leaves fewer than C
-  raises ShapeError. Any other axis of three or more entries raises
-  RuntimeError. An axis out of order, repeated or out of range raises
-  ArgumentError.
+  axis names the axes to normalize over, and cuDNN supports two kinds. The
+  default [0] normalizes each element over the batch, so gamma, beta and the
+  statistics have as many elements as one sample, such as [1, C, H, W] for
+  [N, C, H, W]. Every axis but 1, as [0, 2, 3] for [N, C, H, W] and
+  [0, 2, 3, 4] for five dimensions, normalizes each channel, and they then
+  have C elements in any shape, such as [C] or [1, C, 1, 1]. For [N, C] the
+  two are the same, [0].<% if param_class != class_name %> They are Cumo::SFloat for Cumo::<%=class_name%>.<% end %>
+  Any other axis raises ArgumentError, or ShapeError where it leaves fewer
+  elements than C, and so does an axis out of order, repeated or out of
+  range, or self of more than five dimensions.
 
   @overload fixed_batch_norm(gamma, beta, mean, var, eps: 2e-5, axis: [0], y: nil)
     @param [Cumo::<%=param_class%>] gamma  The scale.
@@ -33,7 +32,7 @@ static VALUE
     @param [Cumo::<%=param_class%>] mean  The mean to normalize with, such as the running_mean of batch_norm.
     @param [Cumo::<%=param_class%>] var  The variance to normalize with, such as the running_var of batch_norm.
     @param [Float] eps  Added to the variance.
-    @param [Array<Integer>] axis  The axes other than the channel axis.
+    @param [Array<Integer>] axis  The axes to normalize over.
     @param [Cumo::<%=class_name%>] y  A contiguous array of the shape of self to write the result into and return.
     @return [Cumo::<%=class_name%>]
 */
@@ -99,6 +98,8 @@ static VALUE
 
         param_size = cumo_cuda_cudnn_GetTotalSize(&reduced_shape);
         cumo_cuda_cudnn_check_reduced_size(param_size, x_ndim, x_shape);
+        // before the parameters are held to the size this axis gives them
+        mode = cumo_cuda_cudnn_GetBatchNormMode(x_ndim, axis_ndim, int_axis);
 
         CumoGetNArray(gamma, ngamma);
         CumoGetNArray(beta, nbeta);
@@ -138,7 +139,6 @@ static VALUE
     cumo_na_arg_ready(var_cont, CUMO_NA_ARG_READ);
     cumo_na_arg_ready(y, CUMO_NA_ARG_WRITE);
 
-    mode = cumo_cuda_cudnn_GetBatchNormMode(axis_ndim, int_axis);
     handle = cumo_cuda_cudnn_handle();
 
     // Then the pointers, with no Ruby left to run. cuDNN sizes every parameter
