@@ -879,6 +879,35 @@ class NArrayExtraTest < CumoTestBase
     end
   end
 
+  def test_percentile_of_integers_further_apart_than_their_type_holds
+    [
+      [Cumo::Int8, -128, 127],
+      [Cumo::Int16, -20_000, 20_000],
+      [Cumo::Int32, -2**31, 2**31 - 1],
+      [Cumo::Int64, -2**63, 2**63 - 1],
+      [Cumo::Int64, 2**53 - 3, 2**53 + 1],
+      [Cumo::UInt8, 0, 255]
+    ].each do |dtype, low, high|
+      a = dtype[low, high]
+      [25, 50, 75].each do |q|
+        # what Ruby's Integer and Float arithmetic answers
+        expected = low + (q / 100.0 * (high - low))
+        assert_equal(expected, Float(a.percentile(q)), "#{dtype.name} at #{q}")
+      end
+      b = dtype[[low, 5], [high, 7]]
+      by_axis = b.percentile(50, axis: 0)
+      assert_instance_of(Cumo::DFloat, by_axis)
+      assert_equal([low + (0.5 * (high - low)), 6.0], by_axis.to_a, dtype.name)
+      assert_instance_of(Cumo::DFloat, b.percentile(0, axis: 0))
+      assert_instance_of(dtype, b.percentile(100, axis: 0))
+    end
+
+    subclass = Class.new(Cumo::Int16)
+    a = subclass.new(2).store([-20_000, 20_000])
+    assert_instance_of(subclass, a.sort)
+    assert_equal(0.0, Float(a.percentile(50)))
+  end
+
   def test_kron
     TYPES.each do |dtype|
       a = dtype[1, 10, 100]
