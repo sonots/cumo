@@ -879,6 +879,22 @@ class NArrayExtraTest < CumoTestBase
     end
   end
 
+  def test_percentile_of_integers_further_apart_than_their_type_holds
+    [
+      [Cumo::Int8, -128, 127, -0.5],
+      [Cumo::Int16, -20_000, 20_000, 0.0],
+      [Cumo::Int32, -2**31, 2**31 - 1, -0.5],
+      [Cumo::Int64, -2**62, 2**62, 0.0],
+      [Cumo::UInt8, 0, 255, 127.5]
+    ].each do |dtype, low, high, mid|
+      a = dtype[low, high]
+      assert_equal(Cumo::DFloat, a.percentile(50).class, dtype.name)
+      assert_equal(mid, Float(a.percentile(50)), dtype.name)
+      assert_equal(low + (high - low) / 4.0, Float(a.percentile(25)), dtype.name)
+      assert_equal(Cumo::DFloat[mid, 6], dtype[[low, 5], [high, 7]].percentile(50, axis: 0), dtype.name)
+    end
+  end
+
   def test_kron
     TYPES.each do |dtype|
       a = dtype[1, 10, 100]

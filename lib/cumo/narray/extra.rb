@@ -1573,7 +1573,16 @@ module Cumo
       else
         refs_upper = refs.dup
         refs_upper[axis] = i + 1
-        sorted[*refs] + r * (sorted[*refs_upper] - sorted[*refs])
+        lower = sorted[*refs]
+        upper = sorted[*refs_upper]
+        # Two integers can lie further apart than their type holds, so take the
+        # difference in the float type the result comes out in.
+        if lower.is_a?(NArray)
+          t = lower.class::UPCAST[Float]
+          lower = t.cast(lower)
+          upper = t.cast(upper)
+        end
+        lower + r * (upper - lower)
       end
     end
 
