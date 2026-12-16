@@ -52,7 +52,7 @@ cumo_cuda_cudnn_check_output(VALUE out, VALUE type, size_t ndim, size_t *shape)
 
 // cuDNN derives the batch-norm parameter descriptor from x and the mode, so it
 // reaches at least x's channel count in gamma, beta and the rest. An axis that
-// folds the channel away leaves fewer, and cuDNN has no way to know.
+// folds the channel away can leave fewer, and cuDNN has no way to know.
 static inline void
 cumo_cuda_cudnn_check_reduced_size(size_t reduced_total_size, size_t x_ndim, size_t *x_shape)
 {

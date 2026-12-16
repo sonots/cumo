@@ -98,6 +98,8 @@ static VALUE
 
         param_size = cumo_cuda_cudnn_GetTotalSize(&reduced_shape);
         cumo_cuda_cudnn_check_reduced_size(param_size, x_ndim, x_shape);
+        // before the parameters are held to the size this axis gives them
+        mode = cumo_cuda_cudnn_GetBatchNormMode(x_ndim, axis_ndim, int_axis);
 
         CumoGetNArray(gamma, ngamma);
         CumoGetNArray(beta, nbeta);
@@ -137,7 +139,6 @@ static VALUE
     cumo_na_arg_ready(var_cont, CUMO_NA_ARG_READ);
     cumo_na_arg_ready(y, CUMO_NA_ARG_WRITE);
 
-    mode = cumo_cuda_cudnn_GetBatchNormMode(x_ndim, axis_ndim, int_axis);
     handle = cumo_cuda_cudnn_handle();
 
     // Then the pointers, with no Ruby left to run. cuDNN sizes every parameter
