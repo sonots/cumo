@@ -50,11 +50,9 @@ cumo_cuda_cudnn_check_output(VALUE out, VALUE type, size_t ndim, size_t *shape)
     }
 }
 
-// cuDNN derives the batch-norm parameter descriptor from x with a SPATIAL mode,
-// so it reaches x's channel count in gamma, beta and the rest however the axis
-// reduced them. Normally the reduced size is the larger of the two and only
-// part of each buffer is used, but an axis that folds the channel away makes it
-// smaller, and cuDNN has no way to know.
+// cuDNN derives the batch-norm parameter descriptor from x and the mode, so it
+// reaches at least x's channel count in gamma, beta and the rest. An axis that
+// folds the channel away leaves fewer, and cuDNN has no way to know.
 static inline void
 cumo_cuda_cudnn_check_reduced_size(size_t reduced_total_size, size_t x_ndim, size_t *x_shape)
 {
@@ -170,10 +168,9 @@ cumo_cuda_cudnn_get_int_axis(int* int_axis, VALUE axis)
     return axis_ndim;
 }
 
-// The axis names dimensions of x, and the batch normalization mode is picked
-// from it. One outside x, repeated, or out of order names neither: the mode
-// comes out the same either way, so the call goes through and answers as
-// though a different axis had been given.
+// The axis names dimensions of x, and the parameter sizes and the batch
+// normalization mode are taken from it. One outside x, repeated, or out of
+// order names no dimensions, so it is refused before either is taken.
 static inline void
 cumo_cuda_cudnn_check_axis(size_t axis_ndim, int* int_axis, size_t x_ndim)
 {
@@ -300,7 +297,7 @@ cumo_cuda_cudnn_FindConvolutionBackwardFilterAlgorithm(
         cudnnDataType_t cudnn_dtype);
 
 cudnnBatchNormMode_t
-cumo_cuda_cudnn_GetBatchNormMode(size_t ndim, int* int_axis);
+cumo_cuda_cudnn_GetBatchNormMode(size_t x_ndim, size_t axis_ndim, int* int_axis);
 
 cudnnStatus_t
 cumo_cuda_cudnn_CreateBNTensorDescriptor(

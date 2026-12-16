@@ -165,7 +165,7 @@ static VALUE
     cumo_na_arg_ready(ggamma, CUMO_NA_ARG_WRITE);
     cumo_na_arg_ready(gbeta, CUMO_NA_ARG_WRITE);
 
-    mode = cumo_cuda_cudnn_GetBatchNormMode(axis_ndim, int_axis);
+    mode = cumo_cuda_cudnn_GetBatchNormMode(x_ndim, axis_ndim, int_axis);
     handle = cumo_cuda_cudnn_handle();
 
     // Then the pointers, with no Ruby left to run. cuDNN sizes every parameter
