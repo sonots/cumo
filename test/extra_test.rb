@@ -881,17 +881,25 @@ class NArrayExtraTest < CumoTestBase
 
   def test_percentile_of_integers_further_apart_than_their_type_holds
     [
-      [Cumo::Int8, -128, 127, -0.5],
-      [Cumo::Int16, -20_000, 20_000, 0.0],
-      [Cumo::Int32, -2**31, 2**31 - 1, -0.5],
-      [Cumo::Int64, -2**62, 2**62, 0.0],
-      [Cumo::UInt8, 0, 255, 127.5]
-    ].each do |dtype, low, high, mid|
+      [Cumo::Int8, -128, 127],
+      [Cumo::Int16, -20_000, 20_000],
+      [Cumo::Int32, -2**31, 2**31 - 1],
+      [Cumo::Int64, -2**63, 2**63 - 1],
+      [Cumo::Int64, 2**53 - 3, 2**53 + 1],
+      [Cumo::UInt8, 0, 255]
+    ].each do |dtype, low, high|
       a = dtype[low, high]
-      assert_equal(Cumo::DFloat, a.percentile(50).class, dtype.name)
-      assert_equal(mid, Float(a.percentile(50)), dtype.name)
-      assert_equal(low + (high - low) / 4.0, Float(a.percentile(25)), dtype.name)
-      assert_equal(Cumo::DFloat[mid, 6], dtype[[low, 5], [high, 7]].percentile(50, axis: 0), dtype.name)
+      [25, 50, 75].each do |q|
+        # what Ruby's Integer and Float arithmetic answers
+        expected = low + (q / 100.0 * (high - low))
+        assert_equal(expected, Float(a.percentile(q)), "#{dtype.name} at #{q}")
+      end
+      b = dtype[[low, 5], [high, 7]]
+      by_axis = b.percentile(50, axis: 0)
+      assert_instance_of(Cumo::DFloat, by_axis)
+      assert_equal([low + (0.5 * (high - low)), 6.0], by_axis.to_a, dtype.name)
+      assert_instance_of(Cumo::DFloat, b.percentile(0, axis: 0))
+      assert_instance_of(dtype, b.percentile(100, axis: 0))
     end
   end
 

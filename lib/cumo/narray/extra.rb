@@ -1544,6 +1544,10 @@ module Cumo
       end
     end
 
+    # The unsigned type of the same width as each signed integer type.
+    UNSIGNED_TYPES = { Int8 => UInt8, Int16 => UInt16, Int32 => UInt32, Int64 => UInt64 }.freeze
+    private_constant :UNSIGNED_TYPES
+
     # Returns the q-th percentile of the elements, along axis if one is given, interpolated linearly between the two nearest elements.
     #
     # @param q [Integer, Float] from 0 to 100
@@ -1575,14 +1579,13 @@ module Cumo
         refs_upper[axis] = i + 1
         lower = sorted[*refs]
         upper = sorted[*refs_upper]
-        # Two integers can lie further apart than their type holds, so take the
-        # difference in the float type the result comes out in.
-        if lower.is_a?(NArray)
-          t = lower.class::UPCAST[Float]
-          lower = t.cast(lower)
-          upper = t.cast(upper)
+        # Two signed integers can lie further apart than their type holds, while
+        # the unsigned type of the same width holds the difference of any two.
+        if (unsigned = UNSIGNED_TYPES[lower.class])
+          lower + r * (unsigned.cast(upper) - unsigned.cast(lower))
+        else
+          lower + r * (upper - lower)
         end
-        lower + r * (upper - lower)
       end
     end
 
