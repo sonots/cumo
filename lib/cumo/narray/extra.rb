@@ -1581,7 +1581,7 @@ module Cumo
         upper = sorted[*refs_upper]
         # Two signed integers can lie further apart than their type holds, while
         # the unsigned type of the same width holds the difference of any two.
-        if (unsigned = UNSIGNED_TYPES[lower.class])
+        if (unsigned = UNSIGNED_TYPES[lower.class.ancestors.find { |k| UNSIGNED_TYPES.key?(k) }])
           lower + r * (unsigned.cast(upper) - unsigned.cast(lower))
         else
           lower + r * (upper - lower)

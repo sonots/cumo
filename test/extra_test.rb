@@ -901,6 +901,11 @@ class NArrayExtraTest < CumoTestBase
       assert_instance_of(Cumo::DFloat, b.percentile(0, axis: 0))
       assert_instance_of(dtype, b.percentile(100, axis: 0))
     end
+
+    subclass = Class.new(Cumo::Int16)
+    a = subclass.new(2).store([-20_000, 20_000])
+    assert_instance_of(subclass, a.sort)
+    assert_equal(0.0, Float(a.percentile(50)))
   end
 
   def test_kron
