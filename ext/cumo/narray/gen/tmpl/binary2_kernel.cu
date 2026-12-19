@@ -19,8 +19,15 @@ __global__ void <%="cumo_#{c_iter}_kernel_dim#{idim}"%>(cumo_na_iarray_t a1, cum
         char* p2 = cumo_na_iarray_at_dim<%=idim%>(&a2, &indexer);
         char* p3 = cumo_na_iarray_at_dim<%=idim%>(&a3, &indexer);
         char* p4 = cumo_na_iarray_at_dim<%=idim%>(&a4, &indexer);
-        cumo_check_intdivzero(*(dtype*)(p2));
-        m_<%=name%>(*(dtype*)(p1),*(dtype*)(p2),*(dtype*)(p3),*(dtype*)(p4));
+        // An operand that is inplace, or was converted for this call, lends its
+        // buffer to the first output, so both are read before that is written.
+        dtype x = *(dtype*)(p1);
+        dtype y = *(dtype*)(p2);
+        dtype a, b;
+        cumo_check_intdivzero(y);
+        m_<%=name%>(x,y,a,b);
+        *(dtype*)(p3) = a;
+        *(dtype*)(p4) = b;
     }
 }
 <% end %>
