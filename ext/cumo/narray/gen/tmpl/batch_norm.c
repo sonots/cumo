@@ -64,12 +64,12 @@ static VALUE
     cumo_narray_t *nx;
     size_t x_ndim;
 
-    VALUE x_cont, gamma_cont, beta_cont;
+    VALUE x_cont, gamma_cont, beta_cont, y_cont;
     size_t x_shape[CUMO_NA_MAX_DIMENSION];
     size_t param_size;
     cudnnTensorDescriptor_t x_desc = 0;
     cudnnTensorDescriptor_t bn_desc = 0;
-    char *x_cont_ptr, *gamma_cont_ptr, *beta_cont_ptr, *y_ptr;
+    char *x_cont_ptr, *gamma_cont_ptr, *beta_cont_ptr, *y_ptr, *y_cont_ptr;
 
     cudnnBatchNormMode_t mode;
 
@@ -172,13 +172,15 @@ static VALUE
     } else {
         cumo_cuda_cudnn_check_output(y, cT, x_ndim, x_shape);
     }
+    y_cont = cumo_cuda_cudnn_misaligned(y) ? cumo_na_new(cT, x_ndim, x_shape) : y;
     {
-        VALUE outs[] = {y, running_mean, running_var, mean, inv_std};
-        x_cont = cumo_cuda_cudnn_keep_apart_or_in_place(x_cont, y);
+        VALUE outs[] = {y_cont, running_mean, running_var, mean, inv_std};
+        x_cont = cumo_cuda_cudnn_keep_apart_or_in_place(x_cont, y_cont);
         x_cont = cumo_cuda_cudnn_keep_apart(x_cont, outs + 1, 4);
         gamma_cont = cumo_cuda_cudnn_keep_apart(gamma_cont, outs, 5);
         beta_cont = cumo_cuda_cudnn_keep_apart(beta_cont, outs, 5);
     }
+    if (cumo_cuda_cudnn_misaligned(x_cont)) { x_cont = cumo_na_copy(x_cont); }
 
     // Every argument is given its buffer first: that runs allocate, which is
     // Ruby, and Ruby is free to take the buffer of another argument.
@@ -186,6 +188,7 @@ static VALUE
     cumo_na_arg_ready(gamma_cont, CUMO_NA_ARG_READ);
     cumo_na_arg_ready(beta_cont, CUMO_NA_ARG_READ);
     cumo_na_arg_ready(y, CUMO_NA_ARG_WRITE);
+    cumo_na_arg_ready(y_cont, CUMO_NA_ARG_WRITE);
     // cuDNN mixes the running statistics with what they already hold, so an
     // unallocated one is refused rather than given a block of the pool to
     // blend in.
@@ -203,6 +206,7 @@ static VALUE
     gamma_cont_ptr = cumo_na_arg_pointer(gamma_cont, CUMO_NA_ARG_READ, "gamma", param_size);
     beta_cont_ptr = cumo_na_arg_pointer(beta_cont, CUMO_NA_ARG_READ, "beta", param_size);
     y_ptr = cumo_na_arg_pointer_for_shape(y, CUMO_NA_ARG_WRITE, "y", x_ndim, x_shape);
+    y_cont_ptr = cumo_na_arg_pointer_for_shape(y_cont, CUMO_NA_ARG_WRITE, "y", x_ndim, x_shape);
     if (running_mean != Qnil) {
         running_mean_ptr = cumo_na_arg_pointer(running_mean, CUMO_NA_ARG_READ_WRITE, "running_mean", param_size);
     }
@@ -233,7 +237,7 @@ static VALUE
             x_desc,
             x_cont_ptr,
             x_desc,
-            y_ptr,
+            y_cont_ptr,
             bn_desc,
             gamma_cont_ptr,
             beta_cont_ptr,
@@ -250,6 +254,13 @@ BATCH_NORM_ERROR:
     if (bn_desc) cudnnDestroyTensorDescriptor(bn_desc);
     cumo_cuda_cudnn_check_status(status);
 
+    // Not a store, which is Ruby and could raise with the running statistics
+    // already updated.
+    if (y_cont != y) {
+        cumo_cuda_runtime_check_status(
+            cudaMemcpyAsync(y_ptr, y_cont_ptr, CUMO_RNARRAY_SIZE(y_cont) * sizeof(dtype), cudaMemcpyDeviceToDevice, cumo_cuda_stream()));
+        cumo_cuda_runtime_note_device_write();
+    }
     return y;
 }
 

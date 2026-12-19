@@ -894,6 +894,30 @@ class CUDNNTest < Test::Unit::TestCase
 
     # Whether an overlap shows depends on the size and the dtype, since cuDNN
     # picks another algorithm for another size.
+    # cuDNN moves half values two at a time, and an error on the GPU takes every
+    # later call in the process down with it
+    test "batch_norm with a view that starts at an odd element #{dtype}" do
+      shape = [2, 4, 16, 16]
+      x = dtype.new(*shape).rand
+      params = Array.new(2) { param_type.new(1, 4, 1, 1).rand + 0.5 }
+      want = x.batch_norm(*params, axis: [0, 2, 3])
+      odd = lambda do |values|
+        base = dtype.new(values.size + 2).fill(7)
+        view = base[1..values.size]
+        view.reshape!(*shape)
+        [base, view.store(values)]
+      end
+
+      assert_equal(want, odd.call(x).last.batch_norm(*params, axis: [0, 2, 3]))
+      [x, odd.call(x).last, nil].each do |input|
+        base, y = odd.call(x)
+        got = (input || y).batch_norm(*params, axis: [0, 2, 3], y: y)
+        assert_same(y, got)
+        assert_equal(want, y)
+        assert_equal([7.0, 7.0], [base[0], base[-1]].map(&:to_f))
+      end
+    end
+
     sub_test_case "an output that shares memory with an input" do
       setup do
         @x = dtype.new(4, 16, 64, 64).rand
