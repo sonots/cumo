@@ -55,9 +55,10 @@ module Cumo::CUDA
 
     # Applies the kernel and returns the output, or the outputs as an Array
     # when there are several. The Array is empty for a kernel that declares no
-    # output. Outputs may be given after the inputs. size:
-    # is the element count when no argument decides it. A raw output has to
-    # be given unless size: is.
+    # output. Outputs may be given after the inputs, and one may be the same
+    # array as an input, which the operation reads as it was before the call.
+    # size: is the element count when no argument decides it. A raw output has
+    # to be given unless size: is.
     def call(*args, size: nil)
       ins, outs = split_args(args, @in_params, @out_params)
       types = resolve_types(@in_params, ins, @out_params, outs)
@@ -138,7 +139,10 @@ module Cumo::CUDA
           decl << "#{const}#{ctype}* _raw_#{p.name}"
           decl << "_Dims _st_#{p.name}" unless simple
           offset = simple ? "i" : (0...ndim).map { |d| "_idx[#{d}] * _st_#{p.name}.v[#{d}]" }.join(" + ")
-          body << "#{const}#{ctype}& #{p.name} = _raw_#{p.name}[#{offset}];"
+          # An output can be the same array as an input, and writing it must not
+          # change what the rest of the operation reads, so an input is a copy.
+          bound = const.empty? ? "#{ctype}&" : "const #{ctype}"
+          body << "#{bound} #{p.name} = _raw_#{p.name}[#{offset}];"
         end
       end
       decl << "_Dims _shape" unless simple
