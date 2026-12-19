@@ -106,6 +106,15 @@ cumo_cuda_cudnn_keep_apart_or_in_place(VALUE in, VALUE out)
     return cumo_na_store_overlaps(out, in) ? cumo_na_copy(in) : in;
 }
 
+// Batch normalization for training moves half values two at a time. A view that
+// starts between two of them raises a misaligned address on the GPU, and that
+// leaves the CUDA context unusable. The buffers themselves are always aligned.
+static inline int
+cumo_cuda_cudnn_misaligned(VALUE v)
+{
+    return cumo_na_get_offset(v) % 4 != 0;
+}
+
 // cuDNN derives the batch norm parameter descriptor from x, and widens it to
 // float for a half x, so the parameters do not always take x's own class.
 static inline void
