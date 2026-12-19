@@ -185,8 +185,8 @@ static VALUE
         }
     }
 
-    x_cont = cumo_na_as_contiguous_array(x);
-    gy_cont = cumo_na_as_contiguous_array(gy);
+    x_cont = cumo_cuda_cudnn_keep_apart(cumo_na_as_contiguous_array(x), &gw, 1);
+    gy_cont = cumo_cuda_cudnn_keep_apart(cumo_na_as_contiguous_array(gy), &gw, 1);
 
     r.x_cont = x_cont;
     r.gy_cont = gy_cont;

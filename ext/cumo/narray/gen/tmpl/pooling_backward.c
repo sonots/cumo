@@ -107,9 +107,9 @@ static VALUE
         cumo_cuda_cudnn_check_output(gx, cT, ndim + 2, x_shape);
     }
 
-    x_cont = cumo_na_as_contiguous_array(x);
-    y_cont = cumo_na_as_contiguous_array(y);
-    gy_cont = cumo_na_as_contiguous_array(gy);
+    x_cont = cumo_cuda_cudnn_keep_apart(cumo_na_as_contiguous_array(x), &gx, 1);
+    y_cont = cumo_cuda_cudnn_keep_apart(cumo_na_as_contiguous_array(y), &gx, 1);
+    gy_cont = cumo_cuda_cudnn_keep_apart(cumo_na_as_contiguous_array(gy), &gx, 1);
 
     // Every argument is given its buffer first: that runs allocate, which is
     // Ruby, and Ruby is free to take the buffer of another argument.
