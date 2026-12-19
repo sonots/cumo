@@ -24,6 +24,7 @@ static VALUE
     @param [Integer,Array<Integer>] pad  The padding on both sides, for every spatial axis or one per axis. Max pooling and the average that excludes padding leave padded positions out, and the average that includes padding counts them as zeros.
     @param [Cumo::<%=class_name%>] gx  A contiguous array of the shape of self to write the result into and return.
     @return [Cumo::<%=class_name%>] the gradient, shaped like self.
+    @raise [ArgumentError] when pad is negative.
 */
 static VALUE
 <%=c_func(-1)%>(int argc, VALUE argv[], VALUE self)
@@ -85,7 +86,7 @@ static VALUE
         cumo_cuda_cudnn_get_int_ary(int_stride, stride, ndim, 0);
     }
     // default to 0
-    cumo_cuda_cudnn_get_int_ary(int_pad, pad, ndim, 0);
+    cumo_cuda_cudnn_get_int_pad(int_pad, pad, ndim);
 
     // y and gy are both read through y_desc, which is built from one shape
     // and this class's dtype, so neither one's own length ever reaches

@@ -857,6 +857,41 @@ class CUDNNTest < Test::Unit::TestCase
       end
     end
 
+    sub_test_case "a negative pad" do
+      setup do
+        @x = dtype.new(1, 1, 8, 8).seq
+        @w = dtype.new(1, 1, 2, 2).seq
+      end
+
+      def assert_pad_refused(&block)
+        assert_raise_with_message(ArgumentError, /pad must not be negative/, &block)
+      end
+
+      [-1, [-1, 0], [0, -1], [5, -1]].each do |pad|
+        test "the conv entry points reject pad: #{pad} #{dtype}" do
+          assert_pad_refused { @x.conv(@w, pad: pad) }
+          assert_pad_refused { @x.conv_transpose(@w, pad: pad) }
+          assert_pad_refused { @x.conv_transpose(@w, pad: pad, out_size: [9, 9]) }
+          gy = dtype.ones(1, 1, *Array(pad).cycle.first(2).map { |p| 7 + 2 * p })
+          assert_pad_refused { @x.conv_grad_w(gy, @w.shape, pad: pad) }
+        end
+
+        test "the pooling entry points reject pad: #{pad} #{dtype}" do
+          assert_pad_refused { @x.max_pool(2, pad: pad) }
+          assert_pad_refused { @x.avg_pool(2, pad: pad) }
+          y = dtype.ones(1, 1, *Array(pad).cycle.first(2).map { |p| 4 + p })
+          assert_pad_refused { @x.max_pool_backward(y, y, 2, pad: pad) }
+          assert_pad_refused { @x.avg_pool_backward(y, y, 2, pad: pad) }
+        end
+      end
+
+      test "the last of three spatial axes is checked too #{dtype}" do
+        x = dtype.new(1, 1, 4, 4, 4).seq
+        assert_pad_refused { x.conv(dtype.ones(1, 1, 2, 2, 2), pad: [0, 0, -1]) }
+        assert_pad_refused { x.max_pool(2, pad: [0, 0, -1]) }
+      end
+    end
+
     sub_test_case "given output arrays" do
       setup do
         @x_shape = [2, 3, 5, 3]
