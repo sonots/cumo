@@ -24,6 +24,7 @@ static ID cumo_id_end;
 static ID cumo_id_step;
 static ID cumo_id_abs;
 static ID cumo_id_cast;
+static ID cumo_id_extract_cpu;
 static ID cumo_id_le;
 #if SIZEOF_LONG <= 4
 static ID cumo_id_ge;
@@ -158,6 +159,38 @@ cumo_na_mdai_free(void *ptr)
 }
 
 
+bool
+cumo_na_is_dim0(VALUE v)
+{
+    cumo_narray_t *na;
+
+    if (!RB_TYPE_P(v, T_DATA) || !CumoIsNArray(v)) {
+        return false;
+    }
+    CumoGetNArray(v, na);
+    return na->ndim == 0;
+}
+
+// A 0-dimensional NArray in a Ruby Array stands for its element. Reductions
+// answer one where Numo answers a number, so an Array holds them as often.
+// Anything else is answered as it is.
+VALUE
+cumo_na_extract_dim0(VALUE v)
+{
+    cumo_narray_t *na;
+
+    if (!cumo_na_is_dim0(v)) {
+        return v;
+    }
+    // What allocate answers has no element either. Cumo::Struct has no
+    // extract_cpu, and takes the name for a field.
+    CumoGetNArray(v, na);
+    if (na->size == 0 || !rb_respond_to(v, cumo_id_extract_cpu)) {
+        return v;
+    }
+    return rb_funcall(v, cumo_id_extract_cpu, 0);
+}
+
 /* investigate ndim, shape, type of Array */
 static int
 cumo_na_mdai_investigate(cumo_na_mdai_t *mdai, int ndim)
@@ -201,9 +234,8 @@ cumo_na_mdai_investigate(cumo_na_mdai_t *mdai, int ndim)
             int r;
             cumo_narray_t *na;
             CumoGetNArray(v,na);
-            if ( na->ndim == 0 ) {
-                len--; /* NArray is empty */
-            } else {
+            // a 0-dimensional one is a single element, as a number is
+            if ( na->ndim > 0 ) {
                 if ( ndim+na->ndim > mdai->capa ) {
                     cumo_na_mdai_realloc(mdai,((na->ndim-1)/4+1)*4);
                 }
@@ -646,6 +678,7 @@ Init_cumo_na_array(void)
     cumo_id_end     = rb_intern("end");
     cumo_id_step    = rb_intern("step");
     cumo_id_cast    = rb_intern("cast");
+    cumo_id_extract_cpu = rb_intern("extract_cpu");
     cumo_id_abs     = rb_intern("abs");
     cumo_id_le      = rb_intern("<=");
 #if SIZEOF_LONG <= 4

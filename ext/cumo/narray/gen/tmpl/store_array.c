@@ -15,6 +15,7 @@ static void
     char   *p1;
     size_t s1, *idx1;
     VALUE  x;
+    bool   single;
     double y;
     dtype  z;
     size_t len, c;
@@ -68,8 +69,8 @@ static void
 
         if (idx1) {
             for (i=i1=0; i1<n1 && i<n; i1++) {
-                if (!cumo_na_store_rary_fetch(v1, i1, &x)) break;
-                if (rb_obj_is_kind_of(x, rb_cRange) || rb_obj_is_kind_of(x, rb_cArithSeq))
+                if (!cumo_na_store_rary_fetch(v1, i1, &x, &single)) break;
+                if (!single && (rb_obj_is_kind_of(x, rb_cRange) || rb_obj_is_kind_of(x, rb_cArithSeq)))
                 {
                     cumo_na_step_sequence(x,&len,&beg,&step);
                     for (c=0; c<len && i<n; c++,i++) {
@@ -78,7 +79,7 @@ static void
                         CUMO_SET_DATA_INDEX(p1, idx1, dtype, z);
                     }
                 }
-                else if (TYPE(x) != T_ARRAY) {
+                else if (single || TYPE(x) != T_ARRAY) {
                     z = m_num_to_data(x);
                     CUMO_SET_DATA_INDEX(p1, idx1, dtype, z);
                     i++;
@@ -86,8 +87,8 @@ static void
             }
         } else {
             for (i=i1=0; i1<n1 && i<n; i1++) {
-                if (!cumo_na_store_rary_fetch(v1, i1, &x)) break;
-                if (rb_obj_is_kind_of(x, rb_cRange) || rb_obj_is_kind_of(x, rb_cArithSeq))
+                if (!cumo_na_store_rary_fetch(v1, i1, &x, &single)) break;
+                if (!single && (rb_obj_is_kind_of(x, rb_cRange) || rb_obj_is_kind_of(x, rb_cArithSeq)))
                 {
                     cumo_na_step_sequence(x,&len,&beg,&step);
                     for (c=0; c<len && i<n; c++,i++) {
@@ -96,7 +97,7 @@ static void
                         CUMO_SET_DATA_STRIDE(p1, s1, dtype, z);
                     }
                 }
-                else if (TYPE(x) != T_ARRAY) {
+                else if (single || TYPE(x) != T_ARRAY) {
                     z = m_num_to_data(x);
                     CUMO_SET_DATA_STRIDE(p1, s1, dtype, z);
                     i++;
@@ -118,8 +119,8 @@ static void
         VALUE  buf;
         dtype* host_z = RB_ALLOCV_N(dtype, buf, n);
         for (i=i1=0; i1<n1 && i<n; i1++) {
-            if (!cumo_na_store_rary_fetch(v1, i1, &x)) break;
-            if (rb_obj_is_kind_of(x, rb_cRange) || rb_obj_is_kind_of(x, rb_cArithSeq))
+            if (!cumo_na_store_rary_fetch(v1, i1, &x, &single)) break;
+            if (!single && (rb_obj_is_kind_of(x, rb_cRange) || rb_obj_is_kind_of(x, rb_cArithSeq)))
             {
                 cumo_na_step_sequence(x,&len,&beg,&step);
                 for (c=0; c<len && i<n; c++,i++) {
@@ -127,7 +128,7 @@ static void
                     host_z[i] = m_from_double(y);
                 }
             }
-            else if (TYPE(x) != T_ARRAY) {
+            else if (single || TYPE(x) != T_ARRAY) {
                 host_z[i] = m_num_to_data(x);
                 i++;
             }

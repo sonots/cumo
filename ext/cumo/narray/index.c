@@ -187,7 +187,7 @@ cumo_na_parse_array(VALUE ary, int orig_dim, ssize_t size, cumo_na_index_arg_t *
     // and its synchronize, into cumo_na_index_at_nadata.
     if (n == 1 && !at_mode) {
         cumo_na_index_set_step(q, orig_dim, 1,
-            cumo_na_range_check(NUM2SSIZET(RARRAY_AREF(ary,0)), size, orig_dim), 1);
+            cumo_na_range_check(NUM2SSIZET(cumo_na_rary_element(RARRAY_AREF(ary,0))), size, orig_dim), 1);
         return;
     }
 
@@ -211,7 +211,8 @@ cumo_na_parse_array(VALUE ary, int orig_dim, ssize_t size, cumo_na_index_arg_t *
     q->idx = (size_t*)cumo_cuda_runtime_malloc(sizeof(size_t)*n);
     buf = rb_str_tmp_new((long)(sizeof(size_t)*n));
     for (k=0; k<n; k++) {
-        size_t i = cumo_na_range_check(NUM2SSIZET(rb_ary_entry(ary,k)), size, orig_dim);
+        VALUE v = cumo_na_rary_element(rb_ary_entry(ary,k));
+        size_t i = cumo_na_range_check(NUM2SSIZET(v), size, orig_dim);
         ((size_t*)RSTRING_PTR(buf))[k] = i;
     }
     status = cudaMemcpyAsync(q->idx,RSTRING_PTR(buf),sizeof(size_t)*n,cudaMemcpyHostToDevice,cumo_cuda_stream());

@@ -13,7 +13,9 @@ static VALUE
 {
     VALUE r, klass;
 
-    if (cumo_na_store_overlaps(self, obj)) {
+    if (RB_TYPE_P(obj, T_ARRAY)) {
+        obj = cumo_na_copy_overlapping_rows(self, obj);
+    } else if (cumo_na_store_overlaps(self, obj)) {
         obj = cumo_na_copy(obj);
         if (cumo_na_store_overlaps(self, obj)) {
             rb_raise(rb_eRuntimeError, "copy did not answer an array apart from the destination");

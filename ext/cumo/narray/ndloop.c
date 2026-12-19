@@ -2694,6 +2694,10 @@ loop_store_rarray(cumo_ndfunc_t *nf, cumo_na_md_loop_t *lp)
             if (TYPE(a[i])==T_ARRAY) {
                 if (c[i] < (size_t)RARRAY_LEN(a[i])) {
                     a[i+1] = RARRAY_AREF(a[i],c[i]);
+                    // a row of one element, as a number in its place is
+                    if (cumo_na_is_dim0(a[i+1])) {
+                        a[i+1] = rb_ary_new3(1, a[i+1]);
+                    }
                 } else {
                     a[i+1] = Qnil;
                 }

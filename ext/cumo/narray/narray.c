@@ -1555,6 +1555,47 @@ cumo_na_store_overlaps(VALUE dst, VALUE src)
     return na_elements_meet(dst, nd, src, ns);
 }
 
+static VALUE
+na_copy_overlapping_rows(VALUE dst, VALUE ary, int ndim)
+{
+    VALUE v, w, copy = Qnil;
+    cumo_narray_t *nv;
+    long i;
+
+    for (i = 0; i < RARRAY_LEN(ary); i++) {
+        v = RARRAY_AREF(ary, i);
+        w = v;
+        if (RB_TYPE_P(v, T_ARRAY)) {
+            // what lies deeper than dst has dimensions is not stored
+            if (ndim > 1) { w = na_copy_overlapping_rows(dst, v, ndim - 1); }
+        } else if (RB_TYPE_P(v, T_DATA) && CumoIsNArray(v)) {
+            // Only an element or a whole row is read. An RObject keeps any
+            // other array as the object it is.
+            CumoGetNArray(v, nv);
+            if ((nv->ndim == 0 || nv->ndim == ndim - 1) && cumo_na_store_overlaps(dst, v)) {
+                w = cumo_na_copy(v);
+            }
+        }
+        if (w != v) {
+            if (NIL_P(copy)) { copy = rb_ary_dup(ary); }
+            rb_ary_store(copy, i, w);
+        }
+    }
+    return NIL_P(copy) ? ary : copy;
+}
+
+// The rows of an Array are stored one after another, so a row that is a part of
+// dst would be read after an earlier one was written over it. Answers ary with
+// such rows copied, or ary itself when it has none.
+VALUE
+cumo_na_copy_overlapping_rows(VALUE dst, VALUE ary)
+{
+    cumo_narray_t *nd;
+
+    CumoGetNArray(dst, nd);
+    return na_copy_overlapping_rows(dst, ary, nd->ndim);
+}
+
 void
 cumo_na_copy_flags(VALUE src, VALUE dst)
 {
