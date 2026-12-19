@@ -121,6 +121,7 @@ static VALUE
     @param [Cumo::<%=class_name%>] y  A contiguous array of the shape of the result to write the result into and return.
     @return [Cumo::<%=class_name%>]
     @raise [RuntimeError] when conv cannot take out_size back to the size of self.
+    @raise [ArgumentError] when pad is negative.
 */
 static VALUE
 <%=c_func(-1)%>(int argc, VALUE argv[], VALUE self)
@@ -178,7 +179,7 @@ static VALUE
     }
 
     cumo_cuda_cudnn_get_int_ary(int_stride, stride, ndim, 1);
-    cumo_cuda_cudnn_get_int_ary(int_pad, pad, ndim, 0);
+    cumo_cuda_cudnn_get_int_pad(int_pad, pad, ndim);
     get_int_out_size(int_out_size, out_size, ndim, x_shape, w_shape, int_stride, int_pad);
 
     // out_shape = (batch_size, out_channels, out_1, out_2, ..., out_N)

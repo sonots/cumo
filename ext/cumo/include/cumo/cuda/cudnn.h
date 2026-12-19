@@ -151,6 +151,19 @@ cumo_cuda_cudnn_get_int_ary(int* int_ary, VALUE ary, size_t ndim, int default_va
     }
 }
 
+// cuDNN refuses a negative pad for a convolution but crops by it for a pooling,
+// so leaving it to cuDNN would give the two different answers.
+static inline void
+cumo_cuda_cudnn_get_int_pad(int* int_pad, VALUE pad, size_t ndim)
+{
+    cumo_cuda_cudnn_get_int_ary(int_pad, pad, ndim, 0);
+    for (size_t idim = 0; idim < ndim; ++idim) {
+        if (int_pad[idim] < 0) {
+            rb_raise(rb_eArgError, "pad must not be negative, but was %d", int_pad[idim]);
+        }
+    }
+}
+
 // VALUE is Ruby Array
 static inline size_t
 cumo_cuda_cudnn_get_int_axis(int* int_axis, VALUE axis)

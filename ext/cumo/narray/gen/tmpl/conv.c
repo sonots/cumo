@@ -95,6 +95,7 @@ static VALUE
     @return [Cumo::<%=class_name%>]
     @raise [Cumo::NArray::ShapeError] when the numbers of dimensions or the in_channels do not match.
     @raise [RuntimeError] when a filter is larger than the padded input.
+    @raise [ArgumentError] when pad is negative.
 */
 static VALUE
 <%=c_func(-1)%>(int argc, VALUE argv[], VALUE self)
@@ -144,7 +145,7 @@ static VALUE
     memcpy(w_shape, nw->shape, (ndim + 2) * sizeof(size_t));
 
     cumo_cuda_cudnn_get_int_ary(int_stride, stride, ndim, 1);
-    cumo_cuda_cudnn_get_int_ary(int_pad, pad, ndim, 0);
+    cumo_cuda_cudnn_get_int_pad(int_pad, pad, ndim);
     batch_size = x_shape[0]; // x_shape = (batch_size, in_channels, d_1, d_2, ..., d_N)
     out_channels = w_shape[0]; // w.shape = (out_channels, in_channels, k_1, k_2, ..., k_N)
     if (x_shape[1] != w_shape[1]) {

@@ -107,6 +107,7 @@ static VALUE
     @param [Integer,Array<Integer>] pad  The zero padding on both sides, for every spatial axis or one per axis.
     @param [Cumo::<%=class_name%>] gw  A contiguous array of the shape w_shape to write the result into and return.
     @return [Cumo::<%=class_name%>] the gradient, shaped w_shape.
+    @raise [ArgumentError] when pad is negative.
 */
 static VALUE
 <%=c_func(-1)%>(int argc, VALUE argv[], VALUE self)
@@ -156,7 +157,7 @@ static VALUE
 
     cumo_cuda_cudnn_get_sizet_ary(sizet_w_shape, w_shape, ndim + 2);
     cumo_cuda_cudnn_get_int_ary(int_stride, stride, ndim, 1);
-    cumo_cuda_cudnn_get_int_ary(int_pad, pad, ndim, 0);
+    cumo_cuda_cudnn_get_int_pad(int_pad, pad, ndim);
 
     if (gw == Qnil) {
         gw = cumo_na_new(cT, ndim + 2, sizet_w_shape);
