@@ -1529,6 +1529,44 @@ class NArrayTest < Test::Unit::TestCase
           a.gemm(b, given.inplace, beta: 1)
           assert { given.reshape(2, 3, 2, 4) == c }
         end
+        # cuBLAS reads a and b while it writes c. Which size goes wrong depends
+        # on the dtype, so this takes a small one and a large one.
+        test "matrix.gemm(matrix) writes into an array that holds one of its operands" do
+          tolerance = [Cumo::DFloat, Cumo::DComplex].include?(dtype) ? 1e-12 : 1e-4
+          [[2, 2], [600, 600], [3, 70, 70]].each do |shape|
+            a = dtype.new(*shape).rand
+            b = dtype.new(*shape).rand
+            close = lambda do |want, got, label|
+              error = ((got - want).abs.max(nan: true) / want.abs.max).to_f
+              assert_operator(error, :<, tolerance, "#{shape} #{label}")
+            end
+            c = b.dup
+            assert_same(c, a.gemm(c, c.inplace!))
+            close.call(a.gemm(b), c, "b")
+            c = a.dup
+            close.call(a.gemm(b), c.gemm(b, c.inplace), "a")
+            c = a.dup
+            close.call(a.gemm(a), c.gemm(c, c.inplace), "a and b")
+            c = b.dup
+            close.call(a.gemm(b.swapaxes(-1, -2)), a.gemm(c.swapaxes(-1, -2), c.inplace), "b transposed")
+            c = b.dup
+            close.call(a.gemm(b) + b * 0.5, a.gemm(c, c.inplace, beta: 0.5), "b with beta")
+          end
+
+          a = dtype.new(600, 600).rand
+          base = dtype.new(900, 600).rand
+          want = a.gemm(base[0...600, true].dup)
+          got = a.gemm(base[0...600, true], base[300...900, true].inplace)
+          error = ((got - want).abs.max(nan: true) / want.abs.max).to_f
+          assert_operator(error, :<, tolerance, "half of b")
+
+          strided = dtype.new(1200, 600).rand[(0...1200).step(2), true]
+          want = a.gemm(strided)
+          c = strided.dup
+          strided.define_singleton_method(:dup) { c }
+          error = ((a.gemm(strided, c.inplace) - want).abs.max(nan: true) / want.abs.max).to_f
+          assert_operator(error, :<, tolerance, "a dup that answers c")
+        end
         test "matrix.gemm(matrix) rejects batch dimensions that do not broadcast" do
           a = dtype.new(2, 3, 2, 3).seq
           b = dtype.new(6, 3, 4).seq

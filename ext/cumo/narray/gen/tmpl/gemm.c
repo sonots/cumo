@@ -323,6 +323,15 @@ static void
     a_layout = make_gemm_layout(a);
     b_layout = make_gemm_layout(b);
 
+    // cuBLAS reads these while it writes c. They are checked as they are handed
+    // over, since the layout may have asked Ruby for a dup.
+    if (cumo_na_overlaps(c, a_layout.a)) {
+        a_layout = make_gemm_layout(cumo_na_copy(a_layout.a));
+    }
+    if (cumo_na_overlaps(c, b_layout.a)) {
+        b_layout = make_gemm_layout(cumo_na_copy(b_layout.a));
+    }
+
     CumoGetNArray(c, nc);
     matrix_size = ROW_SIZE(nc) * COL_SIZE(nc);
     stridec = (long long int)matrix_size;
@@ -393,7 +402,7 @@ static void
 %>
   @overload <%=name%>(<%=args_v%>)
     <%=params%>
-    @return [Cumo::<%=class_name%>] returns alpha \* self \* b + beta \* c, the matrix product of self and b over their last two axes. An inplace c receives the result, and any other c is left as it is.
+    @return [Cumo::<%=class_name%>] returns alpha \* self \* b + beta \* c, the matrix product of self and b over their last two axes. An inplace c receives the result, even where it shares memory with self or b, and any other c is left as it is.
     @raise [ArgumentError] when c is not given and beta does not reach cuBLAS as zero, since there is no c for it to scale. A beta too small for <%= %w[hfloat bfloat].include?(type_name) ? 'the C float that cuBLAS takes for this class' : 'this class' %> to hold reaches it as zero, and scales nothing.
 <%=description%>
 */

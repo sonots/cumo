@@ -1538,21 +1538,34 @@ na_elements_meet(VALUE dst, cumo_narray_t *nd, VALUE src, cumo_narray_t *ns)
     return na_terms_reach(t, nt, rmin, rmax, lo, hi, &budget);
 }
 
+// Whether a and b have an element in common. Answers yes where it cannot tell.
+int
+cumo_na_overlaps(VALUE a, VALUE b)
+{
+    cumo_narray_t *na, *nb;
+    ssize_t alo, ahi, blo, bhi;
+
+    if (a == b) { return 1; }
+    CumoGetNArray(a, na);
+    CumoGetNArray(b, nb);
+    if (na_base_data(a, na) != na_base_data(b, nb)) { return 0; }
+    if (!na_span(a, na, &alo, &ahi) || !na_span(b, nb, &blo, &bhi)) { return 1; }
+    if (!(alo < bhi && blo < ahi)) { return 0; }
+    if (RTEST(rb_obj_is_kind_of(a, cumo_cBit))) { return 1; }
+    return na_elements_meet(a, na, b, nb);
+}
+
+// An element stored onto itself is safe, so the same place is no overlap here.
 int
 cumo_na_store_overlaps(VALUE dst, VALUE src)
 {
     cumo_narray_t *nd, *ns;
-    ssize_t dlo, dhi, slo, shi;
 
     if (dst == src || !CumoIsNArray(src)) { return 0; }
     CumoGetNArray(dst, nd);
     CumoGetNArray(src, ns);
-    if (na_base_data(dst, nd) != na_base_data(src, ns)) { return 0; }
     if (na_same_place(dst, nd, src, ns)) { return 0; }
-    if (!na_span(dst, nd, &dlo, &dhi) || !na_span(src, ns, &slo, &shi)) { return 1; }
-    if (!(dlo < shi && slo < dhi)) { return 0; }
-    if (RTEST(rb_obj_is_kind_of(dst, cumo_cBit))) { return 1; }
-    return na_elements_meet(dst, nd, src, ns);
+    return cumo_na_overlaps(dst, src);
 }
 
 static VALUE
