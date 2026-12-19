@@ -170,13 +170,28 @@ cumo_na_positions_need_int64(size_t size)
     return size > (size_t)INT32_MAX + 1;
 }
 
+VALUE cumo_na_extract_dim0(VALUE v);
+
+// Most elements of an Array are numbers, which are told apart without a call.
+static inline VALUE
+cumo_na_rary_element(VALUE v)
+{
+    return RB_TYPE_P(v, T_DATA) ? cumo_na_extract_dim0(v) : v;
+}
+
 // The store_array loops run Ruby code for every element -- m_num_to_data calls
 // to_f / to_int, cumo_na_step_sequence calls to_int on a Range's endpoints --
 // and that can reallocate or shrink the array being read, so neither its buffer
 // nor its length survives one iteration.
+//
+// single tells that x is the element of a 0-dimensional array. The element of
+// an RObject can be an Array or a Range, and is stored whole all the same.
 static inline bool
-cumo_na_store_rary_fetch(VALUE ary, size_t i, VALUE *x)
+cumo_na_store_rary_fetch(VALUE ary, size_t i, VALUE *x, bool *single)
 {
+    VALUE v;
+
+    *single = false;
     if (!RB_TYPE_P(ary, T_ARRAY)) {
         *x = ary;
         return true;
@@ -184,7 +199,9 @@ cumo_na_store_rary_fetch(VALUE ary, size_t i, VALUE *x)
     if (i >= (size_t)RARRAY_LEN(ary)) {
         return false;
     }
-    *x = RARRAY_AREF(ary, (long)i);
+    v = RARRAY_AREF(ary, (long)i);
+    *x = cumo_na_rary_element(v);
+    *single = (*x != v);
     return true;
 }
 

@@ -2502,6 +2502,90 @@ class NArrayTest < Test::Unit::TestCase
     assert { r == [2, 1, 2] }
   end
 
+  # sum and the like answer one of these where Numo answers a Ruby number, so
+  # an Array of them has to mean what an Array of the numbers does.
+  test "a 0-dimensional array in an Array counts as its element" do
+    store_types.each do |dtype|
+      [Cumo::Int32, Cumo::DFloat, Cumo::HFloat, dtype].uniq.each do |source|
+        zero_dim = ->(v) { source.new.store(v) }
+        a = zero_dim.call(3)
+        b = zero_dim.call(4)
+        label = "#{dtype} of #{source}"
+        assert_equal(dtype[3, 4], dtype[a, b], label)
+        assert_equal(dtype[3, 1], dtype[a, 1], label)
+        assert_equal(dtype[[3, 4], [1, 2]], dtype[[a, b], [1, 2]], label)
+        assert_equal(dtype[[3, 0], [1, 2]], dtype[a, [1, 2]], label)
+        assert_equal(dtype[[3], [4]], dtype[[a], [b]], label)
+        x = dtype.zeros(4)
+        x[(0..2).step(2)] = [a, b]
+        x[[3, 1]] = [b, a]
+        assert_equal(dtype[3, 3, 4, 4], x, label)
+      end
+    end
+  end
+
+  test "a reduction in an Array is kept by the methods that take an Array" do
+    x = Cumo::DFloat[3, 1, 9, 4]
+    assert_equal([Cumo::DFloat[17, 9]], [Cumo::NArray[x.sum, x.max]])
+    assert_equal([Cumo::DFloat[2, 1.5]], [Cumo::NArray[x.max_index, 1.5]])
+    assert_equal([2], Cumo::NArray.array_shape([x.sum, 1]))
+    assert_equal([3, 1, 9, 4, 17, 9], x.append([x.sum, x.max]).to_a)
+    assert_equal([3, 1, 9, 4, 17], Cumo::NArray.concatenate([x, [x.sum]]).to_a)
+    assert_equal([20, 2, 11, 7], (x + [x.sum, 1, 2, 3]).to_a)
+    assert_equal([9, 3], x[[x.max_index, 0]].to_a)
+    x[[x.max_index, 0]] = 0
+    assert_equal([0, 1, 0, 4], x.to_a)
+    m = Cumo::DFloat[[3, 1, 9, 4], [5, 6, 7, 8]]
+    assert_equal([[9, 3], [7, 5]], m[true, [m[0, true].max_index, 0]].to_a)
+    assert_equal([[9], [7]], m[true, [m[0, true].max_index]].to_a)
+    assert_equal([5.0, "a"], Cumo::RObject[x.sum, "a"].to_a)
+  end
+
+  test "what allocate answers is kept as an object in an Array" do
+    empty = Cumo::RObject.allocate
+    assert_same(empty, Cumo::RObject[empty, 1].to_a[0])
+    assert_raise(TypeError) { Cumo::DFloat[Cumo::DFloat.allocate, 1] }
+  end
+
+  test "an Array that holds parts of the destination is read before any is written" do
+    (store_types + [Cumo::Bit]).each do |dtype|
+      swapped = dtype[[0, 1], [1, 1]]
+      make = -> { dtype[[1, 1], [0, 1]] }
+      x = make.call
+      x.store([x[1, true], x[0, true]])
+      assert_equal(swapped.to_a, x.to_a, "#{dtype} rows")
+      x = make.call
+      x[true, true] = [[x[1, 0], x[1, 1]], [x[0, 0], x[0, 1]]]
+      assert_equal(swapped.to_a, x.to_a, "#{dtype} elements")
+      x = dtype[0, 1, 1]
+      x[0..1] = [x[1], x[0]]
+      assert_equal(dtype[1, 0, 1].to_a, x.to_a, "#{dtype} two elements")
+    end
+    x = Cumo::Int32.new(3, 2, 2).seq
+    want = [x[2, true, true].to_a, x[0, true, true].to_a, x[1, true, true].to_a]
+    rows = [x[2, true, true], x[0, true, true], x[1, true, true]]
+    x.store(rows)
+    assert_equal(want, x.to_a)
+    assert_equal([2, 2], rows[0].shape)
+  end
+
+  test "an RObject element that is an Array or a Range is stored whole" do
+    x = Cumo::RObject[0, 1].map { |i| i == 0 ? [1, 2] : (0..3) }
+    assert_equal([[1, 2], 0..3, 5], Cumo::RObject[x[0], x[1], 5].to_a)
+    assert_equal([[[1, 2], 0], [7, 8]], Cumo::RObject[x[0], [7, 8]].to_a)
+    y = Cumo::RObject.zeros(2)
+    y[0..1] = [x[1], x[0]]
+    assert_equal([0..3, [1, 2]], y.to_a)
+    assert_raise(TypeError) { Cumo::DFloat[x[0], 5] }
+  end
+
+  test "an RObject array keeps a part of itself as the object it is given" do
+    x = Cumo::RObject[1, 2, 3, 4]
+    part = x[0..1]
+    x.store([part, 5, 6, 7])
+    assert_same(part, x.to_a[0])
+  end
+
   test "indexing a 0-dimensional array" do
     # Indexing a 0-d (scalar) array reaches na_get_strides_nadata with ndim == 0.
     # Before the fix this wrote strides[-1] out of bounds; the result must stay correct.

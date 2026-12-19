@@ -22,6 +22,7 @@ static void
     ssize_t s1;
     size_t *idx1;
     VALUE  x;
+    bool   single;
     double y;
     CUMO_BIT_DIGIT z;
     size_t len, c;
@@ -71,8 +72,8 @@ static void
 
         memset(host_z, 0, sizeof(CUMO_BIT_DIGIT) * (nw ? nw : 1));
         for (i=i1=0; i1<n1 && i<n; i1++) {
-            if (!cumo_na_store_rary_fetch(v1, i1, &x)) break;
-            if (rb_obj_is_kind_of(x, rb_cRange) || rb_obj_is_kind_of(x, rb_cArithSeq))
+            if (!cumo_na_store_rary_fetch(v1, i1, &x, &single)) break;
+            if (!single && (rb_obj_is_kind_of(x, rb_cRange) || rb_obj_is_kind_of(x, rb_cArithSeq)))
             {
                 cumo_na_step_sequence(x,&len,&beg,&step);
                 for (c=0; c<len && i<n; c++,i++) {
@@ -81,7 +82,7 @@ static void
                     <%=c_iter%>_set(host_z, i, z);
                 }
             }
-            else if (TYPE(x) != T_ARRAY) {
+            else if (single || TYPE(x) != T_ARRAY) {
                 if (x == Qnil) x = INT2FIX(0);
                 z = m_num_to_data(x);
                 <%=c_iter%>_set(host_z, i, z);
