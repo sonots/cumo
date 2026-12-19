@@ -17,6 +17,7 @@ extern double exp10(double);
 #define r_sin(x)   sin(x)
 #define r_cos(x)   cos(x)
 #define r_sinh(x)  sinh(x)
+#define r_asinh(x) asinh(x)
 #define r_cosh(x)  cosh(x)
 #define r_tanh(x)  tanh(x)
 #define r_atan2(y,x)  atan2(y,x)

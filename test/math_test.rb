@@ -391,6 +391,110 @@ class NArrayMathTest < CumoTestBase
     end
   end
 
+  # From an 80 bit reference, one component at a time: a lost small component
+  # does not show in the distance to the answer, nor in the way back.
+  def test_complex_inverse_by_component
+    expected = {
+      [-10000.0, 0.0] => {
+        asin: [-1.5707963267948966, 9.903487550036129],
+        acos: [3.141592653589793, -9.903487550036129],
+        asinh: [-9.903487555036127, 0.0]
+      },
+      [-100.0, 50.0] => {
+        asin: [-1.1071327172180812, 5.409877142373166],
+        acos: [2.677929044012978, -5.409877142373166],
+        asinh: [-5.4099011423731165, 0.4636316095767967]
+      },
+      [1.0, 1e-06] => {
+        asin: [1.56979632687823, 0.0010000000833333147],
+        acos: [0.0009999999166666479, -0.0010000000833333147],
+        asinh: [0.8813735870197198, 7.07106781186518e-07]
+      },
+      [1e-09, -2e-09] => {
+        asin: [1e-09, -2e-09],
+        acos: [1.5707963257948967, 2e-09],
+        asinh: [1e-09, -2e-09]
+      },
+      [-3e-09, 1000000000000.0] => {
+        asin: [-3e-21, 28.324168296488494],
+        acos: [1.5707963267948966, -28.324168296488494],
+        asinh: [-28.324168296488494, 1.5707963267948966]
+      },
+      [2e+18, -0.001] => {
+        asin: [1.5707963267948966, -42.832826035012715],
+        acos: [5.0000000000000005e-22, 42.832826035012715],
+        asinh: [42.832826035012715, -5.0000000000000005e-22]
+      }
+    }
+    { Cumo::DComplex => 1e-14, Cumo::SComplex => 1e-6 }.each do |dtype, rtol|
+      expected.each do |z, answers|
+        answers.each do |name, want|
+          got = Cumo::NMath.send(name, dtype[Complex(*z)]).to_a[0].rect
+          got.zip(want) { |g, w| assert_in_delta(w, g, rtol * w.abs, "#{dtype}: #{name}(#{z})") }
+        end
+      end
+
+      # every part of it at the largest value there is
+      max = dtype::MAX
+      got = Cumo::NMath.asinh(dtype[Complex(max, max)]).to_a[0].rect
+      [Math.log(max) + (1.5 * Math.log(2)), Math::PI / 4].zip(got) { |w, g| assert_in_delta(w, g, rtol * w) }
+    end
+  end
+
+  # The sizes run from where 1 + z is 1 to where z * z overflows. An inverse
+  # that loses its digits anywhere between does not come back to z.
+  def test_complex_inverse_at_every_size
+    sizes = [0, 1e-20, 1e-6, 0.3, 1, 3, 70, 1e4, 1e8, 1e18, 1e30]
+    { Cumo::DComplex => [1e-12, 1e200], Cumo::SComplex => [2e-5, 1e37] }.each do |dtype, (rtol, top)|
+      parts = (sizes + [top]).flat_map { |x| [x, -x] }
+      z = dtype[*parts.product(parts).map { |re, im| Complex(re, im) }]
+      half_pi = (Math::PI / 2) + 1e-6
+      { asin: :zsin, acos: :zcos, asinh: :zsinh }.each do |name, back|
+        z.to_a.zip(Cumo::NMath.send(name, z).to_a).each do |x, w|
+          label = "#{dtype}: #{name}(#{x}) = #{w}"
+          scale = name == :acos ? [x.abs, 1].max : x.abs
+          assert_operator((send(back, w) - x).abs, :<=, rtol * scale, label)
+          # what is left is which of the values it takes back
+          case name
+          when :asin
+            assert_operator(w.real.abs, :<=, half_pi, label)
+            assert_equal(x.imag <=> 0, w.imag <=> 0, label) if x.imag.nonzero?
+          when :acos
+            assert_operator((w.real - (Math::PI / 2)).abs, :<=, half_pi, label)
+            assert_equal(0 <=> x.imag, w.imag <=> 0, label) if x.imag.nonzero?
+          when :asinh
+            assert_operator(w.imag.abs, :<=, half_pi, label)
+            assert_equal(x.real <=> 0, w.real <=> 0, label) if x.real.nonzero?
+          end
+        end
+      end
+    end
+  end
+
+  # On the branch cuts both signs are an inverse. These are the ones Numo gives.
+  def test_complex_inverse_on_the_branch_cut
+    [Cumo::DComplex, Cumo::SComplex].each do |dtype|
+      [2, 1e30].each do |x|
+        half_pi = Math::PI / 2
+        r = Math.acosh(x)
+        assert_close(dtype[Complex(0, r), Complex(Math::PI, -r)], Cumo::NMath.acos(dtype[x, -x]))
+        assert_close(dtype[Complex(half_pi, -r), Complex(-half_pi, r)], Cumo::NMath.asin(dtype[x, -x]))
+        assert_close(dtype[Complex(r, half_pi), Complex(-r, -half_pi)],
+                     Cumo::NMath.asinh(dtype[Complex(0, x), Complex(0, -x)]))
+      end
+
+      # the first step off the cut is on the side it is on
+      step = dtype == Cumo::SComplex ? 1e-45 : 5e-324
+      assert_close(dtype[Complex(0, -Math.acosh(2)), Complex(0, Math.acosh(2))],
+                   Cumo::NMath.acos(dtype[Complex(2, step), Complex(2, -step)]))
+
+      # the last step off the cut is on the side it is on
+      hair = dtype == Cumo::SComplex ? 1e-45 : 5e-324
+      w = Cumo::NMath.acos(dtype[Complex(2, hair), Complex(2, -hair)])
+      assert_close(dtype[Complex(0, -Math.acosh(2)), Complex(0, Math.acosh(2))], w)
+    end
+  end
+
   def test_acosh
     FLOAT_TYPES.each do |dtype|
       a = if complex_type?(dtype)
