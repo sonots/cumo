@@ -205,6 +205,32 @@ module Cumo::CUDA
       assert_equal([4, 5], d.to_a)
     end
 
+    test "an input given as an output keeps its value until the operation is over" do
+      sum_diff = ElementwiseKernel.new("T a, T b", "T s, T d", "s = a + b; d = a - b", "sum_diff_inplace")
+      types = [Cumo::Int32, Cumo::SFloat, Cumo::DFloat]
+      # half arithmetic starts at compute capability 5.3
+      types += [Cumo::HFloat, Cumo::BFloat] if Device.new.compute_capability.to_i >= 53
+      types.each do |t|
+        a = t[5, 7]
+        b = t[1, 2]
+        sum_diff.call(a, b, a, b)
+        assert_equal([[6, 9], [4, 5]], [a.to_a, b.to_a], "#{t} both inputs")
+        b = t[1, 2]
+        diff = sum_diff.call(t[5, 7], b, b, t.zeros(2))[1]
+        assert_equal([[6, 9], [4, 5]], [b.to_a, diff.to_a], "#{t} the second input")
+      end
+
+      # a broadcast input takes the kernel that walks the arrays by strides
+      a = Cumo::Int32[[5, 7], [8, 9]]
+      d = sum_diff.call(a, Cumo::Int32[[1], [2]], a, Cumo::Int32.zeros(2, 2))[1]
+      assert_equal([[[6, 8], [10, 11]], [[4, 6], [6, 7]]], [a.to_a, d.to_a])
+
+      twice = ElementwiseKernel.new("T a, T b", "T s", "s = a + b; s = s * a", "twice_inplace")
+      a = Cumo::Int32[5, 7]
+      twice.call(a, Cumo::Int32[1, 2], a)
+      assert_equal([30, 63], a.to_a)
+    end
+
     test "a view is read where it is, whether contiguous or not" do
       base = Cumo::SFloat.new(4, 6).seq
       cols = base[true, (0...6).step(2)]
