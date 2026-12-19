@@ -280,43 +280,57 @@ __host__ __device__ static inline dtype c_tanh(dtype x) {
     return z;
 }
 
+// Where |x| is past this, 1 is lost beside it in either precision, and
+// acos(x) is -i*log(2x). The halves keep the hypotenuse from overflowing.
+#define C_HUGE ((rtype)1e18)
+#define c_is_huge(x) (r_abs(CUMO_REAL(x))>C_HUGE || r_abs(CUMO_IMAG(x))>C_HUGE)
+
+__host__ __device__ static inline rtype c_acos_huge_imag(dtype x) {
+    rtype r = r_log(r_hypot(CUMO_REAL(x)/2,CUMO_IMAG(x)/2)) + (rtype)(2*M_LN2);
+    return (CUMO_IMAG(x)<0 || (CUMO_IMAG(x)==0 && CUMO_REAL(x)>0)) ? r : -r;
+}
+
+// c_sqrt halves x so that nothing overflows, which takes the last bit of a
+// subnormal, and its sign with it. An x that is not huge can do without.
+__host__ __device__ static inline dtype c_sqrt_not_huge(dtype x) {
+    rtype r = r_sqrt(2*(r_hypot(CUMO_REAL(x),CUMO_IMAG(x))+r_abs(CUMO_REAL(x))));
+    if (r==0) {
+        return c_zero();
+    }
+    if (CUMO_REAL(x)>0) {
+        return c_new(r/2,CUMO_IMAG(x)/r);
+    }
+    return c_new(r_abs(CUMO_IMAG(x))/r,CUMO_IMAG(x)>=0 ? r/2 : -r/2);
+}
+
+// Kahan's way through p = sqrt(1+x) and m = sqrt(1-x). log(ix + sqrt(1-x*x))
+// adds two terms that cancel on half of the plane, and squares x. The terms
+// added here have the same sign everywhere.
 __host__ __device__ static inline dtype c_asin(dtype x) {
-    dtype z, y;
-    y = c_square(x);
-    CUMO_REAL(y) = 1-CUMO_REAL(y);
-    CUMO_IMAG(y) = -CUMO_IMAG(y);
-    y = c_sqrt(y);
-    CUMO_REAL(y) -= CUMO_IMAG(x);
-    CUMO_IMAG(y) += CUMO_REAL(x);
-    y = c_log(y);
-    CUMO_REAL(z) = CUMO_IMAG(y);
-    CUMO_IMAG(z) = -CUMO_REAL(y);
-    return z;
+    dtype p, m;
+    if (c_is_huge(x)) {
+        return c_new(r_atan2(CUMO_REAL(x),r_abs(CUMO_IMAG(x))),-c_acos_huge_imag(x));
+    }
+    p = c_sqrt_not_huge(c_new(1+CUMO_REAL(x),CUMO_IMAG(x)));
+    m = c_sqrt_not_huge(c_new(1-CUMO_REAL(x),-CUMO_IMAG(x)));
+    return c_new(r_atan2(CUMO_REAL(x),CUMO_REAL(m)*CUMO_REAL(p)-CUMO_IMAG(m)*CUMO_IMAG(p)),
+                 r_asinh(CUMO_REAL(m)*CUMO_IMAG(p)-CUMO_IMAG(m)*CUMO_REAL(p)));
 }
 
 __host__ __device__ static inline dtype c_asinh(dtype x) {
-    dtype z, y;
-    y = c_square(x);
-    CUMO_REAL(y) += 1;
-    y = c_sqrt(y);
-    CUMO_REAL(y) += CUMO_REAL(x);
-    CUMO_IMAG(y) += CUMO_IMAG(x);
-    z = c_log(y);
-    return z;
+    dtype z = c_asin(c_new(-CUMO_IMAG(x),CUMO_REAL(x)));
+    return c_new(CUMO_IMAG(z),-CUMO_REAL(z));
 }
 
 __host__ __device__ static inline dtype c_acos(dtype x) {
-    dtype z, y;
-    y = c_square(x);
-    CUMO_REAL(y) = 1-CUMO_REAL(y);
-    CUMO_IMAG(y) = -CUMO_IMAG(y);
-    y = c_sqrt(y);
-    CUMO_REAL(z) = CUMO_REAL(x)-CUMO_IMAG(y);
-    CUMO_IMAG(z) = CUMO_IMAG(x)+CUMO_REAL(y);
-    y = c_log(z);
-    CUMO_REAL(z) = CUMO_IMAG(y);
-    CUMO_IMAG(z) = -CUMO_REAL(y);
-    return z;
+    dtype p, m;
+    if (c_is_huge(x)) {
+        return c_new(r_atan2(r_abs(CUMO_IMAG(x)),CUMO_REAL(x)),c_acos_huge_imag(x));
+    }
+    p = c_sqrt_not_huge(c_new(1+CUMO_REAL(x),CUMO_IMAG(x)));
+    m = c_sqrt_not_huge(c_new(1-CUMO_REAL(x),-CUMO_IMAG(x)));
+    return c_new(2*r_atan2(CUMO_REAL(m),CUMO_REAL(p)),
+                 r_asinh(CUMO_REAL(p)*CUMO_IMAG(m)-CUMO_IMAG(p)*CUMO_REAL(m)));
 }
 
 __host__ __device__ static inline dtype c_acosh(dtype x) {
