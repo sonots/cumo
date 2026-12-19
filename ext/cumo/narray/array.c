@@ -3,7 +3,8 @@
 
 // mdai: Multi-Dimensional Array Investigation
 typedef struct {
-  size_t shape;
+  size_t shape;   // the elements, where an empty Array is none
+  size_t places;  // the places in the Array, where it is one
   VALUE  val;
 } cumo_na_mdai_item_t;
 
@@ -126,6 +127,7 @@ cumo_na_mdai_alloc(VALUE ary)
     mdai->item = ALLOC_N( cumo_na_mdai_item_t, n );
     for (i=0; i<n; i++) {
         mdai->item[i].shape = 0;
+        mdai->item[i].places = 0;
         mdai->item[i].val = Qnil;
     }
     mdai->item[0].val = ary;
@@ -146,6 +148,7 @@ cumo_na_mdai_realloc(cumo_na_mdai_t *mdai, int n_extra)
     REALLOC_N( mdai->item, cumo_na_mdai_item_t, n );
     for (; i<n; i++) {
         mdai->item[i].shape = 0;
+        mdai->item[i].places = 0;
         mdai->item[i].val = Qnil;
     }
 }
@@ -255,6 +258,9 @@ cumo_na_mdai_investigate(cumo_na_mdai_t *mdai, int ndim)
         }
     }
 
+    if (mdai->item[ndim-1].places < (size_t)RARRAY_LEN(val)) {
+        mdai->item[ndim-1].places = RARRAY_LEN(val);
+    }
     if (len==0) return 1; /* this array is empty */
     if (mdai->item[ndim-1].shape < len) {
         mdai->item[ndim-1].shape = len;
@@ -272,12 +278,17 @@ cumo_na_mdai_ndim(cumo_na_mdai_t *mdai)
     return i;
 }
 
+// A store walks the rows by their place in the Array, so an empty one needs a
+// row too, and is filled with zero. Along the last axis it passes over one.
 static inline void
 cumo_na_mdai_shape(cumo_na_mdai_t *mdai, int ndim, size_t *shape)
 {
     int i;
     for (i=0; i<ndim; i++) {
         shape[i] = mdai->item[i].shape;
+        if (i < ndim-1 && shape[i] < mdai->item[i].places) {
+            shape[i] = mdai->item[i].places;
+        }
     }
 }
 
@@ -464,6 +475,7 @@ cumo_na_composition3(VALUE obj, VALUE *ptype, VALUE *pshape, VALUE *pnary)
     @return [Array<Integer>]
   @example
     Cumo::NArray.array_shape([[1, 2, 3], [4, 5, 6]])  # => [2, 3]
+    Cumo::NArray.array_shape([[], [1, 2]])            # => [2, 2]
 */
 static VALUE
 cumo_na_s_array_shape(VALUE mod, VALUE ary)
