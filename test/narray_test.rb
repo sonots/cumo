@@ -2449,6 +2449,43 @@ class NArrayTest < Test::Unit::TestCase
     assert_equal([fq_want.map(&:to_f), fr_want], [fq.to_a, fr.to_a])
   end
 
+  # The quotient goes into the buffer of an inplace operand, or of one divmod
+  # converted for itself, so both operands have to be read before it is written.
+  test "divmod reads both operands before it writes the quotient" do
+    ways = {
+      "self inplace" => ->(a, b) { a.inplace.divmod(b) },
+      "other inplace" => ->(a, b) { a.divmod(b.inplace) },
+      "both inplace" => ->(a, b) { a.inplace.divmod(b.inplace) },
+      "other an Array" => ->(a, b) { a.divmod(b.to_a) },
+      "other of another class" => ->(a, b) { a.divmod(Cumo::Int8.cast(b)) },
+      "self of another class" => ->(a, b) { Cumo::Int8.cast(a).divmod(b) },
+      "self an inplace view" => lambda { |a, b|
+        base = a.class.zeros(a.size * 2)
+        base[(0..-1).step(2)] = a
+        base[(0..-1).step(2)].inplace.divmod(b)
+      }
+    }
+    unsigned = [Cumo::UInt8, Cumo::UInt16, Cumo::UInt32, Cumo::UInt64]
+    signed = [Cumo::Int8, Cumo::Int16, Cumo::Int32, Cumo::Int64]
+    floats = [Cumo::HFloat, Cumo::BFloat, Cumo::SFloat, Cumo::DFloat]
+    (unsigned + signed + floats).each do |dtype|
+      x = [7, -7, 100, 5, -1, 9, 8]
+      y = [3, 3, -7, 5, 2, 10, 3]
+      x, y = [x, y].map { |v| v.map(&:abs) } if unsigned.include?(dtype)
+      want = x.zip(y).map { |v, w| v.divmod(w) }.transpose
+      ways.each do |label, way|
+        assert_equal(want, way.call(dtype[*x], dtype[*y]).map(&:to_a), "#{dtype} #{label}")
+      end
+    end
+  end
+
+  test "an inplace divmod leaves the quotient in self and other alone" do
+    a = Cumo::Int32[7, -7]
+    b = Cumo::Int32[3, 3]
+    q, r = a.inplace.divmod(b)
+    assert_equal([[2, -3], [1, 2], [2, -3], [3, 3]], [q, r, a, b].map(&:to_a))
+  end
+
   test "divmod returns quotient and remainder" do
     [Cumo::Int32, Cumo::Int64, Cumo::RObject].each do |dtype|
       a = dtype[17, 20, 23]
