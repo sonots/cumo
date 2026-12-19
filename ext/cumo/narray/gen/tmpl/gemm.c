@@ -101,9 +101,18 @@
 
 #include <limits.h>
 
+// The shape an operand had when it was checked. Ruby runs after that, for a
+// conversion, a dup or an allocate, and is free to reshape any operand, so
+// what cuBLAS is told comes from here and not from the array as it is by then.
+typedef struct {
+    int ndim;
+    size_t shape[CUMO_NA_MAX_DIMENSION];
+} gemm_shape_t;
+
 typedef struct {
     <%=scalar_t%> alpha, beta;
-    int m, n, k;
+    int m, n, k, batch;
+    gemm_shape_t a_shape, b_shape, c_shape;
 } gemm_args_t;
 
 typedef struct {
@@ -122,6 +131,13 @@ gemm_int(size_t v, const char *name)
         rb_raise(rb_eRangeError, "%s=%"SZF"u is too large for cuBLAS", name, v);
     }
     return (int)v;
+}
+
+static void
+gemm_keep_shape(gemm_shape_t *s, cumo_narray_t *na)
+{
+    s->ndim = CUMO_NA_NDIM(na);
+    memcpy(s->shape, CUMO_NA_SHAPE(na), sizeof(size_t) * s->ndim);
 }
 
 static bool
@@ -199,10 +215,15 @@ is_batched_f_contiguous(VALUE a)
 
 // How many matrices the operand holds, i.e. the product of its batch dimensions.
 static int
-gemm_batch_count(cumo_narray_t *na)
+gemm_batch_count(const gemm_shape_t *s)
 {
-    size_t matrix_size = ROW_SIZE(na) * COL_SIZE(na);
-    return matrix_size == 0 ? 0 : gemm_int(CUMO_NA_SIZE(na) / matrix_size, "batch count");
+    int i;
+    size_t count = 1;
+
+    for (i = 0; i < s->ndim - 2; i++) {
+        count *= s->shape[i];
+    }
+    return gemm_int(count, "batch count");
 }
 
 // Broadcasts the batch dimensions of a and b against each other, aligned from
@@ -235,38 +256,43 @@ gemm_broadcast_batch(cumo_narray_t *na, cumo_narray_t *nb, size_t *shape, int ba
 // Copies x out to the result's batch dimensions, for an operand whose matrices
 // repeat in a pattern that the one stride cuBLAS takes per operand cannot walk.
 static VALUE
-gemm_expand_batch(VALUE x, const size_t *batch_shape, int batch_ndim)
+gemm_expand_batch(VALUE x, const char *name, gemm_shape_t *s, const size_t *batch_shape, int batch_ndim)
 {
-    cumo_narray_t *nx;
-    size_t *shape = ALLOCA_N(size_t, batch_ndim + 2);
+    gemm_shape_t out;
+    VALUE y;
 
-    CumoGetNArray(x, nx);
-    memcpy(shape, batch_shape, sizeof(size_t) * batch_ndim);
-    shape[batch_ndim] = ROW_SIZE(nx);
-    shape[batch_ndim + 1] = COL_SIZE(nx);
-    return <%=find_tmpl("store").c_func%>(cumo_na_new(cT, batch_ndim + 2, shape), x);
+    out.ndim = batch_ndim + 2;
+    memcpy(out.shape, batch_shape, sizeof(size_t) * batch_ndim);
+    out.shape[batch_ndim] = ROW_SIZE(s);
+    out.shape[batch_ndim + 1] = COL_SIZE(s);
+    y = cumo_na_new(cT, out.ndim, out.shape);
+
+    // A store broadcasts whatever shape x has by now, so x is held to the one
+    // that was checked, once the Ruby that gives the two their buffers has run.
+    cumo_na_arg_ready(x, CUMO_NA_ARG_READ);
+    cumo_na_arg_ready(y, CUMO_NA_ARG_WRITE);
+    cumo_na_arg_pointer_for_shape(x, CUMO_NA_ARG_READ, name, s->ndim, s->shape);
+    *s = out;
+    return <%=find_tmpl("store").c_func%>(y, x);
 }
 
 static gemm_layout_t
-make_gemm_layout(VALUE a)
+make_gemm_layout(VALUE a, const gemm_shape_t *s)
 {
-    cumo_narray_t *na;
     gemm_layout_t layout;
-
-    CumoGetNArray(a, na);
 
     if (cumo_na_debug_flag) {
         printf("f_contiguous:%d, batched_f_contiguous:%d, c_contiguous:%d\n",
-                CUMO_NA_NDIM(na) == 2 && is_f_contiguous(a),
+                s->ndim == 2 && is_f_contiguous(a),
                 is_batched_f_contiguous(a), is_c_contiguous(a));
     }
 
-    if ((CUMO_NA_NDIM(na) == 2 && is_f_contiguous(a)) || is_batched_f_contiguous(a)) {
-        layout.ld = (int)ROW_SIZE(na);
+    if ((s->ndim == 2 && is_f_contiguous(a)) || is_batched_f_contiguous(a)) {
+        layout.ld = (int)ROW_SIZE(s);
         layout.trans = CUBLAS_OP_T;
         layout.a = a;
     } else {
-        layout.ld = (int)COL_SIZE(na);
+        layout.ld = (int)COL_SIZE(s);
         layout.trans = CUBLAS_OP_N;  // transposed
         // force c-contiguous. cuBLAS is given the dimensions of the operand
         // handed in, so the copy has to hold the same elements.
@@ -274,7 +300,7 @@ make_gemm_layout(VALUE a)
     }
     // cuBLAS walks the operand by this stride once per batch, so an operand that
     // holds a single matrix has to be re-read rather than advanced past its end.
-    layout.stride = gemm_batch_count(na) == 1 ? 0 : (long long int)(ROW_SIZE(na) * COL_SIZE(na));
+    layout.stride = gemm_batch_count(s) == 1 ? 0 : (long long int)(ROW_SIZE(s) * COL_SIZE(s));
     return layout;
 }
 
@@ -304,10 +330,8 @@ static void
     gemm_layout_t a_layout, b_layout;
     cublasHandle_t handle = 0;
     cublasStatus_t status = 0;
-    cumo_narray_t* nc;
-    size_t matrix_size;
-    long long int stridec = 0;
-    int batch_count = 0;
+    long long int stridec = (long long int)g->m * g->n;
+    char *a_ptr, *b_ptr, *c_ptr;
 
     // Note that cuBLAS uses the column major matrix representation.
     // We use technic which following site describes:
@@ -320,25 +344,31 @@ static void
     //
     // cublasSgemm(handle,transb,transa,n,m,k,&alpha,b,ldb,a,lda,&beta,c,ldc=n);
 
-    a_layout = make_gemm_layout(a);
-    b_layout = make_gemm_layout(b);
+    a_layout = make_gemm_layout(a, &g->a_shape);
+    b_layout = make_gemm_layout(b, &g->b_shape);
 
     // cuBLAS reads these while it writes c. They are checked as they are handed
     // over, since the layout may have asked Ruby for a dup.
     if (cumo_na_overlaps(c, a_layout.a)) {
-        a_layout = make_gemm_layout(cumo_na_copy(a_layout.a));
+        a_layout = make_gemm_layout(cumo_na_copy(a_layout.a), &g->a_shape);
     }
     if (cumo_na_overlaps(c, b_layout.a)) {
-        b_layout = make_gemm_layout(cumo_na_copy(b_layout.a));
+        b_layout = make_gemm_layout(cumo_na_copy(b_layout.a), &g->b_shape);
     }
 
-    CumoGetNArray(c, nc);
-    matrix_size = ROW_SIZE(nc) * COL_SIZE(nc);
-    stridec = (long long int)matrix_size;
-    batch_count = gemm_int(CUMO_NA_SIZE(nc) / matrix_size, "batch count");
+    if (cumo_na_debug_flag) print_gemm_args(g, &a_layout, &b_layout, stridec, g->batch);
 
-    if (cumo_na_debug_flag) print_gemm_args(g, &a_layout, &b_layout, stridec, batch_count);
+    // Every operand is given its buffer first: that runs allocate, which is
+    // Ruby, and Ruby is free to take the buffer of another operand. Then the
+    // pointers, with no Ruby left to run.
+    cumo_na_arg_ready(a_layout.a, CUMO_NA_ARG_READ);
+    cumo_na_arg_ready(b_layout.a, CUMO_NA_ARG_READ);
+    cumo_na_arg_ready(c, CUMO_NA_ARG_WRITE);
     handle = cumo_cuda_cublas_handle();
+    a_ptr = cumo_na_arg_pointer_for_shape(a_layout.a, CUMO_NA_ARG_READ, "a", g->a_shape.ndim, g->a_shape.shape);
+    b_ptr = cumo_na_arg_pointer_for_shape(b_layout.a, CUMO_NA_ARG_READ, "b", g->b_shape.ndim, g->b_shape.shape);
+    c_ptr = cumo_na_arg_pointer_for_shape(c, CUMO_NA_ARG_WRITE, "c", g->c_shape.ndim, g->c_shape.shape);
+
     status = cublasGemmStridedBatchedEx(
             handle,
             b_layout.trans,
@@ -347,20 +377,20 @@ static void
             g->m,
             g->k,
             &g->alpha,
-            (const void*)(cumo_na_get_pointer_for_read(b_layout.a) + cumo_na_get_offset(b_layout.a)),
+            (const void*)b_ptr,
             <%=cublas_dtype%>,
             b_layout.ld,
             b_layout.stride,
-            (const void*)(cumo_na_get_pointer_for_read(a_layout.a) + cumo_na_get_offset(a_layout.a)),
+            (const void*)a_ptr,
             <%=cublas_dtype%>,
             a_layout.ld,
             a_layout.stride,
             &g->beta,
-            (void*)(cumo_na_get_pointer_for_write(c) + cumo_na_get_offset(c)),
+            (void*)c_ptr,
             <%=cublas_dtype%>,
             g->n,
             stridec,
-            batch_count,
+            g->batch,
             <%=cublas_compute%>,
             CUBLAS_GEMM_DEFAULT);
     cumo_cuda_cublas_check_status(status);
@@ -411,8 +441,8 @@ static VALUE
 {
     VALUE a=self, b, c=Qnil, alpha, beta;
     cumo_narray_t *na, *nb;
-    int a_batch, b_batch, batch, batch_ndim;
-    size_t *shape;
+    int a_batch, b_batch, batch_ndim;
+    size_t shape[CUMO_NA_MAX_DIMENSION];
 
     gemm_args_t g;
     VALUE kw_hash = Qnil;
@@ -447,27 +477,23 @@ static VALUE
     g.m = gemm_int(ROW_SIZE(na), "row size of a");
     g.k = gemm_int(COL_SIZE(na), "column size of a");
     g.n = gemm_int(COL_SIZE(nb), "column size of b");
+    gemm_keep_shape(&g.a_shape, na);
+    gemm_keep_shape(&g.b_shape, nb);
 
     batch_ndim = CUMO_NA_NDIM(na) > CUMO_NA_NDIM(nb) ? CUMO_NA_NDIM(na) - 2 : CUMO_NA_NDIM(nb) - 2;
-    shape = ALLOCA_N(size_t, batch_ndim + 2);
-    batch = gemm_broadcast_batch(na, nb, shape, batch_ndim);
+    g.batch = gemm_broadcast_batch(na, nb, shape, batch_ndim);
 
     // cuBLAS walks each operand with one stride, which reaches an operand
     // holding a single matrix (stride 0) or as many as the result, and a
     // shorter one would be read past its end.
-    a_batch = gemm_batch_count(na);
-    b_batch = gemm_batch_count(nb);
-    if (a_batch != 1 && a_batch != batch) {
-        a = gemm_expand_batch(a, shape, batch_ndim);
+    a_batch = gemm_batch_count(&g.a_shape);
+    b_batch = gemm_batch_count(&g.b_shape);
+    if (a_batch != 1 && a_batch != g.batch) {
+        a = gemm_expand_batch(a, "a", &g.a_shape, shape, batch_ndim);
     }
-    if (b_batch != 1 && b_batch != batch) {
-        b = gemm_expand_batch(b, shape, batch_ndim);
+    if (b_batch != 1 && b_batch != g.batch) {
+        b = gemm_expand_batch(b, "b", &g.b_shape, shape, batch_ndim);
     }
-
-    // na and nb still point into the operands replaced above, which nothing
-    // may hold any longer.
-    CumoGetNArray(a, na);
-    CumoGetNArray(b, nb);
 
     if (c == Qnil) { // c is not given.
         // cuBLAS reads c where beta is not zero, and the allocation below does
@@ -478,26 +504,29 @@ static VALUE
         // A negative zero compares equal to zero but is another bit pattern, so
         // the scalar handed over is the plain one cuBLAS reads no c for.
         g.beta = <%=scalar_zero%>;
-        shape[batch_ndim] = g.m; // ... x m x n
-        shape[batch_ndim + 1] = g.n;
-        c = cumo_na_new(cT, batch_ndim + 2, shape);
+        g.c_shape.ndim = batch_ndim + 2; // ... x m x n
+        memcpy(g.c_shape.shape, shape, sizeof(size_t) * batch_ndim);
+        g.c_shape.shape[batch_ndim] = g.m;
+        g.c_shape.shape[batch_ndim + 1] = g.n;
+        c = cumo_na_new(cT, g.c_shape.ndim, g.c_shape.shape);
     } else {
         cumo_narray_t *nc;
         COPY_OR_CAST_TO(c, cT);
         CumoGetNArray(c, nc);
         CHECK_DIM_GE(nc, 2);
-        if (ROW_SIZE(nc) != ROW_SIZE(na)) {
+        gemm_keep_shape(&g.c_shape, nc);
+        if (ROW_SIZE(nc) != ROW_SIZE(&g.a_shape)) {
             rb_raise(cumo_na_eShapeError,"ROW_SIZE(c)=%"SZF"u must equal to ROW_SIZE(a)=%"SZF"u",
-                    ROW_SIZE(nc), ROW_SIZE(na));
+                    ROW_SIZE(nc), ROW_SIZE(&g.a_shape));
         }
-        if (COL_SIZE(nc) != COL_SIZE(nb)) {
+        if (COL_SIZE(nc) != COL_SIZE(&g.b_shape)) {
             rb_raise(cumo_na_eShapeError,"COL_SIZE(c)=%"SZF"u must equal to COL_SIZE(b)=%"SZF"u",
-                    COL_SIZE(nc), COL_SIZE(nb));
+                    COL_SIZE(nc), COL_SIZE(&g.b_shape));
         }
-        int c_batch = gemm_batch_count(nc);
-        if (c_batch != batch) {
+        int c_batch = gemm_batch_count(&g.c_shape);
+        if (c_batch != g.batch) {
             rb_raise(cumo_na_eShapeError,"batch count of c=%d must equal to %d",
-                    c_batch, batch);
+                    c_batch, g.batch);
         }
         // a and b are duplicated when they are not contiguous, but c is written
         // in place, and cuBLAS writes it as ldc=n stridec=m*n from its offset

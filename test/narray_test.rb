@@ -1567,6 +1567,81 @@ class NArrayTest < Test::Unit::TestCase
           error = ((a.gemm(strided, c.inplace) - want).abs.max(nan: true) / want.abs.max).to_f
           assert_operator(error, :<, tolerance, "a dup that answers c")
         end
+        # The sizes cuBLAS is given are read before the Ruby that converts c,
+        # dups a strided operand or allocates c, and any of it can reshape an
+        # operand that was checked already.
+        sub_test_case "an operand reshaped after it was checked" do
+          setup do
+            @a = dtype.new(4, 4).seq
+            @b = dtype.ones(4, 5)
+            @strided = ->(x) { x[true, (0...x.shape[-1]).to_a] }
+          end
+
+          define_method(:assert_refused) do |name, &call|
+            error = assert_raise(Cumo::NArray::ShapeError, &call)
+            assert_equal("#{name} no longer has the shape the call needs", error.message)
+          end
+
+          test "by the conversion of c" do
+            a = @a
+            c = Object.new
+            c.define_singleton_method(:to_a) { a.reshape!(2, 4, 2) && ([[0] * 5] * 4) }
+            assert_refused("a") { @a.gemm(@b, c) }
+
+            b = @b
+            c.define_singleton_method(:to_a) { b.reshape!(2, 2, 5) && ([[0] * 5] * 4) }
+            assert_refused("b") { dtype.new(4, 4).seq.gemm(@b, c) }
+          end
+
+          test "by the dup of the other one" do
+            a = @a
+            strided = @strided.call(@b)
+            strided.define_singleton_method(:dup) { a.reshape!(2, 8) && super() }
+            assert_refused("a") { @a.gemm(strided) }
+
+            b = @b
+            strided = @strided.call(dtype.new(4, 4).seq)
+            strided.define_singleton_method(:dup) { b.reshape!(2, 10) && super() }
+            assert_refused("b") { strided.gemm(@b) }
+
+            c = dtype.zeros(4, 5).inplace!
+            strided = @strided.call(dtype.new(4, 4).seq)
+            strided.define_singleton_method(:dup) { c.reshape!(5, 4) && super() }
+            assert_refused("c") { strided.gemm(dtype.ones(4, 5), c) }
+          end
+
+          test "by the allocate of the array it is broadcast into" do
+            allocate = dtype.method(:allocate)
+            { "a" => [1, 2, 2, 2], "b" => [2, 1, 2, 2] }.each do |name, shape|
+              x = { "a" => dtype.new(2, 1, 2, 2).seq, "b" => dtype.new(1, 2, 2, 2).seq }
+              pending = true
+              dtype.define_singleton_method(:allocate) do
+                x[name].reshape!(*shape) if pending
+                pending = false
+                allocate.call
+              end
+              assert_refused(name) { x["a"].gemm(x["b"]) }
+            ensure
+              dtype.singleton_class.send(:remove_method, :allocate)
+            end
+          end
+
+          test "by the allocate of c" do
+            a = @a
+            c = dtype.new(4, 5).inplace!
+            c.define_singleton_method(:allocate) { a.reshape!(2, 8) && super() }
+            assert_refused("a") { @a.gemm(@b, c) }
+
+            c = dtype.new(4, 5).inplace!
+            c.define_singleton_method(:allocate) { super() && reshape!(5, 4) }
+            assert_refused("c") { dtype.new(4, 4).seq.gemm(@b, c) }
+
+            c = dtype.new(4, 5).inplace!
+            c.define_singleton_method(:allocate) { super().tap { freeze } }
+            error = assert_raise(RuntimeError) { dtype.new(4, 4).seq.gemm(@b, c) }
+            assert_equal("cannot write to frozen NArray.", error.message)
+          end
+        end
         test "matrix.gemm(matrix) rejects batch dimensions that do not broadcast" do
           a = dtype.new(2, 3, 2, 3).seq
           b = dtype.new(6, 3, 4).seq
