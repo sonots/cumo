@@ -167,8 +167,8 @@ static VALUE
         cumo_cuda_cudnn_check_output(y, cT, ndim + 2, y_shape);
     }
 
-    x_cont = cumo_na_as_contiguous_array(x);
-    w_cont = cumo_na_as_contiguous_array(w);
+    x_cont = cumo_cuda_cudnn_keep_apart(cumo_na_as_contiguous_array(x), &y, 1);
+    w_cont = cumo_cuda_cudnn_keep_apart(cumo_na_as_contiguous_array(w), &y, 1);
 
     r.x_cont = x_cont;
     r.w_cont = w_cont;
@@ -181,7 +181,7 @@ static VALUE
     // ensure below has anything to give back.
     if (b != Qnil) {
         cumo_cuda_cudnn_check_input(b, cT, 1, &out_channels);
-        r.b_cont = cumo_na_as_contiguous_array(b);
+        r.b_cont = cumo_cuda_cudnn_keep_apart(cumo_na_as_contiguous_array(b), &y, 1);
     }
     // Every argument is given its buffer first: that runs allocate, which is
     // Ruby, and Ruby is free to take the buffer of another argument.

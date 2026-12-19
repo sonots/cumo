@@ -82,6 +82,30 @@ cumo_cuda_cudnn_check_input(VALUE in, VALUE type, size_t ndim, size_t *shape)
     }
 }
 
+// cuDNN reads its inputs while it writes its outputs, so an input that shares
+// memory with any of them is read from a copy. One that is not given is nil.
+static inline VALUE
+cumo_cuda_cudnn_keep_apart(VALUE in, const VALUE *outs, size_t n)
+{
+    if (in == Qnil) {
+        return in;
+    }
+    for (size_t i = 0; i < n; ++i) {
+        if (outs[i] != Qnil && cumo_na_overlaps(outs[i], in)) {
+            return cumo_na_copy(in);
+        }
+    }
+    return in;
+}
+
+// Batch normalization also works in place, so the very same elements may be
+// read and written. Any other overlap is copied here too.
+static inline VALUE
+cumo_cuda_cudnn_keep_apart_or_in_place(VALUE in, VALUE out)
+{
+    return cumo_na_store_overlaps(out, in) ? cumo_na_copy(in) : in;
+}
+
 // cuDNN derives the batch norm parameter descriptor from x, and widens it to
 // float for a half x, so the parameters do not always take x's own class.
 static inline void

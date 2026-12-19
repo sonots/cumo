@@ -892,6 +892,132 @@ class CUDNNTest < Test::Unit::TestCase
       end
     end
 
+    # Whether an overlap shows depends on the size and the dtype, since cuDNN
+    # picks another algorithm for another size.
+    sub_test_case "an output that shares memory with an input" do
+      setup do
+        @x = dtype.new(4, 16, 64, 64).rand
+        @g = dtype.new(4, 16, 64, 64).rand
+        @w = dtype.new(16, 16, 3, 3).rand
+        @pool = { stride: 1, pad: 1 }
+        @params = Array.new(4) { param_type.new(1, 16, 1, 1).rand + 0.5 }
+        @axis = { axis: [0, 2, 3] }
+        @tolerance = { Cumo::DFloat => 1e-9, Cumo::SFloat => 1e-4, Cumo::HFloat => 2e-2, Cumo::BFloat => 2e-1 }[dtype]
+      end
+
+      # The elements of base from offset on, seen in another shape.
+      def part(base, offset, shape)
+        flat = base.view
+        flat.reshape!(base.size)
+        v = flat[offset...(offset + shape.reduce(:*))]
+        v.reshape!(*shape)
+        v
+      end
+
+      # Two arrays of x's shape, the second 16 elements further on.
+      def shifted
+        base = @x.class.new(@x.size + 16).rand
+        [part(base, 0, @x.shape), part(base, 16, @x.shape)]
+      end
+
+      def assert_close(want, got, label)
+        want = Cumo::DFloat.cast(want)
+        error = ((Cumo::DFloat.cast(got) - want).abs.max(nan: true) / want.abs.max).to_f
+        assert_operator(error, :<=, @tolerance, label)
+      end
+
+      %i[conv conv_transpose].each do |name|
+        test "#{name} #{dtype}" do
+          want = @x.send(name, @w, pad: 1)
+          y = @x.dup
+          assert_close(want, y.send(name, @w, pad: 1, y: y), "x")
+          x, y = shifted
+          assert_close(x.dup.send(name, @w, pad: 1), x.send(name, @w, pad: 1, y: y), "a part of x")
+          y = @g.dup
+          w = part(y, 0, @w.shape)
+          assert_close(@x.send(name, w.dup, pad: 1), @x.send(name, w, pad: 1, y: y), "w")
+          y = @g.dup
+          b = part(y, 0, [16])
+          assert_close(@x.send(name, @w, b: b.dup, pad: 1), @x.send(name, @w, b: b, pad: 1, y: y), "b")
+        end
+      end
+
+      test "conv_grad_w #{dtype}" do
+        want = @x.conv_grad_w(@g, @w.shape, pad: 1)
+        x = @x.dup
+        assert_close(want, x.conv_grad_w(@g, @w.shape, pad: 1, gw: part(x, 0, @w.shape)), "x")
+        gy = @g.dup
+        assert_close(want, @x.conv_grad_w(gy, @w.shape, pad: 1, gw: part(gy, 0, @w.shape)), "gy")
+      end
+
+      %i[max_pool avg_pool].each do |name|
+        test "#{name} and its backward #{dtype}" do
+          y = @x.send(name, [3, 3], **@pool)
+          x = @x.dup
+          assert_close(y, x.send(name, [3, 3], **@pool, y: x), "x")
+          want = @x.send(:"#{name}_backward", y, @g, [3, 3], **@pool)
+          x = @x.dup
+          assert_close(want, x.send(:"#{name}_backward", y, @g, [3, 3], **@pool, gx: x), "x")
+          gy = @g.dup
+          assert_close(want, @x.send(:"#{name}_backward", y, gy, [3, 3], **@pool, gx: gy), "gy")
+          gx = y.dup
+          assert_close(want, @x.send(:"#{name}_backward", gx, @g, [3, 3], **@pool, gx: gx), "y")
+        end
+      end
+
+      test "batch_norm, fixed_batch_norm and batch_norm_backward #{dtype}" do
+        gamma, beta, mean, var = @params
+        run = {
+          "batch_norm" => ->(x, **o) { x.batch_norm(gamma, beta, **@axis, **o) },
+          "fixed_batch_norm" => ->(x, **o) { x.fixed_batch_norm(gamma, beta, mean, var, **@axis, **o) }
+        }
+        run.each do |label, f|
+          x, y = shifted
+          assert_close(f.call(x.dup), f.call(x, y: y), "#{label} a part of x")
+          x = @x.dup
+          assert_close(f.call(@x), f.call(x, y: x), "#{label} in place")
+        end
+        gy, gx = shifted
+        want = @x.batch_norm_backward(gamma, gy.dup, **@axis)
+        got = @x.batch_norm_backward(gamma, gy, **@axis, gx: gx)
+        3.times { |i| assert_close(want[i], got[i], "batch_norm_backward #{i}") }
+        want = @x.batch_norm_backward(gamma, @g, **@axis)
+        gy = @g.dup
+        assert_close(want[0], @x.batch_norm_backward(gamma, gy, **@axis, gx: gy)[0], "batch_norm_backward in place")
+      end
+
+      # cuDNN writes the statistics and the gradients of the parameters too
+      test "the small outputs of batch normalization #{dtype}" do
+        shape = [1, 16, 1, 1]
+        fresh = lambda do
+          { running_mean: param_type.zeros(*shape),
+            running_var: param_type.ones(*shape),
+            mean: param_type.zeros(*shape),
+            inv_std: param_type.zeros(*shape) }
+        end
+        fresh.call.each_key do |out|
+          2.times do |i|
+            given = @params.first(2).map(&:dup)
+            want = @x.batch_norm(*@params.first(2), **@axis, **fresh.call, out => given[i].dup)
+            got = @x.batch_norm(*given, **@axis, **fresh.call, out => given[i])
+            assert_close(want, got, "parameter #{i} as #{out}")
+          end
+        end
+        next unless param_type == dtype
+
+        x = @x.dup
+        want = @x.batch_norm(*@params.first(2), **@axis, mean: param_type.zeros(*shape), inv_std: param_type.zeros(*shape))
+        got = x.batch_norm(*@params.first(2), **@axis, mean: part(x, 0, shape), inv_std: param_type.zeros(*shape))
+        assert_close(want, got, "x as mean")
+        want = @x.batch_norm_backward(@params[0], @g, **@axis)
+        %i[ggamma gbeta].each do |out|
+          gy = @g.dup
+          got = @x.batch_norm_backward(@params[0], gy, **@axis, out => part(gy, 0, shape))
+          3.times { |i| assert_close(want[i], got[i], "gy as #{out}, #{i}") }
+        end
+      end
+    end
+
     sub_test_case "given output arrays" do
       setup do
         @x_shape = [2, 3, 5, 3]

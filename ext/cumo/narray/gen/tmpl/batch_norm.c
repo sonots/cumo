@@ -172,6 +172,13 @@ static VALUE
     } else {
         cumo_cuda_cudnn_check_output(y, cT, x_ndim, x_shape);
     }
+    {
+        VALUE outs[] = {y, running_mean, running_var, mean, inv_std};
+        x_cont = cumo_cuda_cudnn_keep_apart_or_in_place(x_cont, y);
+        x_cont = cumo_cuda_cudnn_keep_apart(x_cont, outs + 1, 4);
+        gamma_cont = cumo_cuda_cudnn_keep_apart(gamma_cont, outs, 5);
+        beta_cont = cumo_cuda_cudnn_keep_apart(beta_cont, outs, 5);
+    }
 
     // Every argument is given its buffer first: that runs allocate, which is
     // Ruby, and Ruby is free to take the buffer of another argument.
