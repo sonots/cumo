@@ -2062,6 +2062,35 @@ class NArrayTest < Test::Unit::TestCase
     assert { a[:sum, true].mulsum(wide) == Cumo::SFloat.cast(a)[:sum, true].mulsum(wide) }
   end
 
+  test "median of two middle elements whose sum the type cannot hold" do
+    [Cumo::Int8, Cumo::Int16, Cumo::Int32, Cumo::Int64].each do |t|
+      max = t::MAX
+      min = t::MIN
+      means = {
+        [max, max] => max, [max - 1, max] => max - 1, [0, max] => max / 2, [-1, max] => max / 2,
+        [min, min] => min, [min, min + 1] => min + 1, [min, -1] => min / 2, [min, 0] => min / 2,
+        [min, max] => 0, [-4, -1] => -2, [-1, 2] => 0
+      }
+      assert_equal(means.values, t.cast(means.keys).median(axis: 1).to_a, t)
+      assert_equal([max], t[min, max, max, max].median.to_a, t)
+    end
+    [Cumo::UInt8, Cumo::UInt16, Cumo::UInt32, Cumo::UInt64].each do |t|
+      max = t::MAX
+      means = { [max, max] => max, [max - 1, max] => max - 1, [1, max] => (max + 1) / 2, [0, max] => max / 2 }
+      assert_equal(means.values, t.cast(means.keys).median(axis: 1).to_a, t)
+    end
+    { Cumo::SFloat => [2.0**127, 2.0**-149], Cumo::DFloat => [2.0**1023, 2.0**-1074] }.each do |t, (large, tiny)|
+      means = {
+        [large, large * 1.5] => large * 1.25, [-large * 1.5, -large] => -large * 1.25, [t::MAX, t::MAX] => t::MAX,
+        [-large, large] => 0.0, [tiny, tiny] => tiny, [large, Float::INFINITY] => Float::INFINITY
+      }
+      [false, true].each do |nan|
+        assert_equal(means.values, t.cast(means.keys).median(axis: 1, nan: nan).to_a, "#{t} nan: #{nan}")
+      end
+      assert_equal([large], t[large, Float::NAN, large].median.to_a, t)
+    end
+  end
+
   # median and sort stood a copy of the receiver in its place before reading the
   # axes it marked, and the copy does not carry the marking. sort_index in the
   # same directory reads them first and copies after, which is what these do now.
