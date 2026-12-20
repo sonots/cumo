@@ -30,16 +30,15 @@ module Cumo::CUDA
     # Writes the log, the name, the options and the source with line numbers
     # to io.
     def dump(io)
-      lines = @source.split("\n")
-      digits = Math.log10(lines.size).floor + 1
-      linum_fmt = "%0#{digits}d "
+      lines = @source.lines("\n", chomp: true)
+      digits = lines.size.to_s.size
       io.puts("NVRTC compilation error: #{@msg}")
       io.puts("-----")
       io.puts("Name: #{@name}")
       io.puts("Options: #{@options.join(' ')}")
       io.puts("CUDA source:")
-      lines.each.with_index do |line, i|
-        io.puts(linum_fmt.sprintf(i + 1) << line.rstrip)
+      lines.each.with_index(1) do |line, number|
+        io.puts(format("%0*d %s", digits, number, line))
       end
       io.puts("-----")
       io.flush
