@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "stringio"
 require_relative "../test_helper"
 
 module Cumo::CUDA
@@ -42,6 +43,60 @@ module Cumo::CUDA
         compiler = Compiler.new
         source = "__global__ void k() {something_wrong}\n"
         assert_raise(CompileError) { compiler.compile_using_nvrtc(source) }
+      end
+    end
+
+    sub_test_case "CUMO_DUMP_CUDA_SOURCE_ON_ERROR" do
+      def setup
+        @orig_env = ENV.fetch("CUMO_DUMP_CUDA_SOURCE_ON_ERROR", nil)
+        @orig_stderr = $stderr
+        ENV["CUMO_DUMP_CUDA_SOURCE_ON_ERROR"] = "1"
+        $stderr = StringIO.new
+      end
+
+      def teardown
+        $stderr = @orig_stderr
+        ENV["CUMO_DUMP_CUDA_SOURCE_ON_ERROR"] = @orig_env
+      end
+
+      def test_the_source_is_written_and_the_compile_error_is_raised
+        source = "__global__ void k() {\n  something_wrong\n}\n"
+        error = assert_raise(CompileError) { Compiler.new.compile_using_nvrtc(source) }
+        assert_include(error.message, "something_wrong")
+        assert_include($stderr.string, "CUDA source:\n1 __global__ void k() {\n2   something_wrong\n3 }\n-----\n")
+      end
+
+      def test_a_wrong_option_raises_the_compile_error
+        error = assert_raise(CompileError) { Compiler.new.compile_with_cache("", options: ["-no-such-option"]) }
+        assert_include(error.message, "-no-such-option")
+        assert_include($stderr.string, "CUDA source:\n-----\n")
+      end
+
+      def test_a_source_that_is_not_valid_utf8_raises_the_compile_error
+        source = "__global__ void k() {something_wrong} // \xE9\n"
+        assert_raise(CompileError) { Compiler.new.compile_using_nvrtc(source) }
+        assert_include($stderr.string.b, "\n1 __global__ void k() {something_wrong} // \xE9\n".b)
+      end
+    end
+
+    sub_test_case "CompileError#dump" do
+      def test_the_whole_output
+        source = "first \r\n\n#{"// comment\n" * 7}tenth"
+        io = StringIO.new
+        CompileError.new("the log", source, "k.cu", ["-a", "-b"]).dump(io)
+        comments = (3..9).map { |i| "0#{i} // comment\n" }.join
+        assert_equal(<<~OUTPUT, io.string)
+          NVRTC compilation error: the log
+          -----
+          Name: k.cu
+          Options: -a -b
+          CUDA source:
+          01 first\s
+          02\s
+          #{comments.chomp}
+          10 tenth
+          -----
+        OUTPUT
       end
     end
 
