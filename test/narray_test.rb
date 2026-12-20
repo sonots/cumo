@@ -2654,6 +2654,51 @@ class NArrayTest < Test::Unit::TestCase
     assert_equal([5.0, "a"], Cumo::RObject[x.sum, "a"].to_a)
   end
 
+  test "an empty row in an Array keeps its place" do
+    types = [Cumo::DFloat, Cumo::HFloat, Cumo::Int32, Cumo::SComplex, Cumo::RObject, Cumo::Bit]
+    types.each do |dtype|
+      {
+        [[], [1]] => [[0], [1]],
+        [[1], []] => [[1], [0]],
+        [[1, 1], [], [1]] => [[1, 1], [0, 0], [1, 0]],
+        [[], 1, [1]] => [[0], [1], [1]],
+        [[1...1], [1]] => [[0], [1]],
+        [1...1, [1]] => [[0], [1]],
+        [[], 0..1, [1, 1]] => [[0, 0], [0, 1], [1, 1]],
+        [[1, [], 1], [[1]]] => [[[1], [0], [1]], [[1], [0], [0]]],
+        [[], dtype[[1, 1], [1, 1]]] => [[[0, 0], [0, 0]], [[1, 1], [1, 1]]],
+        [[[[[[], [1]]]]]] => [[[[[[0], [1]]]]]],
+        [[], dtype[1, 1]] => [[0, 0], [1, 1]],
+        [[], [[1, 1]]] => [[[0, 0]], [[1, 1]]],
+        [[[], []], [[1]]] => [[[0], [0]], [[1], [0]]],
+        [[[], [1]], [[1], []]] => [[[0], [1]], [[1], [0]]]
+      }.each do |rows, want|
+        got = dtype.cast(rows)
+        assert_equal(want, got.to_a, "#{dtype}: #{rows}")
+        assert_equal(got.shape, Cumo::NArray.array_shape(rows), "#{dtype}: #{rows}")
+        assert_equal(got.shape, dtype.new_like(rows).shape, "#{dtype}: #{rows}")
+      end
+    end
+
+    assert_equal([[0], [7]], Cumo::NArray[[], [7]].to_a)
+    assert_equal([[1], [8]], (Cumo::Int32.ones(2, 1) + [[], [7]]).to_a)
+    assert_equal([[0], [7], [8]], Cumo::NArray.vstack([[[], [7]], [[8]]]).to_a)
+  end
+
+  # Along the last axis a store passes over an empty Array
+  test "an empty Array among the elements of a row takes no place" do
+    [Cumo::DFloat, Cumo::RObject, Cumo::Bit].each do |dtype|
+      {
+        [1, [], 1] => [1, 1], [[], 1] => [1], [[[], []], 1] => [1], [[1, [], 1], [1]] => [[1, 1], [1, 0]],
+        [] => [], [[]] => [], [[], []] => [], [[[], []], []] => []
+      }.each do |ary, want|
+        got = dtype.cast(ary)
+        assert_equal(want, got.to_a, "#{dtype}: #{ary}")
+        assert_equal(got.shape, Cumo::NArray.array_shape(ary), "#{dtype}: #{ary}")
+      end
+    end
+  end
+
   test "what allocate answers is kept as an object in an Array" do
     empty = Cumo::RObject.allocate
     assert_same(empty, Cumo::RObject[empty, 1].to_a[0])
