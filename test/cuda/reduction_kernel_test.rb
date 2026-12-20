@@ -268,6 +268,42 @@ module Cumo::CUDA
       assert { close(in_double.call(z), [Cumo::DFloat.cast(z).sum.to_f], 0.1) }
     end
 
+    test "a number is seen by the post expression, the reduce expression and the identity whatever the length" do
+      scaled = ReductionKernel.new("T p, T x, int32 m", "T y, T z", "x", "a + b", "y = a * m + p; z = a - p", "0", "scaled_sum")
+      # No chunk of the first pass reaches the cap, so the second pass has to know it.
+      capped = ReductionKernel.new("T x, T cap", "T y", "x", "a + b < cap ? a + b : cap", "y = a", "0", "capped_sum")
+      floored = ReductionKernel.new("T x, T least", "T y", "x", "a > b ? a : b", "y = a", "least", "floored_max")
+      half = ReductionKernel.new("T x, T s", "float32 y", "x", "a + b", "y = a * (float)s", "0", "half_scaled_sum")
+      [8, 1 << 20].each do |size|
+        [Cumo::DFloat, Cumo::Int64].each do |type|
+          x = type.ones(size, 2)
+          y, z = scaled.call(5, x, 3, axis: 0)
+          assert_equal([[(size * 3) + 5] * 2, [size - 5] * 2], [y.to_a, z.to_a])
+          assert_equal([[size, 1_000_000].min] * 2, capped.call(x, 1_000_000, axis: 0).to_a)
+          assert_equal([4, 4], floored.call(x, 4, axis: 0).to_a)
+          assert_equal([1, 1], floored.call(x, 0, axis: 0).to_a)
+        end
+        assert_equal([size * 0.5], half.call(Cumo::HFloat.ones(size), 0.5).to_a)
+      end
+      assert_equal([2, 2, 2, 1], [scaled, capped, floored, half].map { |k| k.instance_variable_get(:@finals).size })
+    end
+
+    test "a number named blockDim does not hide the size of the block" do
+      k = ReductionKernel.new("T x, T blockDim", "T y", "x * blockDim", "a + b", "y = a", "0", "named_block_dim")
+      [8, 1 << 20].each { |size| assert_equal([size * 3] * 2, k.call(Cumo::Int64.ones(size, 2), 3, axis: 0).to_a) }
+      many = k.call(Cumo::Int64.ones(1 << 14, 5), 3, axis: 0)
+      assert_equal([3 << 14] * 5, many.to_a)
+    end
+
+    test "an input given as a number and then as an NArray takes a second pass of its own" do
+      k = ReductionKernel.new("T x, T w", "T y", "x * w", "a + b", "y = a", "0", "weighted_either_way")
+      x = Cumo::DFloat.ones(1 << 20)
+      assert_equal([2.0 * x.size], k.call(x, 2.0).to_a)
+      assert_equal([3.0 * x.size], k.call(x, Cumo::DFloat.new(x.size).fill(3)).to_a)
+      assert_equal([4.0 * x.size], k.call(x, 4.0).to_a)
+      assert_equal(2, k.instance_variable_get(:@finals).size)
+    end
+
     test "the kernel is compiled once per set of types and dimensions left after merging" do
       k = ReductionKernel.new("T x", "T y", "x", "a + b", "y = a", "0", "once")
       x = Cumo::SFloat.new(3, 4).seq
