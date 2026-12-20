@@ -614,6 +614,30 @@ ndloop_check_shape(cumo_na_md_loop_t *lp, int nf_dim, cumo_narray_t *na)
 }
 
 
+// An input repeats along an axis it has once or not at all. What is written
+// over must not: every element walked needs a place of its own, or all but one
+// are lost, and which one stays is up to the kernel. An empty walk loses none.
+static void
+ndloop_check_overwrite(cumo_na_md_loop_t *lp, int nf_dim, cumo_narray_t *na)
+{
+    int i, k;
+    int dim_beg = lp->ndim + nf_dim - na->ndim;
+
+    for (k = 0; k < lp->ndim; k++) {
+        i = lp->trans_map[k];
+        if (k < dim_beg) {
+            if (lp->n[i] > 1) {
+                rb_raise(cumo_na_eShapeError,"%d-dimensional shape1 has no axis for shape2[%d](=%"SZF"u)",
+                         na->ndim, k, lp->n[i]);
+            }
+        } else if (lp->n[i] > na->shape[k - dim_beg]) {
+            rb_raise(cumo_na_eShapeError,"shape1[%d](=%"SZF"u) != shape2[%d](=%"SZF"u)",
+                     k - dim_beg, na->shape[k - dim_beg], k, lp->n[i]);
+        }
+    }
+}
+
+
 /*
 na->shape[i] == lp->n[ dim_map[i] ]
  */
@@ -748,6 +772,14 @@ na->shape[i] == lp->n[ dim_map[i] ]
             for (i=0; i<=max_nd; i++) {
                 LITER(lp,i,j).step = 1;
             }
+        }
+    }
+
+    // once every input has had its say in the shape
+    for (j=0; j<nf->nin; j++) {
+        if (nf->ain[j].type == CUMO_OVERWRITE) {
+            CumoGetNArray(RARRAY_AREF(args,j),na);
+            ndloop_check_overwrite(lp, nf->ain[j].dim, na);
         }
     }
 }

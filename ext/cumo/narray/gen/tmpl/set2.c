@@ -25,6 +25,7 @@ static void
 
   @param [Cumo::NArray,Numeric,Array] a1  The new <%= name == "set_real" ? "real" : "imaginary" %> parts.
   @return [Object] a1
+  @raise [Cumo::NArray::ShapeError] when a1 has neither shape.
 */
 static VALUE
 <%=c_func(1)%>(VALUE self, VALUE a1)
