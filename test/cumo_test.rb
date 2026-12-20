@@ -147,6 +147,37 @@ class CumoTest < Test::Unit::TestCase
     assert_equal(1, bit_view[false])
   end
 
+  def test_compatible_mode_converts_an_array_of_one_element
+    pairs = [
+      [Cumo::DFloat[2.5], 2.5],
+      [Cumo::DFloat[[2.5]], 2.5],
+      [Cumo::DFloat.cast(2.5), 2.5],
+      [Cumo::DFloat[1, 2.5, 4][1..1], 2.5],
+      [Cumo::UInt64[2**64 - 1], 2**64 - 1],
+      [Cumo::Bit[0, 0, 1][2..2], 1],
+      [Cumo::RObject[7r / 2], 7r / 2]
+    ]
+    Cumo.enable_compatible_mode
+    pairs.each do |a, element|
+      want = [element.to_i, element.to_f, Complex(element)]
+      got = [a.to_i, a.to_f, a.to_c]
+      assert_equal(want, got, a.class)
+      assert_equal(want.map(&:class), got.map(&:class), a.class)
+    end
+    assert_equal(Complex(1, 2), Cumo::DComplex[Complex(1, 2)].to_c)
+    assert_raise(RangeError) { Cumo::DComplex[Complex(1, 2)].to_f }
+    assert_raise(TypeError) { Cumo::DFloat[1, 2].to_f }
+  end
+
+  def test_compatible_mode_converts_the_object_an_robject_holds
+    held = Cumo::DFloat.cast(2.5)
+    def held.to_f = 91.5
+    a = Cumo::RObject.new(1).fill(held)
+    assert_equal(91.5, a.to_f)
+    Cumo.enable_compatible_mode
+    assert_equal(91.5, a.to_f)
+  end
+
   def test_compatible_mode_extracts_zero_dimensional_reduction_results
     Cumo.enable_compatible_mode
     a = Cumo::DFloat[3, 1, 7]

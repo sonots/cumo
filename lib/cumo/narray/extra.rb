@@ -120,7 +120,7 @@ module Cumo
     # @raise [TypeError] unless self has exactly one element.
     def to_i
       if size == 1
-        self[0].extract_cpu.to_i
+        aref_cpu(0).to_i
       else
         # convert to Int?
         raise TypeError, "can't convert #{self.class} into Integer"
@@ -132,7 +132,7 @@ module Cumo
     # @raise [TypeError] unless self has exactly one element.
     def to_f
       if size == 1
-        self[0].extract_cpu.to_f
+        aref_cpu(0).to_f
       else
         # convert to DFloat?
         raise TypeError, "can't convert #{self.class} into Float"
@@ -144,7 +144,7 @@ module Cumo
     # @raise [TypeError] unless self has exactly one element.
     def to_c
       if size == 1
-        Complex(self[0].extract_cpu)
+        Complex(aref_cpu(0))
       else
         # convert to DComplex?
         raise TypeError, "can't convert #{self.class} into Complex"
