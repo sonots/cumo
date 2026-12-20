@@ -2654,6 +2654,75 @@ class NArrayTest < Test::Unit::TestCase
     assert_equal([5.0, "a"], Cumo::RObject[x.sum, "a"].to_a)
   end
 
+  # An input repeats along an axis of length 1. A receiver that did so kept one
+  # of the values written to it and lost the others without an error.
+  sub_test_case "a receiver that cannot hold what is stored into it" do
+    smaller = [[[1], [2]], [[1, 3], [2, 3]], [[2, 1], [2, 3]], [[2, 1], [3]], [[1, 1], [3]],
+               [[3], [2, 3]], [[2, 3], [4, 2, 3]]]
+    holds = [[[3], [1, 3]], [[1], [1, 1]], [[2, 3], [3]], [[2, 3], [2, 1]], [[2, 3], [1, 1, 1]],
+             [[1, 0], [0]], [[2, 0], [1]], [[2, 3], [2, 3]]]
+
+    [Cumo::DFloat, Cumo::HFloat, Cumo::Int32, Cumo::DComplex, Cumo::RObject, Cumo::Bit].each do |dtype|
+      test "store #{dtype}" do
+        smaller.each do |to, from|
+          [dtype, Cumo::DFloat, Cumo::Bit].uniq.each do |other|
+            next if dtype == Cumo::Bit && other == Cumo::DFloat
+
+            x = dtype.zeros(*to)
+            label = "#{other}#{from} into #{to}"
+            assert_raise(Cumo::NArray::ShapeError, label) { x.store(other.ones(*from)) }
+            assert_equal(dtype.zeros(*to), x, label)
+          end
+        end
+        holds.each do |to, from|
+          assert_equal(dtype.ones(*to), dtype.zeros(*to).store(dtype.ones(*from)), "#{from} into #{to}")
+        end
+        # nothing is lost where there is nothing to store
+        [[[1], [0]], [[3], [0, 3]]].each do |to, from|
+          assert_equal(dtype.ones(*to), dtype.ones(*to).store(dtype.ones(*from)), "#{from} into #{to}")
+        end
+      end
+    end
+
+    test "[]=" do
+      [[[3], [0..0], [2]], [[3], [[0]], [2]], [[3], [0], [2]], [[2, 3], [0..0, true], [2, 3]],
+       [[2, 3], [true, 0..0], [2, 3]], [[2, 3], [0, true], [2, 3]], [[2, 3], [0, 0], [2]],
+       [[2, 3], [], [4, 2, 3]]].each do |shape, index, from|
+        x = Cumo::DFloat.new(*shape).seq
+        assert_raise(Cumo::NArray::ShapeError, index.to_s) { x[*index] = Cumo::DFloat.zeros(*from) }
+        assert_equal(Cumo::DFloat.new(*shape).seq, x, index.to_s)
+      end
+      x = Cumo::DFloat.new(3).seq
+      assert_raise(Cumo::NArray::ShapeError) { x[x.eq(1)] = Cumo::DFloat[7, 8] }
+      x[0] = Cumo::DFloat[5]
+      x[x.eq(1)] = Cumo::DFloat[7]
+      assert_equal([5, 7, 2], x.to_a)
+
+      bits = Cumo::Bit[0, 1, 0]
+      assert_raise(Cumo::NArray::ShapeError) { bits[0..0] = Cumo::Bit[1, 1] }
+      assert_equal([0, 1, 0], bits.to_a)
+    end
+
+    test "a 0-dimensional receiver" do
+      x = Cumo::DFloat.cast(5)
+      assert_raise(Cumo::NArray::ShapeError) { x.store(Cumo::DFloat[1, 2]) }
+      assert_equal(5, x.to_f)
+      assert_equal(3, x.store(Cumo::DFloat[3]).to_f)
+    end
+
+    test "the parts of a complex array" do
+      smaller.each do |to, from|
+        x = Cumo::SComplex.ones(*to)
+        assert_raise(Cumo::NArray::ShapeError, "#{from} into #{to}") { x.imag = Cumo::SFloat.ones(*from) }
+        assert_raise(Cumo::NArray::ShapeError, "#{from} into #{to}") { x.set_real(Cumo::SFloat.zeros(*from)) }
+        assert_equal(Cumo::SComplex.ones(*to), x, "#{from} into #{to}")
+      end
+      x = Cumo::SComplex.ones(2, 2)
+      x.imag = Cumo::SFloat[3, 4]
+      assert_equal([[1 + 3i, 1 + 4i]] * 2, x.to_a)
+    end
+  end
+
   test "an empty row in an Array keeps its place" do
     types = [Cumo::DFloat, Cumo::HFloat, Cumo::Int32, Cumo::SComplex, Cumo::RObject, Cumo::Bit]
     types.each do |dtype|
