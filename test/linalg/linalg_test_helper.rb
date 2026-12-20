@@ -25,11 +25,11 @@ module LinalgTestHelper
     a.first.is_a?(Array) ? c : c.first
   end
 
-  def assert_close(expected, actual, delta)
+  def assert_close(expected, actual, delta, message = nil)
     expected = [expected].flatten
     actual = [actual.is_a?(Cumo::NArray) ? actual.to_a : actual].flatten
-    assert_equal(expected.size, actual.size)
-    expected.zip(actual) { |e, a| assert_operator((e - a).abs, :<=, delta) }
+    assert_equal(expected.size, actual.size, message)
+    expected.zip(actual) { |e, a| assert_operator((e - a).abs, :<=, delta, message) }
   end
 
   private
