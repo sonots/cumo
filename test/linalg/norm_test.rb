@@ -104,6 +104,74 @@ class LinalgNormTest < Test::Unit::TestCase
     assert_equal([1, 1, 1], Cumo::Linalg.norm(t, keepdims: true).shape)
   end
 
+  sub_test_case "compatible mode" do
+    def with_compatible_mode(enabled)
+      original = Cumo.compatible_mode_enabled?
+      enabled ? Cumo.enable_compatible_mode : Cumo.disable_compatible_mode
+      yield
+    ensure
+      original ? Cumo.enable_compatible_mode : Cumo.disable_compatible_mode
+    end
+
+    def assert_same_in_both_modes(tol, message, &block)
+      expected, actual = [false, true].map { |enabled| with_compatible_mode(enabled, &block) }
+      assert_equal(expected.class, actual.class, message)
+      assert_equal(expected.shape, actual.shape, message) if expected.is_a?(Cumo::NArray)
+      assert_close(expected.is_a?(Cumo::NArray) ? expected.to_a : expected, actual, tol, message)
+    end
+
+    def assert_norms_same_in_both_modes(tol, array, ords, axes)
+      ords.product(axes, [false, true]) do |ord, axis, keepdims|
+        message = "#{array.class}#{array.shape} ord: #{ord.inspect}, axis: #{axis.inspect}, keepdims: #{keepdims}"
+        assert_same_in_both_modes(tol, message) { Cumo::Linalg.norm(array, ord, axis: axis, keepdims: keepdims) }
+      end
+    end
+
+    {
+      Cumo::DFloat => 1e-12, Cumo::SFloat => 1e-5, Cumo::DComplex => 1e-12, Cumo::SComplex => 1e-5, Cumo::Int32 => 1e-12
+    }.each do |type, tol|
+      test "vector norms of #{type} answer the same" do
+        ords = [nil, 0, 1, -1, 2, 3, 0.5, 'inf', '-inf']
+        assert_norms_same_in_both_modes(tol, linalg_array(type, [3, -4, 1]), ords, [nil, 0, -1])
+        assert_norms_same_in_both_modes(tol, linalg_array(type, [[1, 2, -3], [-4, 1, 5]]), ords, [0, 1])
+      end
+
+      test "matrix norms of #{type} answer the same" do
+        ords = [nil, 'fro', 1, -1, 'inf', '-inf']
+        assert_norms_same_in_both_modes(tol, linalg_array(type, [[1, 2, -3], [-4, 1, 5]]), ords, [nil, [0, 1], [1, 0]])
+        assert_norms_same_in_both_modes(tol, linalg_array(type, [[[1, 2], [-4, 1]], [[0, 3], [2, -2]]]), ords, [[1, 2], [2, 0]])
+      end
+
+      test "matrix norms of #{type} from the singular values answer the same" do
+        omit_unless_cusolver
+        ords = ['nuc', 2, -2]
+        assert_norms_same_in_both_modes(tol, linalg_array(type, [[1, 2, -3], [-4, 1, 5]]), ords, [nil, [0, 1], [1, 0]])
+        assert_norms_same_in_both_modes(tol, linalg_array(type, [[[1, 2], [-4, 1]], [[0, 3], [2, -2]]]), ords, [[1, 2], [2, 0]])
+      end
+    end
+
+    test "the classes norm answers" do
+      with_compatible_mode(true) do
+        assert_equal([7, Integer], Cumo::Linalg.norm(Cumo::Int32[3, -4], 1).then { |x| [x, x.class] })
+        assert_equal([2.0, Float], Cumo::Linalg.norm(Cumo::Bit[1, 1, 0], 1).then { |x| [x, x.class] })
+        assert_equal([3.0, Float], Cumo::Linalg.norm(Cumo::DFloat.cast(-3), 1, axis: 0).then { |x| [x, x.class] })
+        assert_equal([Complex(1.0, 0.0), Complex], Cumo::Linalg.norm(Cumo::SComplex[3i, 0], 0).then { |x| [x, x.class] })
+        fro = Cumo::Linalg.norm(Cumo::SFloat[[3, 4]], 'fro', axis: [0, 1])
+        assert_equal([Cumo::DFloat, [], 5.0], [fro.class, fro.shape, fro.extract_cpu])
+        fro = Cumo::Linalg.norm(Cumo::SFloat[[[3, 4]]], 'fro', axis: [1, 2])
+        assert_equal([Cumo::SFloat, [1], [5.0]], [fro.class, fro.shape, fro.to_a])
+      end
+    end
+
+    test "cond answers the same" do
+      omit_unless_cusolver
+      matrix = Cumo::DFloat[[3, 1], [1, 4]]
+      [nil, 'fro', 'nuc', 1, -1, 2, -2, 'inf', '-inf'].each do |ord|
+        assert_same_in_both_modes(1e-12, ord.inspect) { Cumo::Linalg.cond(matrix, ord) }
+      end
+    end
+  end
+
   test "matrix norms of the matrices along two axes" do
     t = Cumo::DFloat.new(2, 3, 4).seq - 10
     host = t.to_a

@@ -1358,7 +1358,7 @@ module Cumo
              else
                (to_float(a).abs**ord).sum(axis: axis, keepdims: keepdims)**1.fdiv(ord)
              end
-      to_scalar(norm)
+      to_ruby(norm)
     end
 
     def norm_ord(ord)
@@ -1384,20 +1384,20 @@ module Cumo
       when 'fro'
         x = magnitudes(to_float(a))
         sum = x.mulsum(x, axis: [r_axis, c_axis])
-        NMath.sqrt(sum.ndim.zero? ? DFloat.cast(sum) : sum)
+        NMath.sqrt(x.ndim == 2 ? DFloat.cast(sum) : sum)
       when 'nuc'
-        to_scalar(stacked_svdvals(a, r_axis, c_axis).sum(axis: -1))
+        to_ruby(stacked_svdvals(a, r_axis, c_axis).sum(axis: -1))
       when 2, -2
         s = stacked_svdvals(a, r_axis, c_axis)
-        to_scalar(ord == 2 ? s.max(axis: -1) : s.min(axis: -1))
+        to_ruby(ord == 2 ? s.max(axis: -1) : s.min(axis: -1))
       when 1, -1
         sums = reduce_abs(a, :sum, axis: r_axis)
         c_axis -= 1 if c_axis > r_axis
-        to_scalar(ord == 1 ? sums.max(axis: c_axis) : sums.min(axis: c_axis))
+        to_ruby(ord == 1 ? sums.max(axis: c_axis) : sums.min(axis: c_axis))
       else
         sums = reduce_abs(a, :sum, axis: c_axis)
         r_axis -= 1 if r_axis > c_axis
-        to_scalar(ord.positive? ? sums.max(axis: r_axis) : sums.min(axis: r_axis))
+        to_ruby(ord.positive? ? sums.max(axis: r_axis) : sums.min(axis: r_axis))
       end
     end
 
@@ -1457,10 +1457,6 @@ module Cumo
 
     def to_float(a)
       INTEGER_CLASSES.include?(a.class) ? DFloat.cast(a) : a
-    end
-
-    def to_scalar(x)
-      x.ndim.zero? ? to_ruby(x) : x
     end
 
     def geev(a, vectors)
@@ -1666,6 +1662,6 @@ module Cumo
       raise NArray::ShapeError, "shape1[1](=#{a.shape[1]}) != shape2[0](=#{b.shape[0]})" if a.shape[1] != b.shape[0]
     end
 
-    private_class_method :scaled_pade_expm, :even_powers, :adaptive_pade_expm, :pade_quotient, :pade13_quotient, :quotient_and_release, :product_and_release, :sum_and_release, :square_exp, :triangle_parts, :corners, :fix_triangle, :off_diagonal_exp, :sinch, :scalar_exp, :scalar_log, :square_and_release, :release, :pade_ell, :scaled_power_norm_log2, :power_norm_log2, :fixed_pade_expm, :pade13_squarings, :squarings_for, :onenorm, :onenorms, :ldl_factors, :geev, :unpack_eigenvectors, :left_eigenvectors, :match_eigenvalues, :whole_norm, :frobenius, :norm_axes, :vector_norm, :norm_ord, :matrix_ord?, :matrix_norm, :stacked_svdvals, :reduce_abs, :batched_svd?, :batched_svdvals, :magnitudes, :to_float, :to_scalar, :identity, :empty_qr, :svd_call, :count_above, :svd_job, :gesvd, :numerical_rank, :eigen_range, :potrf, :to_column_major, :from_column_major, :lapack_uplo, :warn_singular_factor, :one, :lu_diagonal, :power, :getrf, :getrs, :invert, :pivots, :singular?, :cusolver, :to_ruby, :cast_to_blas_class, :check_dot, :check_gemv, :check_gemm
+    private_class_method :scaled_pade_expm, :even_powers, :adaptive_pade_expm, :pade_quotient, :pade13_quotient, :quotient_and_release, :product_and_release, :sum_and_release, :square_exp, :triangle_parts, :corners, :fix_triangle, :off_diagonal_exp, :sinch, :scalar_exp, :scalar_log, :square_and_release, :release, :pade_ell, :scaled_power_norm_log2, :power_norm_log2, :fixed_pade_expm, :pade13_squarings, :squarings_for, :onenorm, :onenorms, :ldl_factors, :geev, :unpack_eigenvectors, :left_eigenvectors, :match_eigenvalues, :whole_norm, :frobenius, :norm_axes, :vector_norm, :norm_ord, :matrix_ord?, :matrix_norm, :stacked_svdvals, :reduce_abs, :batched_svd?, :batched_svdvals, :magnitudes, :to_float, :identity, :empty_qr, :svd_call, :count_above, :svd_job, :gesvd, :numerical_rank, :eigen_range, :potrf, :to_column_major, :from_column_major, :lapack_uplo, :warn_singular_factor, :one, :lu_diagonal, :power, :getrf, :getrs, :invert, :pivots, :singular?, :cusolver, :to_ruby, :cast_to_blas_class, :check_dot, :check_gemv, :check_gemm
   end
 end
