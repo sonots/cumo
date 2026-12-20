@@ -12,7 +12,8 @@ module Cumo::CUDA
   #
   # The map expression sees the inputs by name, the reduce expression sees
   # the two values a and b, and the post expression sees the reduced value a
-  # and writes the output. The identity starts every reduction.
+  # and writes the output. The identity starts every reduction. An input given
+  # as a number is seen by name in all of them.
   class ReductionKernel
     include UserKernel
 
@@ -162,12 +163,15 @@ module Cumo::CUDA
       end
       partials = chunks > 1 ? partial_dtype.new(out_size * chunks) : nil
       args = []
+      scalars = []
       @in_params.zip(arrays, layouts).each_with_index do |(p, a, l), k|
         if a.is_a?(Cumo::NArray)
           args << l[0]
           args << stride_of[k].pack("q*") if nd > 0
         else
-          args << pack_scalar(a, types[p.type], p.name)
+          packed = pack_scalar(a, types[p.type], p.name)
+          args << packed
+          scalars << packed
         end
       end
       arrays[@in_params.size..].each { |a| args << a }
@@ -179,8 +183,8 @@ module Cumo::CUDA
       fn.launch(args, grid: [[blocks, MAX_GRID].min, chunks], block: BLOCK)
       return if partials.nil?
 
-      final = (@finals[key[0, 2]] ||= compile_final(types))
-      final.launch([partials] + arrays[@in_params.size..] + [[out_size].pack("q"), [chunks].pack("l")],
+      final = (@finals[key[0, 2]] ||= compile_final(types, kinds))
+      final.launch([partials] + scalars + arrays[@in_params.size..] + [[out_size].pack("q"), [chunks].pack("l")],
                    grid: [(out_size + BLOCK - 1) / BLOCK, MAX_GRID].min, block: BLOCK)
     end
 
@@ -294,17 +298,18 @@ module Cumo::CUDA
       CUDA
     end
 
-    def compile_final(types)
-      compile(final_source(types), "#{@name}_final")
+    def compile_final(types, kinds)
+      compile(final_source(types, kinds), "#{@name}_final")
     end
 
     # The second pass folds the chunks of every output and applies the post
     # expression, one thread per output.
-    def final_source(types)
+    def final_source(types, kinds)
       placeholders = (@in_params + @out_params).filter_map { |p| p.type unless TYPES.key?(p.type) }
       placeholders.uniq!
       reduce_type = @reduce_type || CTYPE[types[@out_params[0].type]]
       decl = ["const _type_reduce* _partials"]
+      @in_params.zip(kinds).each { |p, kind| decl << "const #{CTYPE[types[p.type]]} #{p.name}" if kind == :scalar }
       write = @out_params.map do |p|
         ctype = CTYPE[types[p.type]]
         decl << "#{ctype}* _raw_#{p.name}"
@@ -319,7 +324,7 @@ module Cumo::CUDA
         typedef #{reduce_type} _type_reduce;
         #define REDUCE(a, b) (#{@reduce_expr})
         extern "C" __global__ void #{@name}_final(#{decl.join(', ')}) {
-          for (long long _i = blockIdx.x * blockDim.x + threadIdx.x; _i < _out_size; _i += gridDim.x * blockDim.x) {
+          for (long long _i = blockIdx.x * #{BLOCK} + threadIdx.x; _i < _out_size; _i += gridDim.x * #{BLOCK}) {
             _type_reduce _s = #{identity_of(reduce_type, types)};
             for (int _c = 0; _c < _chunks; _c++) {
               _type_reduce _b = _partials[_i * _chunks + _c];
