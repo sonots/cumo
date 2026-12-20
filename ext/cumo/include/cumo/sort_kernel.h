@@ -5,6 +5,7 @@
 #include "cumo/indexer.h"
 #include "cumo/template_kernel.h"
 #include <string.h>
+#include <type_traits>
 #include "cumo/types/half_def_kernel.h"
 #include "cumo/types/bf16_def_kernel.h"
 
@@ -354,12 +355,23 @@ template <typename T> __device__ static inline bool sorted_isnan(T x) { return i
 template <> __device__ inline bool sorted_isnan<cumo_half>(cumo_half x) { return isnan(cumo_half2float(x)); }
 template <> __device__ inline bool sorted_isnan<cumo_bfloat>(cumo_bfloat x) { return isnan(cumo_bfloat2float(x)); }
 
-template <typename T> __device__ static inline T sorted_midpoint(T a, T b) { return (a + b) / 2; }
+// The sum of the two may not fit in T. Integers of one sign go by the distance
+// between them instead, and still round toward zero. Floats are halved first,
+// but only when the sum overflows, since halving a subnormal loses its last bit.
+template <typename T> __device__ static inline T sorted_midpoint(T a, T b) {
+    if constexpr (std::is_floating_point<T>::value) {
+        T sum = a + b;
+        return isinf(sum) ? a / 2 + b / 2 : sum / 2;
+    } else if constexpr (std::is_signed<T>::value) {
+        if (a < 0) return b < 0 ? b - (b - a) / 2 : (a + b) / 2;
+    }
+    return a + (b - a) / 2;
+}
 template <> __device__ inline cumo_half sorted_midpoint<cumo_half>(cumo_half a, cumo_half b) {
-    return cumo_float2half((cumo_half2float(a) + cumo_half2float(b)) / 2.0f);
+    return cumo_float2half(sorted_midpoint(cumo_half2float(a), cumo_half2float(b)));
 }
 template <> __device__ inline cumo_bfloat sorted_midpoint<cumo_bfloat>(cumo_bfloat a, cumo_bfloat b) {
-    return cumo_float2bfloat((cumo_bfloat2float(a) + cumo_bfloat2float(b)) / 2.0f);
+    return cumo_float2bfloat(sorted_midpoint(cumo_bfloat2float(a), cumo_bfloat2float(b)));
 }
 
 template <int NDIM, typename T, bool IS_FLOAT>

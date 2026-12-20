@@ -155,6 +155,13 @@ class BFloatTest < Test::Unit::TestCase
     assert_equal 2.0, dtype[3.0, 1.0, 2.0].median.to_f
   end
 
+  test "median of a pair whose sum float cannot hold" do
+    large = 2.0**127
+    assert_equal [large * 1.25], dtype[large, large * 1.5].median.to_a
+    assert_equal [-large * 1.25], dtype[-large, -large * 1.5].median(nan: true).to_a
+    assert_equal [large], dtype[large, Float::NAN, large].median.to_a
+  end
+
   test "NMath computes in float and rounds back" do
     assert_equal [2.0, 3.0], Cumo::NMath.sqrt(dtype[4.0, 9.0]).to_a
     assert_in_delta 1.0, Cumo::NMath.exp(dtype[0.0]).to_a[0], 1e-6
