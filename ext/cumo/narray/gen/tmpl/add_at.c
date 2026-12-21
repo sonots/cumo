@@ -150,11 +150,16 @@ static VALUE
     if (argc > 0 && CUMO_RNARRAY_NDIM(self) == 0) {
         rb_raise(rb_eIndexError, "a 0-dimensional array takes no subscripts");
     }
-    if (!rb_obj_is_kind_of(values, cT)) {
+    if (!RTEST(rb_obj_is_kind_of(values, cT))) {
         values = rb_funcall(cT, cumo_id_cast, 1, values);
-    } else if (<%=c_func%>_root(values) == <%=c_func%>_root(self)) {
-        // The kernel reads the values while it adds into self, so values held
-        // in self's own memory are read from a copy.
+        // cast is a Ruby method, and the values are read by the width of dtype.
+        if (!RTEST(rb_obj_is_kind_of(values, cT))) {
+            rb_raise(rb_eTypeError, "cast did not return a %" PRIsVALUE, cT);
+        }
+    }
+    // The kernel reads the values while it adds into self, so values held in
+    // self's own memory, cast answering self among them, are read from a copy.
+    if (<%=c_func%>_root(values) == <%=c_func%>_root(self)) {
         values = cumo_na_copy(values);
     }
     if (argc == 1) {
