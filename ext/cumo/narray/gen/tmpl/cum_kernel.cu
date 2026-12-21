@@ -16,8 +16,66 @@ struct <%="cumo_thrust_#{name}_narrow"%>
     __host__ __device__ dtype operator()(<%=acc_type%> x) const { return <%=from_acc%>(x); }
 };
 <% end %>
+<% flagged = is_complex && name == 'cumprod' %>
+<% if flagged %>
+
+// (Inf + 0i) * (1 + 0i) has a NaN in it, so instead of a 1 the scan carries
+// whether it has met a number. The type is in the name so that the two complex
+// types do not define one struct with two sizes.
+struct <%="cumo_#{type_name}_#{name}_part"%>
+{
+    dtype value;
+    int met;
+};
+
+struct <%="cumo_#{type_name}_#{name}_skip_nan"%>
+{
+    __host__ __device__ <%="cumo_#{type_name}_#{name}_part"%> operator()(dtype x) const
+    {
+        <%="cumo_#{type_name}_#{name}_part"%> part = {x, 1};
+        if (!not_nan(x)) { part.value = m_one; part.met = 0; }
+        return part;
+    }
+};
+
+struct <%="cumo_#{type_name}_#{name}_value"%>
+{
+    __host__ __device__ dtype operator()(<%="cumo_#{type_name}_#{name}_part"%> x) const { return x.value; }
+};
+
+struct <%="cumo_#{type_name}_#{name}_met"%>
+{
+    using first_argument_type  = <%="cumo_#{type_name}_#{name}_part"%>;
+    using second_argument_type = <%="cumo_#{type_name}_#{name}_part"%>;
+    using result_type          = <%="cumo_#{type_name}_#{name}_part"%>;
+    __host__ __device__ result_type operator()(result_type x, result_type y) const
+    {
+        if (!x.met) { return y; }
+        if (y.met) { m_<%=name%>(x.value, y.value); }
+        return x;
+    }
+};
+<% elsif is_float %>
+
+// A scan writes its first element as it is, and a partial can become NaN on its
+// own, as Inf - Inf does. So a NaN is replaced before the scan by the number
+// that changes nothing, as sum and prod do, rather than looked for in it.
+struct <%="cumo_#{type_name}_#{name}_skip_nan"%>
+{
+    __host__ __device__ <%=cum_t%> operator()(dtype x) const
+    {
+        return not_nan(x) ? <%= widen ? "#{to_acc}(x)" : "x" %> : <%= name == 'cumsum' ? acc_zero : 'm_one' %>;
+    }
+};
+<% end %>
 
 <% (is_float ? ["","_nan"] : [""]).each do |j| %>
+<% map, op, unmap = nil, "cumo_thrust_#{name}", nil %>
+<% map, unmap = "#{op}_widen", "#{op}_narrow" if widen %>
+<% map = "cumo_#{type_name}_#{name}_skip_nan" if j == "_nan" %>
+<% op, unmap = "cumo_#{type_name}_#{name}_met", "cumo_#{type_name}_#{name}_value" if j == "_nan" && flagged %>
+<% src = ->(it) { map ? "thrust::make_transform_iterator(#{it}, #{map}())" : it } %>
+<% dst = unmap ? "thrust::make_transform_output_iterator(result, #{unmap}())" : "result" %>
 
 #if defined(__cplusplus)
 #if 0
@@ -140,19 +198,19 @@ static void
     }
     <%= indexer_switch("cumo_#{type_name}_#{name}_scatter_kernel", "*a, *indexer, buf") %>
 }
-<% end %>
 
 // Reusing the macro keeps the operator identical to numo's, including how it
 // carries a NaN. What does change is the association: a parallel scan
 // does not add strictly left to right, so a float result can differ in the
 // last ulp, the same way sum already does.
-struct <%="cumo_thrust_#{name}#{j}"%>
+struct <%="cumo_thrust_#{name}"%>
 {
     using first_argument_type  = <%=cum_t%>;
     using second_argument_type = <%=cum_t%>;
     using result_type          = <%=cum_t%>;
-    __host__ __device__ <%=cum_t%> operator()(<%=cum_t%> x, <%=cum_t%> y) const { m_<%=name%><%=j%>(x,y); return x; }
+    __host__ __device__ <%=cum_t%> operator()(<%=cum_t%> x, <%=cum_t%> y) const { m_<%=name%>(x,y); return x; }
 };
+<% end %>
 
 
 // Nothing may reach the C caller: it has no handler, so an escaping exception
@@ -167,17 +225,9 @@ static cudaError_t <%="cumo_#{type_name}_#{name}#{j}_scan_by_key"%>(Iterator1 fi
     <%="cumo_thrust_#{name}_row"%> row = {row_len};
     auto keys = thrust::make_transform_iterator(thrust::make_counting_iterator<uint64_t>(0), row);
     try {
-<% if widen %>
         thrust::inclusive_scan_by_key(CUMO_THRUST_PAR(alloc).on(cumo_cuda_stream()),
-            keys, keys + (last - first),
-            thrust::make_transform_iterator(first, <%="cumo_thrust_#{name}_widen"%>()),
-            thrust::make_transform_output_iterator(result, <%="cumo_thrust_#{name}_narrow"%>()),
-            thrust::equal_to<uint64_t>(), <%="cumo_thrust_#{name}#{j}"%>());
-<% else %>
-        thrust::inclusive_scan_by_key(CUMO_THRUST_PAR(alloc).on(cumo_cuda_stream()),
-            keys, keys + (last - first), first, result,
-            thrust::equal_to<uint64_t>(), <%="cumo_thrust_#{name}#{j}"%>());
-<% end %>
+            keys, keys + (last - first), <%=src.("first")%>, <%=dst%>,
+            thrust::equal_to<uint64_t>(), <%=op%>());
     } catch (const thrust::system_error& e) {
         return (cudaError_t)e.code().value();
     } catch (const std::bad_alloc&) {
@@ -194,15 +244,8 @@ static cudaError_t <%="cumo_#{type_name}_#{name}#{j}_scan"%>(Iterator1 first, It
     cumo_cuda_cub_prime_ptx_version();
     cumo_thrust_pool_allocator alloc;
     try {
-<% if widen %>
         thrust::inclusive_scan(CUMO_THRUST_PAR(alloc).on(cumo_cuda_stream()),
-            thrust::make_transform_iterator(first, <%="cumo_thrust_#{name}_widen"%>()),
-            thrust::make_transform_iterator(last, <%="cumo_thrust_#{name}_widen"%>()),
-            thrust::make_transform_output_iterator(result, <%="cumo_thrust_#{name}_narrow"%>()),
-            <%="cumo_thrust_#{name}#{j}"%>());
-<% else %>
-        thrust::inclusive_scan(CUMO_THRUST_PAR(alloc).on(cumo_cuda_stream()), first, last, result, <%="cumo_thrust_#{name}#{j}"%>());
-<% end %>
+            <%=src.("first")%>, <%=src.("last")%>, <%=dst%>, <%=op%>());
     } catch (const thrust::system_error& e) {
         return (cudaError_t)e.code().value();
     } catch (const std::bad_alloc&) {
