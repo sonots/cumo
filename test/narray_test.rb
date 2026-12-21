@@ -4118,6 +4118,29 @@ class NArrayTest < Test::Unit::TestCase
       assert_equal([0, 0, 0, 0], a.to_a)
     end
 
+    # cast is Ruby, and the values are read by the width of the receiver's type.
+    # Run in a child, so the cast replaced here stays out of the other tests.
+    test "add_at refuses a cast that returns an array of another class" do
+      assert_child_raises("cast did not return a Cumo::DFloat", <<~RUBY)
+        small = Cumo::Int8.new(256).seq
+        idx = Cumo::Int32.new(256).fill(1)
+        Cumo::DFloat.define_singleton_method(:cast) { |*| small }
+        Cumo::DFloat.zeros(4).add_at(idx, 1)
+      RUBY
+    end
+
+    test "add_at reads values that cast answered from self before it adds" do
+      assert_child_raises("no error", <<~RUBY)
+        n = 2**20
+        a = Cumo::DFloat.ones(n)
+        idx = (Cumo::Int32.new(n).seq + 1) % n
+        Cumo::DFloat.define_singleton_method(:cast) { |*| a }
+        a.add_at(idx, 1)
+        got = a.to_a.tally
+        raise "got \#{got}" unless got == { 2.0 => n }
+      RUBY
+    end
+
     test "add_at adds the same reading indices in place as through a view" do
       [Cumo::Int32, Cumo::Int64].each do |klass|
         n = 2**20
@@ -4612,6 +4635,49 @@ class NArrayTest < Test::Unit::TestCase
       held = Cumo::DFloat.new(2).fill(9.0)
       klass = Class.new(Cumo::DFloat) { define_singleton_method(:allocate) { held } }
       klass.from_binary("A" * (8 << 23), [1 << 23])
+    RUBY
+  end
+
+  # The result is written by the width of the class asked for, so an array of
+  # narrower elements used to take the write past its end.
+  test "an allocate that returns an array of another class is refused" do
+    assert_child_raises("allocate did not return a Cumo::SFloat", <<~RUBY)
+      x = Cumo::SFloat.ones(4096, 8)
+      Cumo::SFloat.define_singleton_method(:allocate) { Cumo::Int8.allocate }
+      x + 1
+    RUBY
+  end
+
+  test "an allocate may return an array of a subclass" do
+    assert_child_raises("no error", <<~RUBY)
+      x = Cumo::SFloat[1, 2]
+      k = Class.new(Cumo::SFloat)
+      Cumo::SFloat.define_singleton_method(:allocate) { Class.instance_method(:allocate).bind_call(k) }
+      r = x + 1
+      raise "got \#{r.class} \#{r.to_a}" unless r.class == k && r.to_a == [2, 3]
+    RUBY
+  end
+
+  # The shape given is often the one another array holds, and reshaping that
+  # array in allocate frees it. The new array used to take its shape from there.
+  test "a new array takes the shape it was given before allocate reshapes its owner" do
+    assert_child_raises("no error", <<~RUBY)
+      x = Cumo::SFloat.new(3, 4).seq
+      made = nil
+      Cumo::DFloat.define_singleton_method(:allocate) do
+        obj = super()
+        unless made
+          made = obj
+          x.reshape!(12)
+        end
+        obj
+      end
+      begin
+        Cumo::DFloat.cast(x)
+      rescue Cumo::NArray::ShapeError
+        nil
+      end
+      raise "got \#{made.shape}" unless made.shape == [3, 4]
     RUBY
   end
 

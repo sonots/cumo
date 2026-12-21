@@ -464,7 +464,14 @@ VALUE
 cumo_na_new(VALUE klass, int ndim, size_t *shape)
 {
     volatile VALUE obj;
+    size_t shape_copy[CUMO_NA_MAX_DIMENSION];
 
+    // The shape is often the one another array holds, and allocate can give
+    // that array a new shape, which frees the old one.
+    cumo_na_check_ndim(ndim);
+    if (ndim > 0) {
+        memcpy(shape_copy, shape, ndim * sizeof(size_t));
+    }
     obj = rb_funcall(klass, cumo_id_allocate, 0);
     // allocate is a Ruby method and can hand back an array that already holds
     // data. Taking a shape only rewrites the size, so that one would keep a
@@ -474,7 +481,11 @@ cumo_na_new(VALUE klass, int ndim, size_t *shape)
         CUMO_NA_DATA_PTR(CUMO_RNARRAY(obj)) != NULL || cumo_na_locked_p(obj)) {
         rb_raise(rb_eRuntimeError, "allocate did not return a new NArray");
     }
-    cumo_na_setup(obj, ndim, shape);
+    // Every caller reads and writes the elements by the width of klass.
+    if (!rb_obj_is_kind_of(obj, klass)) {
+        rb_raise(rb_eTypeError, "allocate did not return a %" PRIsVALUE, klass);
+    }
+    cumo_na_setup(obj, ndim, shape_copy);
     // The third way a shape is replaced, since allocate can answer an array
     // that was lazily given a number.
     cumo_na_drop_pending_scalar(obj);
