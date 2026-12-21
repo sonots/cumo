@@ -468,7 +468,8 @@ cumo_na_check_dtype_answer(VALUE klass, VALUE answer, const char *method)
 {
     if (!CumoIsNArray(answer) ||
             rb_get_alloc_func(rb_obj_class(answer)) != rb_get_alloc_func(klass)) {
-        rb_raise(rb_eTypeError, "%s did not return a %" PRIsVALUE, method, klass);
+        // rb_class2name, as the class's own to_s is Ruby too.
+        rb_raise(rb_eTypeError, "%s did not return a %s", method, rb_class2name(klass));
     }
 }
 
