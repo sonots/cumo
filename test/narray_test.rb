@@ -5553,20 +5553,9 @@ class NArrayTest < Test::Unit::TestCase
     values.map { |x| acc = acc.nil? ? x : yield(acc, x) }
   end
 
-  # what the host loop does with nan:true: the first element is copied through,
-  # and a nan in the accumulator is replaced by the next value rather than spread
-  def running_skip_nan(values)
-    acc = values[0]
-    out = [acc]
-    values[1..-1].each do |y|
-      if acc.nan?
-        acc = y
-      elsif !y.nan?
-        acc = yield(acc, y)
-      end
-      out << acc
-    end
-    out
+  # nan: true takes a nan as the number that changes nothing, as sum and prod do
+  def running_skip_nan(values, identity, &blk)
+    running(values.map { |x| x.nan? ? identity : x }, &blk)
   end
 
   def nan_eq(got, want)
@@ -6113,13 +6102,128 @@ class NArrayTest < Test::Unit::TestCase
 
         a = Cumo::DFloat.cast(adds)
         assert(nan_eq(a.cumsum.to_a, running(adds) { |x, y| x + y }), "cumsum #{lbl}")
-        assert(nan_eq(a.cumsum(nan: true).to_a, running_skip_nan(adds) { |x, y| x + y }),
+        assert(nan_eq(a.cumsum(nan: true).to_a, running_skip_nan(adds, 0.0) { |x, y| x + y }),
                "cumsum nan:true #{lbl}")
 
         b = Cumo::DFloat.cast(muls)
         assert(nan_eq(b.cumprod.to_a, running(muls) { |x, y| x * y }), "cumprod #{lbl}")
-        assert(nan_eq(b.cumprod(nan: true).to_a, running_skip_nan(muls) { |x, y| x * y }),
+        assert(nan_eq(b.cumprod(nan: true).to_a, running_skip_nan(muls, 1.0) { |x, y| x * y }),
                "cumprod nan:true #{lbl}")
+      end
+    end
+  end
+
+  test "cumsum and cumprod with nan: true start from 0 and 1 where the first elements are nan" do
+    nan = Float::NAN
+    [Cumo::HFloat, Cumo::BFloat, Cumo::SFloat, Cumo::DFloat, Cumo::SComplex, Cumo::DComplex].each do |dtype|
+      a = dtype[nan, nan, 2, nan, 3]
+      assert_equal([0, 0, 2, 2, 5], a.cumsum(nan: true).to_a, dtype)
+      assert_equal([1, 1, 2, 2, 6], a.cumprod(nan: true).to_a, dtype)
+      b = a.dup
+      a.inplace.cumsum(nan: true)
+      b.inplace.cumprod(nan: true)
+      assert_equal([[0, 0, 2, 2, 5], [1, 1, 2, 2, 6]], [a.to_a, b.to_a], "#{dtype} inplace")
+      step = dtype[nan, 9, 2, 9, 3][(0..4) % 2]
+      assert_equal([[0, 2, 5], [1, 2, 6]], [step.cumsum(nan: true).to_a, step.cumprod(nan: true).to_a], "#{dtype} step 2")
+      back = dtype[3, 9, nan, 9, 2, 9, nan]
+      back[(6..0) % -2].inplace.cumprod(nan: true)
+      assert_equal([6, 9, 2, 9, 2, 9, 1], back.to_a, "#{dtype} step -2 inplace")
+
+      gone = dtype[nan, nan]
+      assert_equal([0, 0], gone.cumsum(nan: true).to_a, "#{dtype} all nan")
+      assert_equal([1, 1], gone.cumprod(nan: true).to_a, "#{dtype} all nan")
+      assert_equal([0], dtype.cast(nan).cumsum(nan: true).to_a, "#{dtype} 0-dimensional")
+      assert_equal([1], dtype.cast(nan).cumprod(nan: true).to_a, "#{dtype} 0-dimensional")
+    end
+    [Cumo::SComplex, Cumo::DComplex].each do |dtype|
+      a = dtype[Complex(nan, 1), 2, Complex(3, nan)]
+      assert_equal([[0, 2, 2], [1, 2, 2]], [a.cumsum(nan: true).to_a, a.cumprod(nan: true).to_a], dtype)
+    end
+  end
+
+  # 513 and 4097 need more digits than the element type has
+  test "cumsum with nan: true adds the 16 bit types in single precision" do
+    { Cumo::BFloat => 512, Cumo::HFloat => 4096 }.each do |dtype, big|
+      row = [Float::NAN, big, Float::NAN, 1, -big]
+      want = [0, big, big, big, 1]
+      assert_equal(want, dtype.cast(row).cumsum(nan: true).to_a, dtype)
+      assert_equal([want, want], dtype.cast([row, row]).cumsum(axis: 1, nan: true).to_a, dtype)
+    end
+  end
+
+  test "cumsum and cumprod with nan: true start each row over along any axis of any view" do
+    [Cumo::HFloat, Cumo::DFloat, Cumo::DComplex].each do |dtype|
+      a = dtype.new(6, 7).fill(2)
+      a[true, 0] = Float::NAN
+      a[0, true] = Float::NAN
+      a[3, 4..5] = Float::NAN
+      a[-1, -1] = Float::NAN
+      views = {
+        "whole" => a, "transposed" => a.transpose, "reversed" => a.reverse, "stepped" => a[(0..5) % 2, (0..6) % 3],
+        "indexed" => a[[0, 3, 1], [4, 0, 6, 2]]
+      }
+      views.each do |label, v|
+        zeros = v.dup
+        zeros[v.isnan] = 0
+        ones = v.dup
+        ones[v.isnan] = 1
+        [{}, { axis: 0 }, { axis: 1 }].each do |opts|
+          assert_equal(zeros.cumsum(**opts).to_a, v.cumsum(nan: true, **opts).to_a, "cumsum #{dtype} #{label} #{opts}")
+          assert_equal(ones.cumprod(**opts).to_a, v.cumprod(nan: true, **opts).to_a, "cumprod #{dtype} #{label} #{opts}")
+        end
+      end
+    end
+  end
+
+  # Inf - Inf and Inf * 0 are nan without one in the input, so there is nothing
+  # to skip. The next row starts over.
+  test "cumsum and cumprod with nan: true keep a result that became nan on its own" do
+    inf = Float::INFINITY
+    [Cumo::HFloat, Cumo::BFloat, Cumo::SFloat, Cumo::DFloat].each do |dtype|
+      sums = dtype[[inf, -inf, 1, Float::NAN], [1, 2, 3, 4]].cumsum(axis: 1, nan: true).to_a
+      assert(nan_eq(sums[0], [inf, Float::NAN, Float::NAN, Float::NAN]), "#{dtype}: #{sums}")
+      assert_equal([1, 3, 6, 10], sums[1], dtype)
+      products = dtype[[inf, 0, 2, Float::NAN], [1, 2, 3, 4]].cumprod(axis: 1, nan: true).to_a
+      assert(nan_eq(products[0], [inf, Float::NAN, Float::NAN, Float::NAN]), "#{dtype}: #{products}")
+      assert_equal([1, 2, 6, 24], products[1], dtype)
+    end
+    [Cumo::SComplex, Cumo::DComplex].each do |dtype|
+      sums = dtype[Complex(inf, 1), Complex(-inf, 2), Complex(4, 4)].cumsum(nan: true).to_a
+      assert(nan_eq(sums.map(&:real), [inf, Float::NAN, Float::NAN]), "#{dtype}: #{sums}")
+      assert_equal([1, 3, 7], sums.map(&:imaginary), dtype)
+      products = dtype[inf, 0, 2].cumprod(nan: true).to_a
+      assert(nan_eq(products.map(&:real), [inf, Float::NAN, Float::NAN]), "#{dtype}: #{products}")
+    end
+  end
+
+  # (Inf + 0i) * (1 + 0i) is Inf + NaN i, so a nan cannot be taken as a 1 here
+  test "cumprod with nan: true leaves an infinite complex number as it is at a nan" do
+    inf = Float::INFINITY
+    nan = Float::NAN
+    [Cumo::SComplex, Cumo::DComplex].each do |dtype|
+      x = Complex(inf, 3)
+      rows = [[x, nan, nan], [nan, x, nan], [nan, nan, x]]
+      want = [[x, x, x], [1, x, x], [1, 1, x]]
+      assert_equal(want, dtype.cast(rows).cumprod(axis: 1, nan: true).to_a, dtype)
+      assert_equal(want, dtype.cast(rows.transpose).cumprod(axis: 0, nan: true).to_a.transpose, dtype)
+      assert_equal(want, rows.map { |row| dtype.cast(row).cumprod(nan: true).to_a }, dtype)
+      rows = [[nan] * 40 + [x] + [nan] * 40, [x] + [nan] * 80] * 20
+      a = dtype.cast(rows.transpose)
+      a.inplace.cumprod(axis: 0, nan: true)
+      assert_equal([[1] * 40 + [x] * 41, [x] * 81] * 20, a.to_a.transpose, "#{dtype} transposed inplace")
+    end
+  end
+
+  # 2 * 0.5 is a 1 that is not in the input, wherever the scan happens to split
+  test "cumprod with nan: true multiplies by a 1 that is not in place of a nan" do
+    inf = Float::INFINITY
+    nan = Float::NAN
+    [Cumo::SComplex, Cumo::DComplex].each do |dtype|
+      [[1, inf], [inf, 1], [inf, 2, 0.5]].each do |values|
+        rows = Array.new(300) { |i| [nan] * i + values + [nan] * (300 - i) }
+        out = dtype.cast(rows).cumprod(axis: 1, nan: true).to_a
+        kept = out.each_index.select { |i| !out[i][i + 1].imaginary.nan? || !out[i].last.imaginary.nan? }
+        assert_equal([], kept, "#{dtype} #{values}")
       end
     end
   end

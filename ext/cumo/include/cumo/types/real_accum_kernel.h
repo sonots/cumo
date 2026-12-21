@@ -12,20 +12,8 @@
         }}
 
 #define m_cumsum(x,y) {(x)=m_add(x,y);}
-#define m_cumsum_nan(x,y) {      \
-        if (!not_nan(x)) {       \
-            (x) = (y);           \
-        } else if (not_nan(y)) { \
-            (x) = m_add(x,y);    \
-        }}
 
 #define m_cumprod(x,y) {(x)=m_mul(x,y);}
-#define m_cumprod_nan(x,y) {     \
-        if (!not_nan(x)) {       \
-            (x) = (y);           \
-        } else if (not_nan(y)) { \
-            (x) = m_mul(x,y);    \
-        }}
 
 __host__ __device__ static inline dtype f_maximum(dtype x, dtype y)
 {
