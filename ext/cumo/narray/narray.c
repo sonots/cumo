@@ -481,8 +481,9 @@ cumo_na_new(VALUE klass, int ndim, size_t *shape)
         CUMO_NA_DATA_PTR(CUMO_RNARRAY(obj)) != NULL || cumo_na_locked_p(obj)) {
         rb_raise(rb_eRuntimeError, "allocate did not return a new NArray");
     }
-    // Every caller reads and writes the elements by the width of klass.
-    if (!rb_obj_is_kind_of(obj, klass)) {
+    // Every caller reads and writes the elements as those of klass. Each dtype
+    // has an allocator of its own, which its subclasses share.
+    if (rb_get_alloc_func(rb_obj_class(obj)) != rb_get_alloc_func(klass)) {
         rb_raise(rb_eTypeError, "allocate did not return a %" PRIsVALUE, klass);
     }
     cumo_na_setup(obj, ndim, shape_copy);

@@ -4121,23 +4121,33 @@ class NArrayTest < Test::Unit::TestCase
     # cast is Ruby, and the values are read by the width of the receiver's type.
     # Run in a child, so the cast replaced here stays out of the other tests.
     test "add_at refuses a cast that returns an array of another class" do
-      assert_child_raises("cast did not return a Cumo::DFloat", <<~RUBY)
+      assert_child_raises("TypeError: cast did not return a Cumo::DFloat", <<~RUBY)
         small = Cumo::Int8.new(256).seq
         idx = Cumo::Int32.new(256).fill(1)
         Cumo::DFloat.define_singleton_method(:cast) { |*| small }
-        Cumo::DFloat.zeros(4).add_at(idx, 1)
+        begin
+          Cumo::DFloat.zeros(4).add_at(idx, 1)
+        rescue TypeError => e
+          raise "TypeError: \#{e.message}"
+        end
       RUBY
     end
 
     test "add_at reads values that cast answered from self before it adds" do
       assert_child_raises("no error", <<~RUBY)
         n = 2**20
-        a = Cumo::DFloat.ones(n)
         idx = (Cumo::Int32.new(n).seq + 1) % n
-        Cumo::DFloat.define_singleton_method(:cast) { |*| a }
-        a.add_at(idx, 1)
-        got = a.to_a.tally
-        raise "got \#{got}" unless got == { 2.0 => n }
+        a = Cumo::DFloat.ones(n)
+        b = Cumo::DFloat.ones(n)
+        b_view = b[0..-1]
+        answer = nil
+        Cumo::DFloat.define_singleton_method(:cast) { |*| answer }
+        [[a, a], [b, b_view]].each do |target, given|
+          answer = given
+          target.add_at(idx, 1)
+          got = target.to_a.tally
+          raise "got \#{got}" unless got == { 2.0 => n }
+        end
       RUBY
     end
 
@@ -4640,21 +4650,29 @@ class NArrayTest < Test::Unit::TestCase
 
   # The result is written by the width of the class asked for, so an array of
   # narrower elements used to take the write past its end.
-  test "an allocate that returns an array of another class is refused" do
-    assert_child_raises("allocate did not return a Cumo::SFloat", <<~RUBY)
+  test "an allocate that returns an array of another dtype is refused" do
+    assert_child_raises("TypeError: allocate did not return a Cumo::SFloat", <<~RUBY)
       x = Cumo::SFloat.ones(4096, 8)
       Cumo::SFloat.define_singleton_method(:allocate) { Cumo::Int8.allocate }
-      x + 1
+      begin
+        x + 1
+      rescue TypeError => e
+        raise "TypeError: \#{e.message}"
+      end
     RUBY
   end
 
-  test "an allocate may return an array of a subclass" do
+  test "an allocate may return an array of the same dtype in another class" do
     assert_child_raises("no error", <<~RUBY)
       x = Cumo::SFloat[1, 2]
       k = Class.new(Cumo::SFloat)
+      y = k.new(2).seq
       Cumo::SFloat.define_singleton_method(:allocate) { Class.instance_method(:allocate).bind_call(k) }
       r = x + 1
       raise "got \#{r.class} \#{r.to_a}" unless r.class == k && r.to_a == [2, 3]
+      k.define_singleton_method(:allocate) { Class.instance_method(:allocate).bind_call(Cumo::SFloat) }
+      r = y.copy
+      raise "got \#{r.class} \#{r.to_a}" unless r.class == Cumo::SFloat && r.to_a == [0, 1]
     RUBY
   end
 
