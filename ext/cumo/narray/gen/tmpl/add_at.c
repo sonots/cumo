@@ -151,11 +151,7 @@ static VALUE
         rb_raise(rb_eIndexError, "a 0-dimensional array takes no subscripts");
     }
     if (!RTEST(rb_obj_is_kind_of(values, cT))) {
-        values = rb_funcall(cT, cumo_id_cast, 1, values);
-        // cast is a Ruby method, and the values are read by the width of dtype.
-        if (!RTEST(rb_obj_is_kind_of(values, cT))) {
-            rb_raise(rb_eTypeError, "cast did not return a %" PRIsVALUE, cT);
-        }
+        values = cumo_na_dtype_cast(cT, values);
     }
     // The kernel reads the values while it adds into self, so values held in
     // self's own memory, cast answering self among them, are read from a copy.

@@ -460,6 +460,28 @@ cumo_na_initialize(VALUE self, VALUE args)
 }
 
 
+// allocate and cast are Ruby methods, and what they answer is read and written
+// as elements of klass. Each dtype has an allocator of its own, which its
+// subclasses share, so an array of the same dtype in another class passes.
+static void
+cumo_na_check_dtype_answer(VALUE klass, VALUE answer, const char *method)
+{
+    if (!CumoIsNArray(answer) ||
+            rb_get_alloc_func(rb_obj_class(answer)) != rb_get_alloc_func(klass)) {
+        // rb_class2name, as the class's own to_s is Ruby too.
+        rb_raise(rb_eTypeError, "%s did not return a %s", method, rb_class2name(klass));
+    }
+}
+
+VALUE
+cumo_na_dtype_cast(VALUE klass, VALUE obj)
+{
+    VALUE answer = rb_funcall(klass, cumo_id_cast, 1, obj);
+
+    cumo_na_check_dtype_answer(klass, answer, "cast");
+    return answer;
+}
+
 VALUE
 cumo_na_new(VALUE klass, int ndim, size_t *shape)
 {
@@ -481,11 +503,7 @@ cumo_na_new(VALUE klass, int ndim, size_t *shape)
         CUMO_NA_DATA_PTR(CUMO_RNARRAY(obj)) != NULL || cumo_na_locked_p(obj)) {
         rb_raise(rb_eRuntimeError, "allocate did not return a new NArray");
     }
-    // Every caller reads and writes the elements as those of klass. Each dtype
-    // has an allocator of its own, which its subclasses share.
-    if (rb_get_alloc_func(rb_obj_class(obj)) != rb_get_alloc_func(klass)) {
-        rb_raise(rb_eTypeError, "allocate did not return a %" PRIsVALUE, klass);
-    }
+    cumo_na_check_dtype_answer(klass, obj, "allocate");
     cumo_na_setup(obj, ndim, shape_copy);
     // The third way a shape is replaced, since allocate can answer an array
     // that was lazily given a number.

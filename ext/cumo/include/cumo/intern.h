@@ -4,6 +4,7 @@
 void cumo_debug_breakpoint(void);
 
 VALUE cumo_na_new(VALUE elem, int ndim, size_t *shape);
+VALUE cumo_na_dtype_cast(VALUE klass, VALUE obj);
 VALUE cumo_na_view_new(VALUE elem, int ndim, size_t *shape);
 VALUE cumo_na_debug_info(VALUE);
 

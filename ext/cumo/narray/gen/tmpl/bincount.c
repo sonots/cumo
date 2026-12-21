@@ -179,7 +179,7 @@ static VALUE
         minlength = NUM2SIZET(opts[0]);
     }
     if (!NIL_P(weight) && rb_obj_class(weight) != cumo_cSFloat) {
-        weight = rb_funcall(cumo_cDFloat, rb_intern("cast"), 1, weight);
+        weight = cumo_na_dtype_cast(cumo_cDFloat, weight);
     }
 
   <% if is_unsigned %>

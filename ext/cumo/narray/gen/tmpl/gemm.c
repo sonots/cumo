@@ -95,7 +95,7 @@
                 a = cumo_na_copy(a);                    \
             }                                           \
         } else {                                        \
-            a = rb_funcall(T,rb_intern("cast"),1,a);    \
+            a = cumo_na_dtype_cast(T, a);               \
         }                                               \
     }
 
@@ -459,7 +459,7 @@ static VALUE
     // b is handed to cuBLAS as a raw pointer of this dtype, so another dtype would be
     // reinterpreted, and a narrower one read past its end.
     if (rb_obj_class(b) != cT) {
-        b = rb_funcall(cT, rb_intern("cast"), 1, b);
+        b = cumo_na_dtype_cast(cT, b);
     }
 
     CumoGetNArray(a, na);
