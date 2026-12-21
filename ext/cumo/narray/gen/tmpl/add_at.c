@@ -54,7 +54,7 @@ static int
     const char *ip, *v;
     char *p;
     uint64_t v_step;
-    size_t n;
+    size_t n, self_size;
     int width;
 
     CumoGetNArray(self, na);
@@ -71,13 +71,18 @@ static int
     if (width == 0 || n == 0 || !<%=c_func%>_flat_values(values, n, &v_step)) {
         return 0;
     }
-    // Taking memory can run Ruby, so all of it is taken before the indices are
-    // checked. An unallocated self is refused here, as the view refuses it.
-    ip = cumo_na_get_offset_pointer_for_read(idx);
-    v = cumo_na_get_offset_pointer_for_read(values);
-    p = cumo_na_get_pointer_for_read_write(self);
-    cumo_na_index_check_range_in_place(ip, width, n, (ssize_t)na->size);
-    <%="cumo_#{c_iter}_flat_kernel_launch"%>(p, ip, width, v, v_step, (ssize_t)na->size, n);
+    self_size = na->size;
+    // Giving an array its buffer runs allocate, which is Ruby and free to take
+    // the buffer of another or reshape it, so every array has its buffer before
+    // any pointer is taken. An unallocated self is refused, as the view refuses it.
+    cumo_na_arg_ready(idx, CUMO_NA_ARG_READ);
+    cumo_na_arg_ready(values, CUMO_NA_ARG_READ);
+    cumo_na_arg_ready(self, CUMO_NA_ARG_READ_WRITE);
+    ip = cumo_na_arg_pointer(idx, CUMO_NA_ARG_READ, "index", n);
+    v = cumo_na_arg_pointer(values, CUMO_NA_ARG_READ, "values", v_step ? n : 1);
+    p = cumo_na_arg_pointer(self, CUMO_NA_ARG_READ_WRITE, "self", self_size);
+    cumo_na_index_check_range_in_place(ip, width, n, (ssize_t)self_size);
+    <%="cumo_#{c_iter}_flat_kernel_launch"%>(p, ip, width, v, v_step, (ssize_t)self_size, n);
     return 1;
 }
 

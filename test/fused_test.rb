@@ -556,6 +556,61 @@ class FusedTest < CumoTestBase
     assert_equal([0.0, 0.0], s.to_a)
   end
 
+  # The quantized array and the scale come from cumo_na_new with no buffer, and
+  # giving each its buffer runs allocate. That is Ruby, and free to give up the
+  # buffer of self or of the other one, or to reshape self.
+  sub_test_case "quantize_symmetric and the allocate of what it answers" do
+    def on_buffer_of_new(klass, action)
+      klass.define_singleton_method(:allocate) do
+        made = super()
+        made.define_singleton_method(:allocate) { super().tap { action.call(made) } }
+        made
+      end
+      yield
+    ensure
+      klass.singleton_class.send(:remove_method, :allocate)
+    end
+
+    test "refuses the quantized array the allocate of the scale gave up" do
+      x = Cumo::SFloat.new(4, 64).seq
+      q = nil
+      on_buffer_of_new(Cumo::Int8, ->(made) { q = made }) do
+        on_buffer_of_new(Cumo::SFloat, ->(_) { q.free }) do
+          error = assert_raise(RuntimeError) { x.quantize_symmetric }
+          assert_equal("the quantized array lost its buffer before the call", error.message)
+        end
+      end
+    end
+
+    test "refuses self given up or reshaped by an allocate" do
+      x = Cumo::SFloat.new(4, 64).seq
+      on_buffer_of_new(Cumo::Int8, ->(_) { x.free }) do
+        error = assert_raise(RuntimeError) { x.quantize_symmetric }
+        assert_equal("self lost its buffer before the call", error.message)
+      end
+
+      x = Cumo::SFloat.new(4, 64).seq
+      on_buffer_of_new(Cumo::SFloat, ->(_) { x.reshape!(8, 32) }) do
+        error = assert_raise(Cumo::NArray::ShapeError) { x.quantize_symmetric }
+        assert_equal("self no longer has the shape the call needs", error.message)
+      end
+    end
+
+    # Making the quantized array runs allocate too, before any of it has a
+    # buffer, and reshaping self there frees the shape it was measured with.
+    test "refuses self reshaped while what it answers is made" do
+      x = Cumo::SFloat.new(4, 64).seq
+      Cumo::Int8.define_singleton_method(:allocate) do
+        x.reshape!(8, 32)
+        super()
+      end
+      error = assert_raise(Cumo::NArray::ShapeError) { x.quantize_symmetric }
+      assert_equal("self no longer has the shape the call needs", error.message)
+    ensure
+      Cumo::Int8.singleton_class.send(:remove_method, :allocate)
+    end
+  end
+
   test "quantize_symmetric drops the last axis from the scale" do
     _, s = Cumo::SFloat.new(2, 3, 4).seq.quantize_symmetric
     assert_equal([2, 3], s.shape)
