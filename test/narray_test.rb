@@ -4072,6 +4072,52 @@ class NArrayTest < Test::Unit::TestCase
       assert_raise(TypeError) { Cumo::DFloat.zeros(4).add_at([0..2], 1) }
     end
 
+    # A number cast lazily takes its buffer only when it is read, which runs
+    # allocate. That is Ruby, and free to give up the buffer of the index array
+    # or to freeze the receiver.
+    test "add_at refuses what the allocate of its values changed" do
+      lazy_one = lambda do |&hook|
+        one = Cumo::SFloat.cast(1.0)
+        one.define_singleton_method(:allocate) do
+          hook&.call
+          super()
+        end
+        one.expand_dims(0)
+      end
+      assert_equal([0, 256, 0, 0], Cumo::SFloat.zeros(4).add_at(Cumo::Int32.new(256).fill(1), lazy_one.call).to_a)
+
+      idx = Cumo::Int32.new(256).fill(1)
+      other = nil
+      given_up = lazy_one.call do
+        idx.free
+        other = Cumo::Int32.new(256).fill(3)
+      end
+      error = assert_raise(RuntimeError) { Cumo::SFloat.zeros(4).add_at(idx, given_up) }
+      assert_equal("index lost its buffer before the call", error.message)
+      assert_equal([3], other.to_a.uniq)
+
+      idx = Cumo::Int32.new(256).fill(1)
+      remade = lazy_one.call do
+        idx.send(:initialize, 2)
+        idx.fill(3)
+      end
+      error = assert_raise(Cumo::NArray::ShapeError) { Cumo::SFloat.zeros(4).add_at(idx, remade) }
+      assert_equal("index no longer holds the 256 elements the call needs", error.message)
+
+      a = Cumo::SFloat.zeros(4)
+      remade_self = lazy_one.call do
+        a.send(:initialize, 2)
+        a.fill(0)
+      end
+      error = assert_raise(Cumo::NArray::ShapeError) { a.add_at(Cumo::Int32[1], remade_self) }
+      assert_equal("self no longer holds the 4 elements the call needs", error.message)
+
+      a = Cumo::SFloat.zeros(4)
+      error = assert_raise(RuntimeError) { a.add_at(Cumo::Int32[1], lazy_one.call { a.freeze }) }
+      assert_equal("cannot write to frozen NArray.", error.message)
+      assert_equal([0, 0, 0, 0], a.to_a)
+    end
+
     test "add_at adds the same reading indices in place as through a view" do
       [Cumo::Int32, Cumo::Int64].each do |klass|
         n = 2**20
