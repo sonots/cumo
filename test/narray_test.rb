@@ -4669,7 +4669,9 @@ class NArrayTest < Test::Unit::TestCase
     "allocate" => "t.allocate",
     "a subclass whose initialize skips super" => "Class.new(t) { def initialize(*); end }.new(4)",
     "a view of what allocate answers" => "t.allocate.view",
-    "a new axis on what allocate answers" => "t.allocate[:new]"
+    "a new axis on what allocate answers" => "t.allocate[:new]",
+    "a view whose base is then initialized to be empty" =>
+      "t.allocate.then { |a| a.view.tap { a.send(:initialize, 0) } }"
   }.each do |what, make|
     test "#{what} is refused where its elements are read or written" do
       assert_child_raises("no error", <<~RUBY)
@@ -4680,10 +4682,11 @@ class NArrayTest < Test::Unit::TestCase
           "copied" => ->(x, _) { x.copy },
           "duplicated" => ->(x, _) { x.dup },
           "read on the host" => ->(x, _) { x.to_a },
+          "dumped" => ->(x, _) { x.marshal_dump },
           "written" => ->(x, _) { x.fill(1) },
-          "written in place" => ->(x, _) { x.inplace + 1 }
+          "written in place" => ->(x, _) { x.inplace! + 1 }
         }
-        bit = ops.slice("read into", "copied", "duplicated", "read on the host", "written")
+        bit = ops.slice("read into", "copied", "duplicated", "read on the host", "dumped", "written")
           .merge("read" => ->(x, y) { y & x }, "read as the receiver" => ->(x, y) { x & y })
         [Cumo::DFloat, Cumo::Int8, Cumo::SComplex, Cumo::RObject, Cumo::Bit].each do |t|
           (t == Cumo::Bit ? bit : ops).each do |name, op|
@@ -4711,9 +4714,14 @@ class NArrayTest < Test::Unit::TestCase
   end
 
   test "copying an array that was only allocated leaves the receiver as it was" do
-    x = Cumo::DFloat.new(3)
-    assert_raise(RuntimeError) { x.send(:initialize_copy, Cumo::DFloat.allocate) }
-    assert_equal([3], x.shape)
+    assert_child_raises("cannot read unallocated NArray, and the shape is [3]", <<~RUBY)
+      x = Cumo::DFloat.new(3)
+      begin
+        x.send(:initialize_copy, Cumo::DFloat.allocate)
+      rescue RuntimeError => e
+        raise "\#{e.message}, and the shape is \#{x.shape}"
+      end
+    RUBY
   end
 
   # What cast answers is read as elements of the dtype asked for. An array of
