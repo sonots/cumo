@@ -4662,6 +4662,37 @@ class NArrayTest < Test::Unit::TestCase
     RUBY
   end
 
+  # What cast answers is read as elements of the dtype asked for, so an array
+  # of narrower elements used to be read, or written, past its end.
+  {
+    "an operation" => ["a = Cumo::DFloat.zeros(256)\nb = Cumo::SFloat.ones(256)", "a + b"],
+    "a store of rows" => ["a = Cumo::DFloat.zeros(2, 256)\nb = Cumo::SFloat.ones(256)", "a.store([b, b])"],
+    "the b of gemm" => ["a = Cumo::DFloat.ones(16, 16)\nb = Cumo::SFloat.ones(16, 16)", "a.gemm(b)"],
+    "the c of gemm" => ["a = Cumo::DFloat.ones(16, 16)\nb = Cumo::SFloat.ones(16, 16)", "a.gemm(a, b, beta: 1)"],
+    "the weight of bincount" => ["a = Cumo::Int32[0, 1, 1, 2]\nb = Cumo::Int32.new(4).fill(1)", "a.bincount(b)"]
+  }.each do |what, (setup, call)|
+    test "#{what} refuses a cast that returns an array of another dtype" do
+      assert_child_raises("TypeError: cast did not return a Cumo::DFloat", <<~RUBY)
+        #{setup}
+        small = Cumo::Int8.new(*b.shape).seq
+        Cumo::DFloat.define_singleton_method(:cast) { |*| small }
+        begin
+          #{call}
+        rescue TypeError => e
+          raise "TypeError: \#{e.message}"
+        end
+      RUBY
+    end
+  end
+
+  # The cast of a subclass answers the class the dtype is named by.
+  test "a store of rows into a subclass takes what its cast answers" do
+    k = Class.new(Cumo::DFloat)
+    x = k.zeros(2, 3)
+    x.store([Cumo::SFloat[1, 2, 3], Cumo::SFloat[4, 5, 6]])
+    assert_equal([[1, 2, 3], [4, 5, 6]], x.to_a)
+  end
+
   test "an allocate may return an array of the same dtype in another class" do
     assert_child_raises("no error", <<~RUBY)
       x = Cumo::SFloat[1, 2]

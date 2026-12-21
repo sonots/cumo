@@ -108,14 +108,7 @@ typedef struct CUMO_NA_HOST_STAGE {
 #define CUMO_NDL_WRITE 2
 #define CUMO_NDL_READ_WRITE (CUMO_NDL_READ|CUMO_NDL_WRITE)
 
-static ID cumo_id_cast;
 static ID cumo_id_extract;
-
-static inline VALUE
-cumo_na_type_s_cast(VALUE type, VALUE obj)
-{
-    return rb_funcall(type,cumo_id_cast,1,obj);
-}
 
 static void
 print_ndfunc(cumo_ndfunc_t *nf) {
@@ -298,7 +291,7 @@ ndloop_cast_args(cumo_ndfunc_t *nf, VALUE args)
             continue;
 
         if (ndloop_castable_type(type)) {
-            RARRAY_ASET(args,j,cumo_na_type_s_cast(type, value));
+            RARRAY_ASET(args,j,cumo_na_dtype_cast(type, value));
             copy_flag |= 1<<j;
         } else {
             ndloop_cast_error(type, value);
@@ -2617,7 +2610,7 @@ loop_store_subnarray(cumo_ndfunc_t *nf, cumo_na_md_loop_t *lp, int i0, size_t *c
 
     a_type = rb_obj_class(LARG(lp,0).value);
     if (rb_obj_class(a) != a_type) {
-        a = rb_funcall(a_type, cumo_id_cast, 1, a);
+        a = cumo_na_dtype_cast(a_type, a);
     }
     // The row this slot held is let go while lp->sub_narray is still what
     // keeps it from the GC, and the new row is kept before anything below
@@ -3059,6 +3052,5 @@ cumo_na_ndloop_with_index(nf, argc, va_alist)
 void
 Init_cumo_na_ndloop()
 {
-    cumo_id_cast    = rb_intern("cast");
     cumo_id_extract = rb_intern("extract");
 }
