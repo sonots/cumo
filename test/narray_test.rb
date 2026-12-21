@@ -4662,6 +4662,60 @@ class NArrayTest < Test::Unit::TestCase
     RUBY
   end
 
+  # allocate leaves an array with no shape until initialize runs, and a subclass
+  # can skip that. No dimensions read as a single element, which it does not
+  # hold. Run in a child, as reading it takes the CUDA context down.
+  {
+    "allocate" => "t.allocate",
+    "a subclass whose initialize skips super" => "Class.new(t) { def initialize(*); end }.new(4)",
+    "a view of what allocate answers" => "t.allocate.view",
+    "a new axis on what allocate answers" => "t.allocate[:new]"
+  }.each do |what, make|
+    test "#{what} is refused where its elements are read or written" do
+      assert_child_raises("no error", <<~RUBY)
+        ops = {
+          "read" => ->(x, y) { y + x },
+          "read as the receiver" => ->(x, y) { x + y },
+          "read into" => ->(x, y) { y.store(x) },
+          "copied" => ->(x, _) { x.copy },
+          "duplicated" => ->(x, _) { x.dup },
+          "read on the host" => ->(x, _) { x.to_a },
+          "written" => ->(x, _) { x.fill(1) },
+          "written in place" => ->(x, _) { x.inplace + 1 }
+        }
+        bit = ops.slice("read into", "copied", "duplicated", "read on the host", "written")
+          .merge("read" => ->(x, y) { y & x }, "read as the receiver" => ->(x, y) { x & y })
+        [Cumo::DFloat, Cumo::Int8, Cumo::SComplex, Cumo::RObject, Cumo::Bit].each do |t|
+          (t == Cumo::Bit ? bit : ops).each do |name, op|
+            x = #{make}
+            got = begin
+              op.call(x, t.cast([1, 0, 1, 1]))
+              "no error"
+            rescue StandardError => e
+              "\#{e.class}: \#{e.message}"
+            end
+            next if got.match?(%r{\\ARuntimeError: cannot (read/write uninitialized|read unallocated) NArray\\z})
+            raise "\#{t} \#{name} gave \#{got}"
+          end
+        end
+      RUBY
+    end
+  end
+
+  test "a view made before its base is initialized reads it afterwards" do
+    x = Cumo::DFloat.allocate
+    v = x.view
+    x.send(:initialize, 3)
+    x.store([5, 6, 7])
+    assert_equal([6], (v + 1).to_a)
+  end
+
+  test "copying an array that was only allocated leaves the receiver as it was" do
+    x = Cumo::DFloat.new(3)
+    assert_raise(RuntimeError) { x.send(:initialize_copy, Cumo::DFloat.allocate) }
+    assert_equal([3], x.shape)
+  end
+
   # What cast answers is read as elements of the dtype asked for. An array of
   # narrower elements used to be read, or written, past its end, and one of
   # the same width was read as another dtype.

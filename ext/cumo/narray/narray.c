@@ -614,7 +614,7 @@ cumo_na_initialize_copy(VALUE self, VALUE orig)
     CumoGetNArray(src,na);
     // The store would take a buffer for this array before finding out it
     // cannot read the source, and leave it holding one nobody has written.
-    if (CUMO_NA_SIZE(na) > 0 && cumo_na_get_pointer(src) == NULL &&
+    if ((CUMO_NA_SIZE(na) > 0 || CUMO_NA_NDIM(na) == 0) && cumo_na_get_pointer(src) == NULL &&
             !cumo_na_has_pending_scalar(src)) {
         rb_raise(rb_eRuntimeError, "cannot read unallocated NArray");
     }
@@ -1001,7 +1001,7 @@ cumo_na_get_pointer_for_rw(VALUE self, int flag)
     char *ptr;
     VALUE obj;
     cumo_narray_t *na;
-    size_t reach_end;
+    size_t reach_end, view_size;
     int is_bit;
 
     if ((flag & WRITE) && OBJ_FROZEN(self)) {
@@ -1013,6 +1013,12 @@ cumo_na_get_pointer_for_rw(VALUE self, int flag)
     switch(CUMO_NA_TYPE(na)) {
     case CUMO_NARRAY_DATA_T:
         ptr = CUMO_NA_DATA_PTR(na);
+        // With no dimensions a loop takes it for a single element, and it
+        // holds none. allocate leaves an array so until initialize runs.
+        if (ptr == NULL && CUMO_NA_NDIM(na) == 0 && CUMO_NA_SIZE(na) == 0 &&
+                (flag & (READ|WRITE))) {
+            rb_raise(rb_eRuntimeError, "cannot read/write uninitialized NArray");
+        }
         if (CUMO_NA_SIZE(na) > 0 && ptr == NULL) {
             // A scalar cast lazily holds its value on the Ruby side, so it can
             // still be read: allocating it is what puts the value on the device.
@@ -1049,6 +1055,7 @@ cumo_na_get_pointer_for_rw(VALUE self, int flag)
             is_bit = 0;
             reach_end = 0;
         }
+        view_size = CUMO_NA_SIZE(na);
         CumoGetNArray(obj,na);
         switch(CUMO_NA_TYPE(na)) {
         case CUMO_NARRAY_DATA_T:
@@ -1056,6 +1063,11 @@ cumo_na_get_pointer_for_rw(VALUE self, int flag)
                 rb_raise(rb_eRuntimeError,
                          "this view was made when its base was larger and no "
                          "longer fits in it");
+            }
+            // Only a view of an uninitialized array has an element where its
+            // base has none.
+            if (view_size > 0 && CUMO_NA_SIZE(na) == 0 && (flag & (READ|WRITE))) {
+                rb_raise(rb_eRuntimeError, "cannot read/write uninitialized NArray");
             }
             ptr = CUMO_NA_DATA_PTR(na);
             if ((flag & (READ|WRITE)) && !(flag & NOALLOC)) {
