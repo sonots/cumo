@@ -698,7 +698,8 @@ cumo_na_s_ones(int argc, VALUE *argv, VALUE klass)
   @overload linspace(x1, x2, n = 100)
     @param [Numeric] x1   The start value
     @param [Numeric] x2   The end value
-    @param [Integer] n    The number of elements. (default is 100).
+    @param [Integer] n    The number of elements. (default is 100). With 1,
+      the result is x1 alone.
     @return [Cumo::NArray]  result array.
 
   @example
@@ -722,7 +723,8 @@ cumo_na_s_linspace(int argc, VALUE *argv, VALUE klass)
     }
 
     obj = rb_funcall(vx2, '-', 1, vx1);
-    vstep = rb_funcall(obj, '/', 1, DBL2NUM(n-1));
+    vstep = (n == 1) ? rb_funcall(obj, '*', 1, DBL2NUM(0))
+                     : rb_funcall(obj, '/', 1, DBL2NUM(n-1));
 
     obj = rb_class_new_instance(1, &vsize, klass);
     return rb_funcall(obj, cumo_id_seq, 2, vx1, vstep);
@@ -737,7 +739,8 @@ cumo_na_s_linspace(int argc, VALUE *argv, VALUE klass)
   @overload logspace(a, b, n = 50, base = 10)
     @param [Numeric] a  The start value
     @param [Numeric] b  The end value
-    @param [Integer] n  The number of elements. (default is 50)
+    @param [Integer] n  The number of elements. (default is 50). With 1, the
+      result is base**a alone.
     @param [Numeric] base  The base of log space. (default is 10)
     @return [Cumo::NArray]  result array.
 
@@ -768,7 +771,8 @@ cumo_na_s_logspace(int argc, VALUE *argv, VALUE klass)
     }
 
     obj = rb_funcall(vx2, '-', 1, vx1);
-    vstep = rb_funcall(obj, '/', 1, DBL2NUM(n-1));
+    vstep = (n == 1) ? rb_funcall(obj, '*', 1, DBL2NUM(0))
+                     : rb_funcall(obj, '/', 1, DBL2NUM(n-1));
 
     obj = rb_class_new_instance(1, &vsize, klass);
     return rb_funcall(obj, cumo_id_logseq, 3, vx1, vstep, vbase);
