@@ -8980,6 +8980,88 @@ class NArrayTest < Test::Unit::TestCase
     end
   end
 
+  test "linspace and logspace end on the end value" do
+    floats = [Cumo::HFloat, Cumo::BFloat, Cumo::SFloat, Cumo::DFloat, Cumo::SComplex, Cumo::DComplex, Cumo::RObject]
+    ints = [Cumo::Int8, Cumo::Int16, Cumo::Int32, Cumo::Int64, Cumo::UInt8, Cumo::UInt16, Cumo::UInt32, Cumo::UInt64]
+    counts = [2, 3, 12, 22, 42, 50, 62, 99, 104, 162]
+    (floats + ints).each do |dtype|
+      [[0, 1], [0, 100], [100, 3], [0.1, 0.9]].each do |x1, x2|
+        want = [x1, x2].map { |x| dtype == Cumo::RObject ? x.to_f : dtype.cast(x).to_a[0] }
+        counts.each do |n|
+          a = dtype.linspace(x1, x2, n)
+          assert_equal([n, *want], [a.size, *a[[0, -1]].to_a], "#{dtype}.linspace(#{x1}, #{x2}, #{n})")
+        end
+      end
+    end
+    floats.each do |dtype|
+      counts.each do |n|
+        got = dtype.logspace(0, 1, n, 2).to_a[-1]
+        assert_equal(dtype.logspace(1, 1, 1, 2).to_a[0], got, "#{dtype}.logspace(0, 1, #{n}, 2)")
+      end
+    end
+    assert_equal(10.0, Cumo::DFloat.logspace(0, 1).to_a[-1])
+    assert_equal([-1, 0, 1], Cumo::Int32.linspace(-1, 1, 3).to_a)
+    assert_equal([3i, 1.5 + 1.5i, 3], Cumo::DComplex.linspace(3i, 3, 3).to_a)
+  end
+
+  test "linspace over objects gives the end the class of the other elements" do
+    a = Cumo::RObject.linspace(0, 1, 50).to_a
+    assert_equal([Float], a.map(&:class).uniq)
+    assert_equal([0.0, 1.0], a.values_at(0, -1))
+    assert_equal([Time.at(0), Time.at(5), Time.at(10)], Cumo::RObject.linspace(Time.at(0), Time.at(10), 3).to_a)
+    assert_equal(Time.at(1), Cumo::RObject.linspace(Time.at(0), Time.at(1), 50).to_a[-1])
+    a = Cumo::RObject.logspace(0, 1, 50, 2).to_a
+    assert_equal([[Float], 2.0], [a.map(&:class).uniq, a[-1]])
+    assert_equal(Float::INFINITY, Cumo::RObject.linspace(0, Float::INFINITY, 3).to_a[-1])
+    assert_equal(1e308, Cumo::RObject.linspace(-1e308, 1e308, 2).to_a[-1])
+  end
+
+  test "linspace and logspace of a narrow type do not round the step to the type" do
+    [Cumo::HFloat, Cumo::BFloat, Cumo::SFloat].each do |dtype|
+      [[0, 1, 100_000], [-1000, 1, 999], [0.1, 0.9, 70]].each do |x1, x2, n|
+        want = dtype.cast(Cumo::DFloat.linspace(x1, x2, n))
+        assert_equal(want.to_a, dtype.linspace(x1, x2, n).to_a, "#{dtype}.linspace(#{x1}, #{x2}, #{n})")
+      end
+      want = dtype.cast(2.0)**dtype.cast(Cumo::DFloat.linspace(0, 1, 100_000))
+      assert_equal(want.to_a, dtype.logspace(0, 1, 100_000, 2).to_a, "#{dtype}.logspace")
+    end
+    assert_equal([-60_000, 60_000], Cumo::HFloat.linspace(-60_000, 60_000, 2).to_a)
+    assert_equal(0, Cumo::HFloat.linspace(-3.3, 3.3, 11).to_a[5])
+    [Cumo::BFloat, Cumo::SFloat].each do |dtype|
+      assert_equal(dtype[-3e38, 3e38].to_a, dtype.linspace(-3e38, 3e38, 2).to_a, dtype)
+    end
+    { Cumo::HFloat => 2.0**-11, Cumo::BFloat => 2.0**-8 }.each do |dtype, half|
+      x = 1 + half + 2.0**-30
+      assert_equal(dtype[x, x].to_a, dtype.linspace(x, x, 2).to_a, "#{dtype} rounds each end once")
+    end
+  end
+
+  test "linspace and logspace take a one-element array for the number it holds" do
+    [Cumo::Int8[-100, 0, 100], Cumo::HFloat[-60_000, 60_000]].each do |x|
+      first, last = x.to_a.minmax
+      [Cumo::DFloat, Cumo::RObject].each do |dtype|
+        assert_equal([first, 0, last], dtype.linspace(x.min, x.max, 3).to_a, "#{dtype} over #{x.class}")
+        assert_equal([last, 0, first], dtype.linspace(x.max, x.min, 3).to_a, "#{dtype} over #{x.class} downward")
+      end
+    end
+    assert_equal([1 + 2i, 2 + 1i, 3], Cumo::DComplex.linspace(Cumo::DComplex[[1 + 2i]], Cumo::Int8.cast(3), 3).to_a)
+    first = Cumo::DFloat[2].inplace
+    last = Cumo::DFloat[6].inplace
+    assert_equal([2, 4, 6], Cumo::DFloat.linspace(first, last, 3).to_a)
+    assert_equal([4, 16, 64], Cumo::DFloat.logspace(first, last, 3, 2).to_a)
+    assert_equal([[2], [6]], [first.to_a, last.to_a])
+  end
+
+  test "seq and logseq round the step to the type first" do
+    [Cumo::HFloat, Cumo::BFloat, Cumo::SFloat].each do |dtype|
+      step = dtype.cast(0.1).to_a[0]
+      want = dtype.cast((0...300).map { |i| 1 + step * i })
+      assert_equal(want.to_a, dtype.new(300).seq(1, 0.1).to_a, "#{dtype}#seq")
+      assert_equal((dtype.cast(2.0)**(want / 16)).to_a, dtype.new(300).logseq(1.0 / 16, 0.1 / 16, 2).to_a, "#{dtype}#logseq")
+    end
+    assert_equal(Cumo::HFloat[-2.0**-24 + 3 * 1.3330078125].to_a, Cumo::HFloat.new(4).seq(-2.0**-24, 1.3330078125)[-1..].to_a)
+  end
+
   test "seq wraps an out-of-range start the way fill and cast do" do
     # f_seq answers a double for the integer types, and the device saturates an
     # out-of-range double, so a negative start collapsed to zero.

@@ -153,7 +153,7 @@ __host__ __device__ static inline dtype pow_int(dtype x, int p)
     return pow_positive_int(x, (unsigned int)p);
 }
 
-__host__ __device__ static inline dtype f_seq(dtype x, dtype y, double c)
+__host__ __device__ static inline double f_seq(double x, double y, double c)
 {
     return x + y * c;
 }
