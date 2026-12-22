@@ -8948,6 +8948,38 @@ class NArrayTest < Test::Unit::TestCase
     assert_equal(2.0**-100, (Cumo::DComplex[Complex(0.5, 0)]**100).to_a[0].real, "DComplex ** 100")
   end
 
+  test "linspace and logspace of one point give the start" do
+    floats = [Cumo::HFloat, Cumo::BFloat, Cumo::SFloat, Cumo::DFloat, Cumo::SComplex, Cumo::DComplex, Cumo::RObject]
+    ints = [Cumo::Int8, Cumo::Int16, Cumo::Int32, Cumo::Int64, Cumo::UInt8, Cumo::UInt16, Cumo::UInt32, Cumo::UInt64]
+    (floats + ints).each do |dtype|
+      a = dtype.linspace(3, 5, 1)
+      assert_equal([dtype, [1], [3]], [a.class, a.shape, a.to_a])
+      assert_equal([3], dtype.linspace(3, 3, 1).to_a, dtype)
+      assert_equal([3, 5], dtype.linspace(3, 5, 2).to_a, dtype)
+      assert_equal([], dtype.linspace(3, 5, 0).to_a, dtype)
+    end
+    floats.each do |dtype|
+      a = dtype.logspace(3, 5, 1, 2)
+      assert_equal([dtype, [1]], [a.class, a.shape])
+      assert_in_delta(0, (a.to_a[0] - 8).abs, 1e-5, dtype)
+    end
+    assert_equal([1000], Cumo::DFloat.logspace(3, 5, 1).to_a)
+    assert_equal([1i], Cumo::DComplex.linspace(1i, 2, 1).to_a)
+    assert_equal([3], Cumo::DFloat.linspace(3, 5, 1.0).to_a)
+    assert_equal([-60_000], Cumo::HFloat.linspace(-60_000, 60_000, 1).to_a, "a width the type cannot hold")
+  end
+
+  test "linspace and logspace of one point take the end that more points take" do
+    %i[linspace logspace].each do |name|
+      assert_raise(RangeError) { Cumo::DFloat.public_send(name, 3, 5i, 1) }
+      assert_raise(NoMethodError) { Cumo::DFloat.public_send(name, 3, Time.at(100), 1) }
+      [5, 5i].each do |last|
+        one, two = [1, 2].map { |n| Cumo::RObject.public_send(name, 3, last, n).to_a[0] }
+        assert_equal([two.class, two], [one.class, one], "#{name} to #{last}")
+      end
+    end
+  end
+
   test "seq wraps an out-of-range start the way fill and cast do" do
     # f_seq answers a double for the integer types, and the device saturates an
     # out-of-range double, so a negative start collapsed to zero.
