@@ -119,7 +119,7 @@ int cumo_na_reduce_ndim(VALUE self, VALUE reduce, int keepdims);
 VALUE cumo_na_reduce_empty(VALUE self, VALUE reduce, VALUE klass, int keepdims);
 
 void cumo_na_step_array_index(VALUE self, size_t ary_size, size_t *plen, ssize_t *pbeg, ssize_t *pstep);
-void cumo_na_step_sequence(VALUE self, size_t *plen, double *pbeg, double *pstep);
+void cumo_na_step_sequence(VALUE self, size_t *plen, double *pbeg, double *pend, double *pstep);
 void cumo_na_parse_enumerator_step(VALUE enum_obj, VALUE *pstep);
 
 // used in aref, aset

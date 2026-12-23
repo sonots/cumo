@@ -26,7 +26,7 @@ static void
     double y;
     CUMO_BIT_DIGIT z;
     size_t len, c;
-    double beg, step;
+    double beg, end, step;
 
     CUMO_INIT_COUNTER(lp, n);
     CUMO_INIT_PTR_BIT_IDX(lp, 0, a1, p1, s1, idx1);
@@ -75,9 +75,9 @@ static void
             if (!cumo_na_store_rary_fetch(v1, i1, &x, &single)) break;
             if (!single && (rb_obj_is_kind_of(x, rb_cRange) || rb_obj_is_kind_of(x, rb_cArithSeq)))
             {
-                cumo_na_step_sequence(x,&len,&beg,&step);
+                cumo_na_step_sequence(x,&len,&beg,&end,&step);
                 for (c=0; c<len && i<n; c++,i++) {
-                    y = beg + step * c;
+                    y = cumo_na_step_value(beg,end,step,c);
                     z = m_from_double(y);
                     <%=c_iter%>_set(host_z, i, z);
                 }
