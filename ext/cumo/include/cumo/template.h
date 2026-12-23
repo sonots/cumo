@@ -179,6 +179,15 @@ cumo_na_rary_element(VALUE v)
     return RB_TYPE_P(v, T_DATA) ? cumo_na_extract_dim0(v) : v;
 }
 
+// Rounding can carry the last value past the end, and Ruby answers the end there.
+static inline double
+cumo_na_step_value(double beg, double end, double step, size_t c)
+{
+    double y = beg + step * c;
+
+    return (step > 0 ? y > end : y < end) ? end : y;
+}
+
 // The store_array loops run Ruby code for every element -- m_num_to_data calls
 // to_f / to_int, cumo_na_step_sequence calls to_int on a Range's endpoints --
 // and that can reallocate or shrink the array being read, so neither its buffer

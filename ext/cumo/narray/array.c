@@ -201,7 +201,6 @@ cumo_na_mdai_investigate(cumo_na_mdai_t *mdai, int ndim)
     ssize_t i;
     int j;
     size_t len, length;
-    double dbeg, dstep;
     VALUE  v;
     VALUE  val;
 
@@ -229,7 +228,7 @@ cumo_na_mdai_investigate(cumo_na_mdai_t *mdai, int ndim)
         else
         if (rb_obj_is_kind_of(v, rb_cRange) || rb_obj_is_kind_of(v, rb_cArithSeq))
         {
-            cumo_na_step_sequence(v,&length,&dbeg,&dstep);
+            cumo_na_step_sequence(v,&length,NULL,NULL,NULL);
             len += length-1;
             mdai->type = cumo_na_mdai_object_type(mdai->type, v);
         }

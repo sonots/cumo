@@ -2987,6 +2987,61 @@ class NArrayTest < Test::Unit::TestCase
     assert_raise(IndexError) { Cumo::RObject[1, raising.new].sum(nan: true) }
   end
 
+  test "a sequence of decimal steps gives the values of its to_a" do
+    [0.1, 0.3, 0.05].product([0.0, 1.4, -2.5], (1..12).to_a) do |step, first, count|
+      last = (first + step * count).round(3)
+      [
+        first.step(last, step), (first..last).step(step), last.step(first, -step),
+        first.step(last + step / 2, step), last.step(first - step / 2, -step)
+      ].each do |seq|
+        assert_equal(seq.to_a, Cumo::DFloat[seq].to_a, seq.inspect)
+      end
+    end
+    seq = (10**16...10**16 + 10).step(4)
+    assert_equal(seq.to_a, Cumo::DFloat[seq].to_a)
+  end
+
+  test "a sequence of decimal steps does not go past its end in any class" do
+    seq = 1.4.step(1.0, -0.2)
+    assert_equal([1, 1, 1], Cumo::Int32[seq].to_a)
+    assert_equal([1, 1, 1, 0], Cumo::Bit[0.3.step(0.0, -0.1)].to_a)
+    assert_equal([[1.4, 1.2, 1.0], [1.0, 2.0, 0.0]], Cumo::NArray[[seq], [1, 2]].to_a)
+    [Cumo::DFloat, Cumo::RObject].each do |klass|
+      a = klass.new(4).fill(9)
+      a[[3, 0, 2, 1]] = [0.0.step(0.3, 0.1)]
+      assert_equal([0.1, 0.3, 0.2, 0.0], a.to_a, klass)
+      a = klass.new(6).fill(9)
+      a[(0..-1).step(2)] = [seq]
+      assert_equal([1.4, 9, 1.2, 9, 1.0, 9], a.to_a, klass)
+    end
+  end
+
+  test "a sequence with no element gives none" do
+    [0...0, 1...1, 5..1, (0...0).step(2), (0.0...0.0).step(0.1), (0.1 + 0.2).step(0.3, 0.1), 1.0.prev_float.step(1.0, -1.0)].each do |seq|
+      assert_equal([], seq.to_a, seq.inspect)
+      [Cumo::Int32, Cumo::DFloat, Cumo::RObject, Cumo::Bit].each do |klass|
+        assert_equal([0], klass[seq].shape, seq.inspect)
+      end
+      assert_equal([7, 8], Cumo::Int32[7, seq, 8].to_a, seq.inspect)
+    end
+    assert_equal([0], Cumo::Int32[0..0].to_a)
+  end
+
+  test "a Range from an Integer to a Float gives the values of its to_a" do
+    [4.35 * 100, 3.0.next_float, 3.0, 2.5, -0.5].each do |last|
+      [0..last, 0...last, -7..last, -7...last].each do |seq|
+        assert_equal(seq.to_a, Cumo::Int32[seq].to_a, seq.inspect)
+      end
+    end
+  end
+
+  test "an infinite step gives only the first value" do
+    inf = Float::INFINITY
+    [0.0.step(10.0, inf), (0.0...10.0).step(inf), 5.0.step(1.0, -inf), 1.0.step(5.0, -inf)].each do |seq|
+      assert_equal(seq.to_a, Cumo::DFloat[seq].to_a, seq.inspect)
+    end
+  end
+
   test "an RObject array keeps a part of itself as the object it is given" do
     x = Cumo::RObject[1, 2, 3, 4]
     part = x[0..1]

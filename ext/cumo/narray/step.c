@@ -104,7 +104,7 @@ cumo_na_step_array_index(VALUE obj, size_t ary_size,
 }
 
 void
-cumo_na_step_sequence( VALUE obj, size_t *plen, double *pbeg, double *pstep )
+cumo_na_step_sequence( VALUE obj, size_t *plen, double *pbeg, double *pend, double *pstep )
 {
     VALUE vend, vstep;
     double dbeg, dend, dstep=1, dsize, err;
@@ -124,15 +124,26 @@ cumo_na_step_sequence( VALUE obj, size_t *plen, double *pbeg, double *pstep )
     }
     if (RTEST(vend)) {
         dend = NUM2DBL(vend);
-        err = (fabs(dbeg)+fabs(dend)+fabs(dend-dbeg))/fabs(dstep)*DBL_EPSILON;
-        if (err>0.5) err=0.5;
-        dsize = (dend-dbeg)/dstep;
-        if (RTEST(x.exclude_end))
-            dsize -= err;
-        else
-            dsize += err;
-        dsize = floor(dsize) + 1;
-        if (dsize<0) dsize=0;
+        // Zero times an infinite step is a NaN, and only the first value is reached.
+        if (isinf(dstep)) dstep = copysign(DBL_MAX, dstep);
+        // Range#each counts from an Integer without allowing for rounding.
+        if (rb_obj_is_kind_of(obj, rb_cRange) && RB_INTEGER_TYPE_P(x.begin)) {
+            dsize = RTEST(x.exclude_end) ? ceil(dend) - dbeg : floor(dend) - dbeg + 1;
+            if (dsize<0) dsize=0;
+        } else {
+            err = (fabs(dbeg)+fabs(dend)+fabs(dend-dbeg))/fabs(dstep)*DBL_EPSILON;
+            if (err>0.5) err=0.5;
+            dsize = (dend-dbeg)/dstep;
+            if (dsize < 0 || (dsize == 0 && RTEST(x.exclude_end))) {
+                dsize = 0;
+            } else {
+                if (RTEST(x.exclude_end))
+                    dsize -= err;
+                else
+                    dsize += err;
+                dsize = floor(dsize) + 1;
+            }
+        }
         if (isinf(dsize) || isnan(dsize)) {
             rb_raise(rb_eArgError, "not finite size");
         }
@@ -143,5 +154,6 @@ cumo_na_step_sequence( VALUE obj, size_t *plen, double *pbeg, double *pstep )
 
     if (plen) *plen = size;
     if (pbeg) *pbeg = dbeg;
+    if (pend) *pend = dend;
     if (pstep) *pstep = dstep;
 }
