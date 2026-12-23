@@ -1669,37 +1669,42 @@ module Cumo
       # mean already promotes integer data. Promote it before weighting too, so
       # that centring and scaling do not divide in integers.
       m = m.class::UPCAST[Float].cast(m)
-      w = nil
+      weights = []
       if fweights
         fweights = NArray.cast(fweights) unless fweights.is_a?(NArray)
         raise ArgumentError, "fweights must be 1-D array" unless fweights.ndim == 1
         raise ArgumentError, "fweights size is wrong" unless fweights.size == m.shape[1]
         raise ArgumentError, "fweights must be non-negative" if (fweights < 0).any?
         raise ArgumentError, "fweights must be integer" unless fweights == fweights.floor
-        w = fweights
+        weights << fweights
       end
       if aweights
         aweights = NArray.cast(aweights) unless aweights.is_a?(NArray)
         raise ArgumentError, "aweights must be 1-D array" unless aweights.ndim == 1
         raise ArgumentError, "aweights size is wrong" unless aweights.size == m.shape[1]
         raise ArgumentError, "aweights must be non-negative" if (aweights < 0).any?
-        if w.nil?
-          w = aweights
-        else
-          w *= aweights
-        end
+        weights << aweights
       end
-      if w.nil?
+      objects = [m, *weights].any?(RObject)
+      type = objects ? RObject : weights.reduce(m.class) { |acc, elem| acc.upcast(elem.class) }
+      # Half precision is too narrow for the sums and the divisor.
+      m = type.upcast(SFloat).cast(m)
+      if weights.empty?
         fact = m.shape[-1] - ddof
-      elsif ddof == 0
-        fact = w.sum
-      elsif aweights.nil?
-        fact = w.sum - ddof
       else
+        # The products and the sums of the weights overflow or round in a narrow type.
+        wide = weights.map { |v| (objects ? RObject : DFloat).cast(v) }
+        w = wide.reduce(:*)
         w_sum = w.sum
-        # integer weights would square and divide in integers
-        wf = w.class::UPCAST[Float].cast(w)
-        fact = w_sum - ddof * (wf * aweights).sum / w_sum
+        if ddof == 0
+          fact = w_sum
+        elsif !aweights
+          fact = w_sum - ddof
+        else
+          # integer weights would divide in integers
+          aw = weights.any?(RObject) ? wide.last : DFloat.cast(wide.last)
+          fact = w_sum - ddof * (w * aw).sum / w_sum
+        end
       end
       # numo's sum answers with a Ruby number, cumo's with a zero-dimensional
       # array, and every object is truthy.
@@ -1708,14 +1713,16 @@ module Cumo
         warn("Degrees of freedom <= 0 for slice")
         fact = 0.0
       end
-      if w.nil?
+      if weights.empty?
         m -= m.mean(axis:-1, keepdims:true)
         mw = m
       else
-        m -= (m * w).sum(axis:-1, keepdims:true) / w.sum
+        w = m.class.cast(w)
+        m -= (m * w).sum(axis:-1, keepdims:true) / m.class.cast(w_sum)
         mw = m * w
       end
-      m.dot(mw.transpose.conj) / fact
+      c = m.dot(mw.transpose.conj) / fact
+      m.instance_of?(type) ? c : type.cast(c).extract
     end
 
     private
