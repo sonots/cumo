@@ -2892,6 +2892,34 @@ class NArrayTest < Test::Unit::TestCase
     assert_raise(NoMethodError) { Cumo::RObject["a"].conj }
   end
 
+  test "RObject bit operators are those of Ruby" do
+    x = [[6, -3, 2**80], [255, 0, 12]]
+    y = [[3, 5, 2**80 - 1], [-16, 7, 10]]
+    a = Cumo::RObject[*x]
+    b = Cumo::RObject[*y]
+    %i[& | ^].each do |op|
+      expected = x.zip(y).map { |r, s| r.zip(s).map { |e, f| e.public_send(op, f) } }
+      assert_equal(expected, a.public_send(op, b).to_a, op)
+      assert_equal(expected.transpose, a.transpose.public_send(op, b.transpose).to_a, op)
+      assert_equal(x.map { |r| r.map { |e| e.public_send(op, 5) } }, a.public_send(op, 5).to_a, op)
+      assert_equal(x.map { |r| r.map { |e| 5.public_send(op, e) } }, 5.public_send(op, a).to_a, op)
+      assert_equal([-1.public_send(op, 2**80), 2.public_send(op, 3)], Cumo::Int32[-1, 2].public_send(op, Cumo::RObject[2**80, 3]).to_a, op)
+    end
+    assert_equal(x.map { |r| r.map(&:~) }, (~a).to_a)
+    ~a.inplace
+    assert_equal(x.map { |r| r.map(&:~) }, a.to_a)
+    assert_equal([false, true], (Cumo::RObject[true, nil] ^ Cumo::RObject[true, 1]).to_a)
+  end
+
+  test "RObject#reciprocal is one divided by each element" do
+    a = Cumo::RObject[1, 2, -2, 2r, 0.5, 1 + 2i]
+    expected = [1, 0, -1, 1/2r, 2.0, Complex(1/5r, -2/5r)]
+    assert_equal(expected, a.reciprocal.to_a)
+    assert_equal(expected.map(&:class), a.reciprocal.to_a.map(&:class))
+    assert_equal(expected.reverse, a.reverse.reciprocal.to_a)
+    assert_raise(ZeroDivisionError) { Cumo::RObject[1, 0].reciprocal }
+  end
+
   test "an RObject array keeps a part of itself as the object it is given" do
     x = Cumo::RObject[1, 2, 3, 4]
     part = x[0..1]

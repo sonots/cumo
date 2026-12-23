@@ -28,13 +28,12 @@ if is_comparable
   def_id "nan"
 end
 if is_object
-  def_id "bit_and"
-  def_id "bit_or"
-  def_id "bit_xor"
-  def_id "bit_not"
+  def_id "&", "bit_and"
+  def_id "|", "bit_or"
+  def_id "^", "bit_xor"
+  def_id "~", "bit_not"
   def_id "abs"
   def_id "conj"
-  def_id "reciprocal"
   def_id "square"
   def_id "floor"
   def_id "round"
@@ -387,6 +386,8 @@ reciprocal_desc =
     "Returns one divided by each element in integer arithmetic, so 1 gives 1 and every larger element becomes zero. A zero element raises ZeroDivisionError."
   elsif is_int && !is_object
     "Returns one divided by each element in integer arithmetic, so every element but 1 and -1 becomes zero. A zero element raises ZeroDivisionError."
+  elsif is_object
+    "Returns one divided by each element, taken with the division of Ruby, so an Integer element rounds the quotient down."
   else
     "Returns one divided by each element."
   end
