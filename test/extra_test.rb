@@ -1147,6 +1147,17 @@ class NArrayExtraTest < CumoTestBase
     assert_in_delta(want.to_a[0][0], c.to_a[0][0], 1e-5)
   end
 
+  def test_cov_of_complex_elements_in_robject
+    z = Cumo::DComplex[[1 + 2i, 3, 1i], [2, -1i, 4 + 1i]]
+    w = Cumo::Int32[1, 2, 1]
+    a = Cumo::RObject.cast(z)
+    [[z.cov, a.cov], [z.cov(aweights: w), a.cov(aweights: w)], [z.cov(aweights: w), z.cov(aweights: Cumo::RObject[1r, 2r, 1r])]].each do |expected, c|
+      assert_kind_of(Cumo::RObject, c)
+      assert_equal([2, 2], c.shape)
+      assert_in_delta(0, Float((Cumo::DComplex.cast(c) - expected).abs.max), 1e-12)
+    end
+  end
+
   def test_cov_of_one_dimension_with_weights
     f = [1, 2, 1]
     a = [2, 0.5, 1]

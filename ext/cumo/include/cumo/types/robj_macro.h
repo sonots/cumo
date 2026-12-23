@@ -48,6 +48,7 @@
 #define m_pow(x,y)     rb_funcall(x,cumo_id_pow,1,y)
 
 #define m_abs(x)       rb_funcall(x,cumo_id_abs,0)
+#define m_conj(x)      rb_funcall(x,cumo_id_conj,0)
 #define m_minus(x)     rb_funcall(x,cumo_id_minus,0)
 #define m_reciprocal(x)   rb_funcall(x,cumo_id_reciprocal,0)
 #define m_square(x)    rb_funcall(x,'*',1,x)
