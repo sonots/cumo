@@ -1052,6 +1052,97 @@ class NArrayExtraTest < CumoTestBase
     assert_in_delta(want.to_a[0][0], c.to_a[0][0], 1e-5)
   end
 
+  def test_cov_product_of_narrow_weights
+    data = [[0, 1, 3], [2, 5, 4]]
+    weights = {
+      Cumo::Int8 => 16,
+      Cumo::UInt8 => 16,
+      Cumo::Int32 => 65_536,
+      Cumo::HFloat => 300,
+      Cumo::BFloat => 129,
+      Cumo::SFloat => 4097
+    }
+    results = {
+      Cumo::Int32 => Cumo::DFloat,
+      Cumo::HFloat => Cumo::HFloat,
+      Cumo::BFloat => Cumo::BFloat,
+      Cumo::SFloat => Cumo::SFloat,
+      Cumo::DFloat => Cumo::DFloat,
+      Cumo::SComplex => Cumo::SComplex
+    }
+    eps = { Cumo::HFloat => 0.005, Cumo::BFloat => 0.05, Cumo::SFloat => 1e-5, Cumo::DFloat => 1e-12, Cumo::SComplex => 1e-5 }
+    weights.each do |wtype, n|
+      wide = Cumo::DFloat[n, n, 1]
+      [0, 1].each do |ddof|
+        want = Cumo::DFloat[*data].cov(ddof: ddof, fweights: wide, aweights: wide)
+        results.each do |dtype, result|
+          c = dtype[*data].cov(ddof: ddof, fweights: wtype[n, n, 1], aweights: wtype[n, n, 1])
+          label = "#{dtype} #{wtype} ddof: #{ddof}"
+          expected = result.upcast(wtype)
+          assert_equal(expected, c.class, label)
+          assert_operator(Float((want - c).abs.max(nan: true)), :<, eps[expected], label)
+        end
+      end
+    end
+  end
+
+  def test_cov_sum_of_narrow_weights
+    { Cumo::BFloat => 256, Cumo::HFloat => 2048, Cumo::SFloat => 2**24 }.each do |wtype, n|
+      x = Cumo::DFloat[[0, n]]
+      assert_in_delta(n.pow(3).fdiv((n + 1)**2), x.cov(ddof: 0, fweights: wtype[n, 1]).to_a[0][0], 1e-9, wtype)
+      assert_in_delta(0.5, Cumo::DFloat[[0, 1]].cov(aweights: wtype[n, 1]).to_a[0][0], 1e-6, wtype)
+    end
+    assert_in_delta(0.5, Cumo::DFloat[[0, 1]].cov(aweights: Cumo::SFloat[0.3, 1e-9]).to_a[0][0], 1e-6)
+
+    a, b = [4097, 2048].map { |v| v**2 }
+    c = Cumo::DFloat[[0, 1]].cov(ddof: 0, fweights: Cumo::Int32[4097, 2048], aweights: Cumo::SFloat[4097, 2048])
+    assert_in_delta((a * b).fdiv((a + b)**2), c.to_a[0][0], 1e-12)
+  end
+
+  def test_cov_of_half_precision_past_its_range
+    [Cumo::HFloat, Cumo::BFloat].each do |dtype|
+      # the sum of the squares, then the divisor, does not fit in HFloat
+      [[Cumo::DFloat[[0, 16] * 1000], 64], [Cumo::DFloat[[0, 1] * 40_000], 0.25]].each do |x, want|
+        c = dtype.cast(x).cov(ddof: 0)
+        assert_equal(dtype, c.class)
+        assert_equal([[want]], c.to_a, dtype)
+      end
+    end
+    # the means 2049 and 257 and the weight 289 do not fit in the type
+    assert_equal([[1.0]], Cumo::HFloat[[2048, 2050]].cov(ddof: 0, fweights: [1, 1]).to_a)
+    assert_equal([[1.0]], Cumo::BFloat[[256, 258]].cov(ddof: 0).to_a)
+    w = Cumo::BFloat[17, 1]
+    assert_equal([[225.0]], Cumo::BFloat[[0, 256]].cov(ddof: 0, fweights: w, aweights: w).to_a)
+  end
+
+  def test_cov_of_one_dimensional_half_precision
+    orig = Cumo.compatible_mode_enabled?
+    x = Cumo::HFloat[0, 65]
+    Cumo.disable_compatible_mode
+    assert_equal([Cumo::HFloat, 2112.0], [x.cov.class, x.cov.extract_cpu])
+    Cumo.enable_compatible_mode
+    assert_equal([Float, 2112.0], [x.cov.class, x.cov])
+  ensure
+    orig ? Cumo.enable_compatible_mode : Cumo.disable_compatible_mode
+  end
+
+  def test_cov_of_objects_keeps_rational
+    x = Cumo::RObject[[0r, 1r]]
+    narrow = Cumo::UInt8[16, 1]
+    int = Cumo::Int32[1, 2]
+    ratio = Cumo::RObject[1r, 1r]
+    [
+      [Rational(256, 257**2), 0, narrow, narrow],
+      [Rational(1, 2), 1, ratio, int],
+      [Rational(1, 3), 1, int, ratio],
+      [Rational(1, 4), 0, nil, Class.new(Cumo::RObject).new(2).store([1r, 1r])]
+    ].each do |want, ddof, fw, aw|
+      v = x.cov(ddof: ddof, fweights: fw, aweights: aw).to_a[0][0]
+      assert_instance_of(Rational, v)
+      assert_equal(want, v)
+    end
+  end
+
   def test_cov_invalid_argument
     x = Cumo::DFloat[[3, 1, 2], [2, 5, 8]]
     a = Cumo::DFloat.new(2, 2, 3).seq
