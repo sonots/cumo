@@ -8249,6 +8249,71 @@ class NArrayTest < Test::Unit::TestCase
     assert_equal([[row.call(3), row.call(1)], [row.call(0), row.call(2)]], d.to_a, "sub-narray")
   end
 
+  test "an in-place operation on an index view of an RObject keeps its results through the GC" do
+    script = <<~RUBY
+      require "cumo/narray"
+      ints = Array.new(6) { |i| (2**70) + i }
+      a = Cumo::RObject[*ints]
+      b = Cumo::RObject[ints, ints]
+      views = [a[[5, 3, 1, 0, 2, 4]], b[[1, 0], [5, 3, 1, 0, 2, 4]]]
+      GC.stress = true
+      views.each { |view| view.inplace + 1 }
+      GC.stress = false
+      want = ints.map { |v| v + 1 }
+      print [a.to_a == want, b.to_a == [want, want]].inspect
+    RUBY
+    assert_equal("[true, true]", run_child(script))
+  end
+
+  test "an RObject loop over an index view keeps the elements that Ruby takes out of the array" do
+    script = <<~RUBY
+      require "cumo/narray"
+      element = Struct.new(:value, :array) do
+        def +(other)
+          array.fill(nil)
+          GC.start
+          Array.new(1000) { "x" * 40 }
+          value + other
+        end
+      end
+      a = Cumo::RObject.new(6)
+      a.store(Array.new(6) { |i| element.new(i, a) })
+      print (a[[5, 3, 1, 0, 2, 4]] + 10).to_a.inspect
+    RUBY
+    assert_equal("[15, 13, 11, 10, 12, 14]", run_child(script))
+  end
+
+  test "an RObject loop over an index view cleans up once when an element raises" do
+    script = <<~RUBY
+      require "cumo/narray"
+      a = Cumo::RObject[1, 2, 3, nil, 5, 6]
+      view = a[[5, 0, 1, 3, 2, 4]].inplace
+      caught = 0
+      20.times do
+        view + 1
+      rescue NoMethodError
+        caught += 1
+        GC.start
+      end
+      print [caught, a.to_a, a.free].inspect
+    RUBY
+    assert_equal("[20, [1, 2, 3, nil, 5, 6], true]", run_child(script))
+  end
+
+  test "an RObject loop does not take its work buffer from allocate" do
+    script = <<~RUBY
+      require "cumo/narray"
+      #{RESHAPING_ALLOCATE}
+      a = Cumo::RObject.new(600).seq
+      view = a[(0...600).to_a.reverse].inplace
+      one = Cumo::RObject.cast(1)
+      Cumo::RObject.prepend(Reshaping)
+      view + one
+      print a.to_a == (1..600).to_a
+    RUBY
+    assert_equal("true", run_child(script))
+  end
+
   test "an RObject loop waits for the kernel that fills an index array" do
     # Index arrays are filled by a kernel. Every dtype but RObject hands the
     # index on to a kernel of its own, which the stream already orders, but

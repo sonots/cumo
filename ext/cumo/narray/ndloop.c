@@ -26,6 +26,7 @@ typedef struct CUMO_NA_BUFFER_COPY {
     char *src_ptr;
     char *buf_ptr;
     bool buf_on_device;
+    bool buf_is_robject;  // buf_ptr belongs to lp->robject_bufs
     cumo_na_loop_iter_t *src_iter;
     cumo_na_loop_iter_t *buf_iter;
 } cumo_na_buffer_copy_t;
@@ -60,6 +61,7 @@ typedef struct CUMO_NA_MD_LOOP {
     int   *trans_map;
     size_t sub_narray_len;    // elements the sub-narray of the current row reaches with, for loop_store_subnarray
     VALUE  sub_narray;        // keeps the row's sub-narray, which may be a cast copy, visible to the GC until ndloop_release
+    VALUE  robject_bufs;      // object that marks and frees the work buffers holding Ruby objects, or nil
     VALUE  vargs;
     VALUE  reduce;            // dimension indicies to reduce in reduction kernel (in bits), e.g., for an array of shape:
                               // [2,3,4], 111b for sum(), 010b for sum(axis: 1), 110b for sum(axis: [1,2])
@@ -409,6 +411,7 @@ ndloop_alloc(cumo_na_md_loop_t *lp, cumo_ndfunc_t *nf, VALUE args,
     lp->user.n = NULL;
     lp->hs = NULL;
     lp->sub_narray = Qnil;
+    lp->robject_bufs = Qnil;
 
     ndloop_find_max_dimension(lp, nf, args);
     narg = lp->nin + nf->nout;
@@ -534,6 +537,45 @@ ndloop_lock_arg(cumo_na_md_loop_t *lp, int j, VALUE vna)
     cumo_na_lock(lp->xargs[j].lock);
 }
 
+// A work buffer for an RObject array. A result is referenced only by the
+// buffer until it is copied back, and the loop runs Ruby before that, so the
+// GC has to see the buffer.
+typedef struct CUMO_NA_ROBJECT_BUFFER {
+    struct CUMO_NA_ROBJECT_BUFFER *next;
+    size_t n;
+    VALUE values[];
+} cumo_na_robject_buffer_t;
+
+static void
+ndloop_robject_buffer_mark(void *ptr)
+{
+    cumo_na_robject_buffer_t *buf;
+    size_t i;
+
+    for (buf = ptr; buf != NULL; buf = buf->next) {
+        for (i=0; i<buf->n; i++) {
+            rb_gc_mark(buf->values[i]);
+        }
+    }
+}
+
+static void
+ndloop_robject_buffer_free(void *ptr)
+{
+    cumo_na_robject_buffer_t *buf = ptr, *next;
+
+    for (; buf != NULL; buf = next) {
+        next = buf->next;
+        xfree(buf);
+    }
+}
+
+static const rb_data_type_t ndloop_robject_buffer_type = {
+    "Cumo/ndloop_robject_buffer",
+    {ndloop_robject_buffer_mark, ndloop_robject_buffer_free, 0,},
+    0, 0, RUBY_TYPED_FREE_IMMEDIATELY,
+};
+
 static VALUE
 ndloop_release(VALUE vlp)
 {
@@ -563,7 +605,7 @@ ndloop_release(VALUE vlp)
                 // below. The wait stays out, as it has been.
                 cumo_cuda_runtime_return_scratch(lp->xargs[j].bufcp->buf_ptr, 0, NULL);
             }
-            else {
+            else if (!lp->xargs[j].bufcp->buf_is_robject) {
                 xfree(lp->xargs[j].bufcp->buf_ptr);
             }
             xfree(lp->xargs[j].bufcp->n);
@@ -572,6 +614,11 @@ ndloop_release(VALUE vlp)
                 xfree(LARG(lp,j).iter);
             }
         }
+    }
+    if (!NIL_P(lp->robject_bufs)) {
+        void *bufs = RTYPEDDATA_DATA(lp->robject_bufs);
+        RTYPEDDATA_DATA(lp->robject_bufs) = NULL;
+        ndloop_robject_buffer_free(bufs);
     }
     xfree(lp->ptr);
     return Qnil;
@@ -1209,6 +1256,23 @@ cumo_ndfunc_set_user_indexer_loop(cumo_ndfunc_t *nf, cumo_na_md_loop_t *lp)
 }
 
 
+static char *
+ndloop_alloc_robject_buffer(cumo_na_md_loop_t *lp, size_t n)
+{
+    cumo_na_robject_buffer_t *buf;
+
+    if (NIL_P(lp->robject_bufs)) {
+        // No class, so that ObjectSpace does not hand it out.
+        lp->robject_bufs = TypedData_Wrap_Struct(0, &ndloop_robject_buffer_type, NULL);
+    }
+    buf = xmalloc(sizeof(cumo_na_robject_buffer_t) + sizeof(VALUE) * n);
+    buf->n = n;
+    rb_mem_clear(buf->values, n);
+    buf->next = RTYPEDDATA_DATA(lp->robject_bufs);
+    RTYPEDDATA_DATA(lp->robject_bufs) = buf;
+    return (char*)buf->values;
+}
+
 // Judge whether a (contiguous) buffer copy is required or not, and malloc if it is required.
 //
 // CASES TO REQUIRE A BUFFER COPY:
@@ -1303,6 +1367,7 @@ cumo_ndfunc_set_bufcp(cumo_ndfunc_t *nf, cumo_na_md_loop_t *lp)
             }
             LBUFCP(lp,j) = ALLOC(cumo_na_buffer_copy_t);
             LBUFCP(lp,j)->buf_on_device = cumo_cuda_runtime_is_device_memory(LARG(lp,j).ptr);
+            LBUFCP(lp,j)->buf_is_robject = RTEST(rb_obj_is_kind_of(LARG(lp,j).value, cumo_cRObject));
             if (LBUFCP(lp,j)->buf_on_device) {
                 // The copy below runs one thread per element, so a contracted
                 // element leaves a whole row to a single thread.
@@ -1319,6 +1384,9 @@ cumo_ndfunc_set_bufcp(cumo_ndfunc_t *nf, cumo_na_md_loop_t *lp)
             LBUFCP(lp,j)->src_ptr = LARG(lp,j).ptr;
             if (LBUFCP(lp,j)->buf_on_device) {
                 LARG(lp,j).ptr = LBUFCP(lp,j)->buf_ptr = cumo_cuda_runtime_malloc(sz);
+            }
+            else if (LBUFCP(lp,j)->buf_is_robject) {
+                LARG(lp,j).ptr = LBUFCP(lp,j)->buf_ptr = ndloop_alloc_robject_buffer(lp, sz / sizeof(VALUE));
             }
             else {
                 LARG(lp,j).ptr = LBUFCP(lp,j)->buf_ptr = xmalloc(sz);
