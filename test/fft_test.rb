@@ -497,6 +497,14 @@ class FFTTest < CumoTestBase
     end
   end
 
+  test "fftconvolve leaves 0-dimensional arrays with the inplace flag as they were" do
+    [[true, false], [false, true]].each do |flags|
+      a, b = [2, 3].zip(flags).map { |v, flag| flag ? Cumo::DFloat.cast(v).inplace! : Cumo::DFloat.cast(v) }
+      assert_equal(6.0, Float(Cumo::FFT.fftconvolve(a, b)), flags)
+      assert_equal([[2.0, 3.0], flags], [[a, b].map { |v| Float(v) }, [a, b].map(&:inplace?)], flags)
+    end
+  end
+
   test "fftconvolve keeps single precision single and real real" do
     {
       [Cumo::SFloat, Cumo::SFloat] => Cumo::SFloat,

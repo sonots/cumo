@@ -668,7 +668,7 @@ module Cumo
       return 0.0 if a.empty?
 
       blas_char(a)
-      a = a.reshape(1) if a.ndim.zero?
+      a = a.ndim.zero? ? a.reshape(1) : without_inplace(a)
       ord = norm_ord(ord)
       if axis.nil?
         norm = whole_norm(a, ord)
@@ -740,7 +740,7 @@ module Cumo
 
       m, n = a.shape
       resid_class = m < n ? DFloat : b.class
-      b = klass.cast(b)
+      b = klass.cast(without_inplace(b))
       s, u, vt, info = gesvd(klass, a, 'S')
       raise LapackError, "the #{info.abs}-th argument of #{bchr}gelsd had illegal value" if info.negative?
       raise LapackError, 'the algorithm for computing the SVD failed to converge' if info.positive?
@@ -863,7 +863,7 @@ module Cumo
       raise NArray::ShapeError, 'input array a must be 2-dimensional' if a.ndim != 2
       raise NArray::ShapeError, 'input array a must be square' if a.shape[0] != a.shape[1]
 
-      a = BLAS_CLASSES[blas_char(a).to_sym].cast(a)
+      a = BLAS_CLASSES[blas_char(a).to_sym].cast(without_inplace(a))
       return a.dup if a.shape[0].zero?
 
       ord ? fixed_pade_expm(a, ord) : scaled_pade_expm(a)
@@ -1103,6 +1103,12 @@ module Cumo
 
     def release(*arrays)
       arrays.each(&:free)
+    end
+
+    # Arithmetic on an array with the inplace flag overwrites it. A view does
+    # not carry the flag.
+    def without_inplace(a)
+      a.inplace? ? a.view : a
     end
 
     def pade_ell(abs_a, norm, m, s = 0)
@@ -1493,7 +1499,7 @@ module Cumo
     end
 
     def left_eigenvectors(a, w)
-      mu, y = geev(BLAS_CLASSES[blas_char(a).to_sym].cast(a).conj.transpose, true)
+      mu, y = geev(BLAS_CLASSES[blas_char(a).to_sym].cast(without_inplace(a)).conj.transpose, true)
       y.empty? ? y : y[true, match_eigenvalues(w, mu.conj)].dup
     end
 
@@ -1662,6 +1668,6 @@ module Cumo
       raise NArray::ShapeError, "shape1[1](=#{a.shape[1]}) != shape2[0](=#{b.shape[0]})" if a.shape[1] != b.shape[0]
     end
 
-    private_class_method :scaled_pade_expm, :even_powers, :adaptive_pade_expm, :pade_quotient, :pade13_quotient, :quotient_and_release, :product_and_release, :sum_and_release, :square_exp, :triangle_parts, :corners, :fix_triangle, :off_diagonal_exp, :sinch, :scalar_exp, :scalar_log, :square_and_release, :release, :pade_ell, :scaled_power_norm_log2, :power_norm_log2, :fixed_pade_expm, :pade13_squarings, :squarings_for, :onenorm, :onenorms, :ldl_factors, :geev, :unpack_eigenvectors, :left_eigenvectors, :match_eigenvalues, :whole_norm, :frobenius, :norm_axes, :vector_norm, :norm_ord, :matrix_ord?, :matrix_norm, :stacked_svdvals, :reduce_abs, :batched_svd?, :batched_svdvals, :magnitudes, :to_float, :identity, :empty_qr, :svd_call, :count_above, :svd_job, :gesvd, :numerical_rank, :eigen_range, :potrf, :to_column_major, :from_column_major, :lapack_uplo, :warn_singular_factor, :one, :lu_diagonal, :power, :getrf, :getrs, :invert, :pivots, :singular?, :cusolver, :to_ruby, :cast_to_blas_class, :check_dot, :check_gemv, :check_gemm
+    private_class_method :scaled_pade_expm, :even_powers, :adaptive_pade_expm, :pade_quotient, :pade13_quotient, :quotient_and_release, :product_and_release, :sum_and_release, :square_exp, :triangle_parts, :corners, :fix_triangle, :off_diagonal_exp, :sinch, :scalar_exp, :scalar_log, :square_and_release, :release, :without_inplace, :pade_ell, :scaled_power_norm_log2, :power_norm_log2, :fixed_pade_expm, :pade13_squarings, :squarings_for, :onenorm, :onenorms, :ldl_factors, :geev, :unpack_eigenvectors, :left_eigenvectors, :match_eigenvalues, :whole_norm, :frobenius, :norm_axes, :vector_norm, :norm_ord, :matrix_ord?, :matrix_norm, :stacked_svdvals, :reduce_abs, :batched_svd?, :batched_svdvals, :magnitudes, :to_float, :identity, :empty_qr, :svd_call, :count_above, :svd_job, :gesvd, :numerical_rank, :eigen_range, :potrf, :to_column_major, :from_column_major, :lapack_uplo, :warn_singular_factor, :one, :lu_diagonal, :power, :getrf, :getrs, :invert, :pivots, :singular?, :cusolver, :to_ruby, :cast_to_blas_class, :check_dot, :check_gemv, :check_gemm
   end
 end

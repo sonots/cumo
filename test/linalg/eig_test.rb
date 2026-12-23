@@ -98,6 +98,14 @@ class LinalgEigTest < Test::Unit::TestCase
     assert_equal(w.to_a, perm.map { |j| target.to_a[j] })
   end
 
+  test "eig leaves a matrix with the inplace flag as it was" do
+    a = Cumo::DComplex[[1, 2i], [3, 4 - 1i]]
+    host = a.to_a
+    expected = Cumo::Linalg.eig(a, left: true)
+    assert_equal(expected, Cumo::Linalg.eig(a.inplace, left: true))
+    assert_equal(host, a.to_a)
+  end
+
   test "left and right choose the eigenvectors" do
     a = Cumo::DFloat[[1, 2], [3, 4]]
     w, vl, vr = Cumo::Linalg.eig(a, left: true, right: false)

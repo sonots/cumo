@@ -69,6 +69,17 @@ class LinalgSvdTest < Test::Unit::TestCase
     end
   end
 
+  test "lstsq leaves a right-hand side with the inplace flag as it was" do
+    a = Cumo::DFloat[[1, 2], [3, 4], [5, 7]]
+    [[1, 2, 4], [[1, 0], [2, 1], [4, 3]]].each do |host|
+      b = Cumo::DFloat[*host]
+      expected = Cumo::Linalg.lstsq(a, b)
+      b.inplace!
+      assert_equal(expected, Cumo::Linalg.lstsq(a, b))
+      assert_equal([host, true], [b.to_a, b.inplace?])
+    end
+  end
+
   test "lstsq reads rcond as LAPACK's gelsd does" do
     a = Cumo::DFloat[[1, 0], [0, 1e-20], [0, 0]]
     b = Cumo::DFloat[1, 1, 0]
