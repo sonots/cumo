@@ -693,8 +693,10 @@ end
 # histogram
 
 def_method "seq"
+def_method "linspace_points", "linspace", private: true
 if is_float
   def_method "logseq"
+  def_method "logspace_points", "logspace", private: true
 end
 def_method "eye"
 def_alias  "indgen", "seq"

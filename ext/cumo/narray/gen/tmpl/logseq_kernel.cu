@@ -2,11 +2,12 @@
 <% layouts = [["", "cumo_na_iarray_t", "cumo_na_iarray_at_dim"], ["stridx_", "cumo_na_iarray_stridx_t", "cumo_na_iarray_stridx_at_dim"]] %>
 <% layouts.each do |pfx, atype, at| %>
 <% indexer_dims(pfx.empty?).each do |idim| %>
-__global__ void <%="cumo_#{c_iter}_#{pfx}kernel_dim#{idim}"%>(<%=atype%> a1, cumo_na_indexer_t indexer, seq_data_t beg, seq_data_t step, seq_data_t base, seq_count_t c, int exp_base)
+__global__ void <%="cumo_#{c_iter}_#{pfx}kernel_dim#{idim}"%>(<%=atype%> a1, cumo_na_indexer_t indexer, seq_data_t beg, seq_data_t step, dtype base, seq_count_t c, seq_data_t end, uint64_t end_at, int exp_base)
 {
     for (uint64_t i = blockIdx.x * blockDim.x + threadIdx.x; i < indexer.total_size; i += blockDim.x * gridDim.x) {
         cumo_na_indexer_set_dim<%=idim%>(&indexer, i);
-        dtype x = f_seq(beg,step,c+i);
+        seq_data_t v = i == end_at ? end : f_seq(beg,step,c+i);
+        dtype x = <%= is_complex ? "v" : "m_from_double(v)" %>;
 <% if is_complex || !is_double_precision %>
         *(dtype*)<%=at%><%=idim%>(&a1, &indexer) = m_pow(base,x);
 <% else %>
@@ -18,11 +19,11 @@ __global__ void <%="cumo_#{c_iter}_#{pfx}kernel_dim#{idim}"%>(<%=atype%> a1, cum
 <% end %>
 
 <% layouts.each do |pfx, atype, at| %>
-void <%="cumo_#{c_iter}_#{pfx}kernel_launch"%>(<%=atype%>* a1, cumo_na_indexer_t* indexer, seq_data_t beg, seq_data_t step, seq_data_t base, seq_count_t c, int exp_base)
+void <%="cumo_#{c_iter}_#{pfx}kernel_launch"%>(<%=atype%>* a1, cumo_na_indexer_t* indexer, seq_data_t beg, seq_data_t step, dtype base, seq_count_t c, seq_data_t end, uint64_t end_at, int exp_base)
 {
     size_t grid_dim = cumo_get_grid_dim(indexer->total_size);
     size_t block_dim = cumo_get_block_dim(indexer->total_size);
-    <%= indexer_switch("cumo_#{c_iter}_#{pfx}kernel", "*a1,*indexer,beg,step,base,c,exp_base", narrow: (%w[a1] if pfx.empty?)) %>
+    <%= indexer_switch("cumo_#{c_iter}_#{pfx}kernel", "*a1,*indexer,beg,step,base,c,end,end_at,exp_base", narrow: (%w[a1] if pfx.empty?)) %>
     cumo_cuda_runtime_check_kernel_launch();
 }
 <% end %>

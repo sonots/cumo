@@ -23,8 +23,9 @@ static ID cumo_id_contiguous_stride;
 static ID cumo_id_allocate;
 static ID cumo_id_element_byte_size;
 static ID cumo_id_fill;
-static ID cumo_id_seq;
-static ID cumo_id_logseq;
+static ID cumo_id_aref_cpu;
+static ID cumo_id_linspace_points;
+static ID cumo_id_logspace_points;
 static ID cumo_id_eye;
 static ID cumo_id_UPCAST;
 static ID cumo_id_cast;
@@ -690,6 +691,17 @@ cumo_na_s_ones(int argc, VALUE *argv, VALUE klass)
 }
 
 
+// The width of two arrays, such as x.min and x.max, would wrap in a small integer
+// type, and would be written into an array marked inplace.
+static VALUE
+cumo_na_one_element_to_num(VALUE v)
+{
+    if (CumoIsNArray(v) && CUMO_RNARRAY_NDIM(v) > 0 && CUMO_RNARRAY_SIZE(v) == 1) {
+        return rb_funcall(v, cumo_id_aref_cpu, 1, INT2FIX(0));
+    }
+    return cumo_na_extract_dim0(v);
+}
+
 /*
   Returns an array of N linearly spaced points between x1 and x2.
   This singleton method is valid not for NArray class itself
@@ -722,12 +734,14 @@ cumo_na_s_linspace(int argc, VALUE *argv, VALUE klass)
         vsize = INT2FIX(100);
     }
 
+    vx1 = cumo_na_one_element_to_num(vx1);
+    vx2 = cumo_na_one_element_to_num(vx2);
     obj = rb_funcall(vx2, '-', 1, vx1);
     vstep = (n == 1) ? rb_funcall(obj, '*', 1, DBL2NUM(0))
                      : rb_funcall(obj, '/', 1, DBL2NUM(n-1));
 
     obj = rb_class_new_instance(1, &vsize, klass);
-    return rb_funcall(obj, cumo_id_seq, 2, vx1, vstep);
+    return rb_funcall(obj, cumo_id_linspace_points, 3, vx1, vstep, vx2);
 }
 
 /*
@@ -770,12 +784,14 @@ cumo_na_s_logspace(int argc, VALUE *argv, VALUE klass)
         vbase = DBL2NUM(10);
     }
 
+    vx1 = cumo_na_one_element_to_num(vx1);
+    vx2 = cumo_na_one_element_to_num(vx2);
     obj = rb_funcall(vx2, '-', 1, vx1);
     vstep = (n == 1) ? rb_funcall(obj, '*', 1, DBL2NUM(0))
                      : rb_funcall(obj, '/', 1, DBL2NUM(n-1));
 
     obj = rb_class_new_instance(1, &vsize, klass);
-    return rb_funcall(obj, cumo_id_logseq, 3, vx1, vstep, vbase);
+    return rb_funcall(obj, cumo_id_logspace_points, 4, vx1, vstep, vx2, vbase);
 }
 
 
@@ -3301,8 +3317,9 @@ Init_cumo_narray()
     cumo_id_element_byte_size = rb_intern("ELEMENT_BYTE_SIZE");
 
     cumo_id_fill            = rb_intern("fill");
-    cumo_id_seq             = rb_intern("seq");
-    cumo_id_logseq          = rb_intern("logseq");
+    cumo_id_aref_cpu        = rb_intern("aref_cpu");
+    cumo_id_linspace_points = rb_intern("linspace_points");
+    cumo_id_logspace_points = rb_intern("logspace_points");
     cumo_id_eye             = rb_intern("eye");
     cumo_id_UPCAST          = rb_intern("UPCAST");
     cumo_id_cast            = rb_intern("cast");

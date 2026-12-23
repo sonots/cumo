@@ -1,7 +1,13 @@
-<% if is_int && !is_object %>
-typedef double seq_data_t;
-<% else %>
+// seq rounds its arguments to a float dtype first, as Numo does. linspace keeps
+// the step in double, since HFloat cannot hold every width or a small step.
+<% if is_complex || is_object %>
 typedef dtype seq_data_t;
+#define SEQ_NUM_TO_DATA(x)  m_num_to_data(x)
+#define SEQ_NUM_TO_DTYPE(x) m_num_to_data(x)
+<% else %>
+typedef double seq_data_t;
+#define SEQ_NUM_TO_DATA(x)  NUM2DBL(x)
+#define SEQ_NUM_TO_DTYPE(x) <%= is_int ? "NUM2DBL(x)" : "#{to_acc}(m_num_to_data(x))" %>
 <% end %>
 
 <% if is_object %>
@@ -14,11 +20,31 @@ typedef struct {
     seq_data_t beg;
     seq_data_t step;
     seq_count_t count;
+    seq_data_t end;
+    size_t end_at;
 } seq_opt_t;
 
-<% unless is_object %>
-void <%="cumo_#{c_iter}_kernel_launch"%>(cumo_na_iarray_t* a1, cumo_na_indexer_t* indexer, seq_data_t beg, seq_data_t step, seq_count_t c);
-void <%="cumo_#{c_iter}_stridx_kernel_launch"%>(cumo_na_iarray_stridx_t* a1, cumo_na_indexer_t* indexer, seq_data_t beg, seq_data_t step, seq_count_t c);
+#define SEQ_NO_END SIZE_MAX
+#define SEQ_END_AT(n) ((n) > 1 ? (n)-1 : SEQ_NO_END)
+
+<% if is_object %>
+static inline VALUE
+seq_object_at(VALUE beg, VALUE step, size_t i, VALUE end, size_t end_at)
+{
+    VALUE x = f_seq(beg,step,i);
+
+    if (i == end_at && !RTEST(rb_equal(x,end))) {
+        // end can be an Integer among Floats, so give it their class
+        x = f_seq(end,step,0);
+        if (!RTEST(rb_equal(x,end))) {
+            x = end;
+        }
+    }
+    return x;
+}
+<% else %>
+void <%="cumo_#{c_iter}_kernel_launch"%>(cumo_na_iarray_t* a1, cumo_na_indexer_t* indexer, seq_data_t beg, seq_data_t step, seq_count_t c, seq_data_t end, uint64_t end_at);
+void <%="cumo_#{c_iter}_stridx_kernel_launch"%>(cumo_na_iarray_stridx_t* a1, cumo_na_indexer_t* indexer, seq_data_t beg, seq_data_t step, seq_count_t c, seq_data_t end, uint64_t end_at);
 <% end %>
 
 static void
@@ -45,13 +71,13 @@ static void
         CUMO_SHOW_SYNCHRONIZE_FIXME_WARNING_ONCE("<%=name%>", "<%=type_name%>");
         if (idx1) {
             for (; i--;) {
-                x = f_seq(beg,step,c++);
+                x = seq_object_at(beg,step,c++,g->end,g->end_at);
                 *(dtype*)(p1+*idx1) = x;
                 idx1++;
             }
         } else {
             for (; i--;) {
-                x = f_seq(beg,step,c++);
+                x = seq_object_at(beg,step,c++,g->end,g->end_at);
                 *(dtype*)(p1) = x;
                 p1 += s1;
             }
@@ -64,14 +90,29 @@ static void
 
         if (cumo_na_loop_has_index(lp)) {
             cumo_na_iarray_stridx_t b1 = cumo_na_make_iarray_stridx(&lp->args[0]);
-            <%="cumo_#{c_iter}_stridx_kernel_launch"%>(&b1,&indexer,beg,step,c);
+            <%="cumo_#{c_iter}_stridx_kernel_launch"%>(&b1,&indexer,beg,step,c,g->end,g->end_at-(size_t)c);
         } else {
             cumo_na_iarray_t a1 = cumo_na_make_iarray(&lp->args[0]);
-            <%="cumo_#{c_iter}_kernel_launch"%>(&a1,&indexer,beg,step,c);
+            <%="cumo_#{c_iter}_kernel_launch"%>(&a1,&indexer,beg,step,c,g->end,g->end_at-(size_t)c);
         }
         g->count += indexer.total_size;
     }
     <% end %>
+}
+
+static VALUE
+<%=c_func%>_fill(VALUE self, seq_opt_t *g)
+{
+    cumo_ndfunc_arg_in_t ain[1] = {{CUMO_OVERWRITE,0}};
+    <% if is_object %>
+    cumo_ndfunc_t ndf = {<%=c_iter%>, CUMO_FULL_LOOP, 1,0, ain,0};
+    <% else %>
+    cumo_ndfunc_t ndf = {<%=c_iter%>, CUMO_FULL_LOOP|CUMO_NDF_INDEXER_LOOP, 1,0, ain,0};
+    <% end %>
+
+    g->count = 0;
+    cumo_na_ndloop3(&ndf, g, 1, self);
+    return self;
 }
 
 /*
@@ -96,26 +137,20 @@ static VALUE
 {
     seq_opt_t *g;
     VALUE vbeg=Qnil, vstep=Qnil;
-    cumo_ndfunc_arg_in_t ain[1] = {{CUMO_OVERWRITE,0}};
-    <% if is_object %>
-    cumo_ndfunc_t ndf = {<%=c_iter%>, CUMO_FULL_LOOP, 1,0, ain,0};
-    <% else %>
-    cumo_ndfunc_t ndf = {<%=c_iter%>, CUMO_FULL_LOOP|CUMO_NDF_INDEXER_LOOP, 1,0, ain,0};
-    <% end %>
 
     g = ALLOCA_N(seq_opt_t,1);
+<% if is_complex || is_object %>
     g->beg = m_zero;
     g->step = m_one;
-    g->count = 0;
-    rb_scan_args(argc, args, "02", &vbeg, &vstep);
-<% if is_int && !is_object %>
-    if (vbeg!=Qnil) {g->beg = NUM2DBL(vbeg);}
-    if (vstep!=Qnil) {g->step = NUM2DBL(vstep);}
 <% else %>
-    if (vbeg!=Qnil) {g->beg = m_num_to_data(vbeg);}
-    if (vstep!=Qnil) {g->step = m_num_to_data(vstep);}
+    g->beg = 0;
+    g->step = 1;
 <% end %>
+    g->end = g->beg;
+    g->end_at = SEQ_NO_END;
+    rb_scan_args(argc, args, "02", &vbeg, &vstep);
+    if (vbeg!=Qnil) {g->beg = SEQ_NUM_TO_DTYPE(vbeg);}
+    if (vstep!=Qnil) {g->step = SEQ_NUM_TO_DTYPE(vstep);}
 
-    cumo_na_ndloop3(&ndf, g, 1, self);
-    return self;
+    return <%=c_func%>_fill(self, g);
 }

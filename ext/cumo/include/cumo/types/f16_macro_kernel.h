@@ -191,9 +191,9 @@ __host__ __device__ static inline float cumo_f16_sign(float x)
     return (x==0) ? 0.0f : ((x>0) ? 1.0f : ((x<0) ? -1.0f : x));
 }
 
-__host__ __device__ static inline dtype f_seq(dtype x, dtype y, double c)
+__host__ __device__ static inline double f_seq(double x, double y, double c)
 {
-    return CUMO_F_TO_F16(CUMO_F16_TO_F(x) + CUMO_F16_TO_F(y) * (float)c);
+    return x + y * c;
 }
 
 #include "real_accum_kernel.h"
