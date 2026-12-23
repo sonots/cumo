@@ -267,6 +267,31 @@ class NArrayExtraTest < CumoTestBase
     end
   end
 
+  def test_insert_leaves_the_index_array_alone
+    a = Cumo::Int32[10, 20, 30]
+    [Cumo::Int8, Cumo::Int32, Cumo::Int64, Cumo::UInt64].each do |dtype|
+      idx = dtype[2, 0]
+      2.times { assert_equal([9, 10, 20, 8, 30], a.insert(idx, [8, 9]).to_a, dtype) }
+      assert_equal([2, 0], idx.to_a, dtype)
+      assert_equal([9, 10, 20, 8, 30], a.insert(idx.freeze, [8, 9]).to_a, dtype)
+    end
+
+    base = Cumo::Int64[0, 7, 1, 7]
+    x = Cumo::Int32[[1, 2], [3, 4]]
+    assert_equal([[8, 8], [1, 2], [9, 9], [3, 4]], x.insert(base[[0, 2]], Cumo::Int32[[8, 8], [9, 9]], axis: 0).to_a)
+    assert_equal([0, 7, 1, 7], base.to_a)
+  end
+
+  def test_insert_takes_an_index_of_a_narrow_type_past_its_range
+    a = Cumo::Int32.new(256).seq
+    want = (0..249).to_a + [-1, 250, 251, -2, 252, 253, 254, -3, 255]
+    assert_equal(want, a.insert(Cumo::UInt8[250, 252, 255], [-1, -2, -3]).to_a)
+  end
+
+  def test_insert_does_not_read_a_mask_as_positions
+    assert_raise(NoMethodError) { Cumo::Int32[10, 20, 30].insert(Cumo::Bit[1, 0, 1], [7, 8, 9]) }
+  end
+
   def test_instance_method_concatenate
     TYPES.each do |dtype|
       a = dtype[[1, 2], [3, 4]]
