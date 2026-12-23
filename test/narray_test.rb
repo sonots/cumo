@@ -2835,6 +2835,42 @@ class NArrayTest < Test::Unit::TestCase
     assert_raise(TypeError) { Cumo::DFloat[x[0], 5] }
   end
 
+  [Cumo::SComplex, Cumo::DComplex].each do |dtype|
+    test "an RObject array takes the elements of a #{dtype} one by one" do
+      z = [1 + 2i, -3 + 0.5i, 4i]
+      x = dtype.cast(z)
+      assert_equal(z, Cumo::RObject.cast(x).to_a)
+      assert_equal(z.reverse, Cumo::RObject.cast(x.reverse).to_a)
+      assert_equal(z.rotate, Cumo::RObject.cast(x[[1, 2, 0]]).to_a)
+      assert_equal(z, Cumo::RObject.cast(Class.new(dtype).new(3).store(x)).to_a)
+      assert_equal([[1, 0, 0], z], Cumo::RObject[1, x].to_a)
+      assert_equal("[(1.0+2.0i)]", Cumo::RObject.cast(dtype.cast(1 + 2i)).to_a.inspect)
+      odd = [Complex(-0.0, Float::NAN), Complex(-Float::INFINITY, -0.0)]
+      assert_equal(odd.inspect, Cumo::RObject.cast(dtype.cast(odd)).to_a.inspect)
+
+      a = Cumo::RObject.zeros(2, 3)
+      a[true, [2, 0, 1]] = x
+      assert_equal([z.rotate] * 2, a.to_a)
+      a[true, [2, 0, 1]] = x[[1, 2, 0]]
+      assert_equal([z.rotate(2)] * 2, a.to_a)
+      assert_raise(Cumo::NArray::ShapeError) { a.transpose.store(x) }
+    end
+
+    test "RObject arithmetic with a #{dtype} is that of Ruby" do
+      x = dtype[1 + 2i, -3 + 0.5i, 4i]
+      z = x.to_a
+      r = [2, 3.5, Rational(1, 2)]
+      a = Cumo::RObject.cast(r)
+      %i[+ - * / **].each do |op|
+        assert_equal(r.zip(z).map { |e, f| e.public_send(op, f) }, a.public_send(op, x).to_a, op)
+        assert_equal(z.zip(r).map { |e, f| e.public_send(op, f) }, x.public_send(op, a).to_a, op)
+      end
+      assert_equal([1, 1, 1], Cumo::RObject.cast(z).eq(x).to_a)
+      assert_equal([2, *z], Cumo::RObject[2].concatenate(x).to_a)
+      assert_equal([r.zip(z).sum { |e, f| e * f }], a.dot(x).to_a)
+    end
+  end
+
   test "an RObject array keeps a part of itself as the object it is given" do
     x = Cumo::RObject[1, 2, 3, 4]
     part = x[0..1]

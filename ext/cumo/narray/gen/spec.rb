@@ -184,7 +184,7 @@ def_method "store", desc: store_desc do
   extend StoreFrom
   store_numeric
   store_from "Bit"
-  if is_complex
+  if is_complex || is_object
     store_from "DComplex", "cumo_dcomplex", "m_from_dcomplex"
     store_from "SComplex", "cumo_scomplex", "m_from_scomplex"
   end

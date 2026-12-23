@@ -16,6 +16,8 @@
 #define m_from_int64(x)  INT642NUM(x)
 #define m_from_uint32(x) UINT322NUM(x)
 #define m_from_uint64(x) UINT642NUM(x)
+#define m_from_scomplex(x) rb_dbl_complex_new(CUMO_REAL(x), CUMO_IMAG(x))
+#define m_from_dcomplex(x) rb_dbl_complex_new(CUMO_REAL(x), CUMO_IMAG(x))
 
 #define m_add(x,y)     rb_funcall(x,'+',1,y)
 #define m_sub(x,y)     rb_funcall(x,'-',1,y)
