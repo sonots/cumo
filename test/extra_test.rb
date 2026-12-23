@@ -267,6 +267,65 @@ class NArrayExtraTest < CumoTestBase
     end
   end
 
+  def test_insert_counts_a_negative_index_as_array_does
+    host = [10, 20, 30]
+    a = Cumo::Int32[*host]
+    [1, 2, 5].each do |n|
+      values = (1..n).to_a
+      (-4..3).each do |i|
+        assert_equal(host.dup.insert(i, *values), a.insert(i, values).to_a, [i, n])
+        assert_equal(host.dup.insert(i, *values), a.insert(Cumo::Int8[i], values).to_a, [i, n])
+        want = host.map { |v| [v] * 2 }.insert(i, *values.map { |v| [v] * 2 })
+        got = Cumo::Int32[*host.map { |v| [v] * 2 }].insert([i], values.map { |v| [v] * 2 }, axis: 0)
+        assert_equal(want, got.to_a, [i, n])
+      end
+    end
+  end
+
+  def test_insert_with_several_negative_indices
+    a = Cumo::Int32[10, 20, 30]
+    [
+      [[-1, 0], [9, 10, 20, 30, 8]],
+      [[0, -1], [8, 10, 20, 30, 9]],
+      [[-1, -2], [10, 20, 9, 30, 8]],
+      [[-1, -1], [10, 20, 30, 8, 9]],
+      [[3, -1], [10, 20, 30, 8, 9]],
+      [[-4, 0], [8, 9, 10, 20, 30]],
+      [-2..-1, [10, 20, 8, 30, 9]]
+    ].each do |idx, want|
+      assert_equal(want, a.insert(idx, [8, 9]).to_a, idx)
+    end
+    b = Cumo::Int32[[1, 2, 3], [4, 5, 6]]
+    [1, -1].each do |axis|
+      assert_equal([[8, 1, 2, 3, 7], [8, 4, 5, 6, 7]], b.insert([-1, 0], [7, 8], axis: axis).to_a)
+    end
+    assert_equal([298, 9, 299, 8], Cumo::Int32.new(300).seq.insert(Cumo::Int8[-1, -2], [8, 9])[-4..].to_a)
+    assert_equal([[8, 9]] * 2, [-1, [0, -1]].map { |idx| Cumo::Int32[].insert(idx, [8, 9]).to_a })
+  end
+
+  def test_insert_of_no_values
+    a = Cumo::Int32[10, 20, 30]
+    [-5, -1, 0, 3, [], [-5]].each { |idx| assert_equal([10, 20, 30], a.insert(idx, []).to_a, idx) }
+  end
+
+  def test_insert_leaves_negative_indices_alone
+    a = Cumo::Int32[10, 20, 30]
+    base = Cumo::Int64[-1, 99, 0, 3]
+    idx = base[[0, 2, 3]].inplace!
+    2.times { assert_equal([9, 10, 20, 30, 8, 7], a.insert(idx, [8, 9, 7]).to_a) }
+    assert_equal([[-1, 0, 3], true, [-1, 99, 0, 3]], [idx.to_a, idx.inplace?, base.to_a])
+    assert_equal([9, 10, 20, 30, 8], a.insert(Cumo::Int64[-1, 0].inplace!.freeze, [8, 9]).to_a)
+  end
+
+  def test_insert_rejects_an_index_before_the_start
+    a = Cumo::Int32[10, 20, 30]
+    [-5, [-5], [-5, 0], [0, -5], [-5, -5], Cumo::DFloat[-Float::INFINITY]].each do |idx|
+      assert_raise(IndexError) { a.insert(idx, [8, 9]) }
+      assert_raise(IndexError) { a.insert(idx, 8) }
+    end
+    assert_raise(IndexError) { Cumo::Int32[[1, 2], [3, 4]].insert([-4, 0], [7, 8], axis: 1) }
+  end
+
   def test_insert_leaves_the_index_array_alone
     a = Cumo::Int32[10, 20, 30]
     [Cumo::Int8, Cumo::Int32, Cumo::Int64, Cumo::UInt64].each do |dtype|
@@ -288,8 +347,25 @@ class NArrayExtraTest < CumoTestBase
     assert_equal(want, a.insert(Cumo::UInt8[250, 252, 255], [-1, -2, -3]).to_a)
   end
 
+  def test_insert_takes_a_single_index_of_a_coarse_float
+    a = Cumo::Int32.new(300).seq
+    want = (0..255).to_a + [-1, -2, -3] + (256..299).to_a
+    assert_equal(want, a.insert(Cumo::BFloat[256], [-1, -2, -3]).to_a)
+  end
+
+  def test_insert_takes_a_frozen_index_with_the_inplace_flag
+    a = Cumo::Int32[10, 20, 30]
+    [1, -3].each do |i|
+      idx = Cumo::Int64[i].inplace!.freeze
+      assert_equal([10, 9, 20, 30], a.insert(idx, [9]).to_a, i)
+      assert_equal([[i], true], [idx.to_a, idx.inplace?])
+    end
+  end
+
   def test_insert_does_not_read_a_mask_as_positions
-    assert_raise(NoMethodError) { Cumo::Int32[10, 20, 30].insert(Cumo::Bit[1, 0, 1], [7, 8, 9]) }
+    a = Cumo::Int32[10, 20, 30]
+    assert_raise(TypeError) { a.insert(Cumo::Bit[1, 0, 1], [7, 8, 9]) }
+    assert_raise(TypeError) { a.insert(Cumo::Bit[], []) }
   end
 
   def test_instance_method_concatenate

@@ -410,6 +410,7 @@ module Cumo
     end
 
     # Insert values along the axis before the indices.
+    # A negative index counts from the end as in Array#insert, so -1 is the place after the last element.
     # @example
     #   a = Cumo::DFloat[[1, 2], [3, 4]]
     #   a = Cumo::Int32[[1, 1], [2, 2], [3, 3]]
@@ -462,6 +463,10 @@ module Cumo
     #   # => Cumo::Int32#shape=[9]
     #   # [16, 1, 17, 1, 15, 2, 2, 3, 3]
     #
+    #   b.insert(-1,[15,16])
+    #   # => Cumo::Int32#shape=[8]
+    #   # [1, 1, 2, 2, 3, 3, 15, 16]
+    #
     #   b.insert(2..3, [15, 16])
     #   # => Cumo::Int32#shape=[8]
     #   # [1, 1, 15, 2, 16, 2, 3, 3]
@@ -494,15 +499,15 @@ module Cumo
       else
         values = self.class.asarray(values).flatten
       end
-      idx = Int64.asarray(indice)
+      idx = insert_positions(Int64.asarray(indice), axis ? shape[axis] : size, values)
       nidx = idx.size
       if nidx == 1
         nidx = values.shape[axis || 0]
         idx = idx + Int64.new(nidx).seq
       else
-        sidx = idx.sort_index
-        idx = Int64.cast(idx).dup # asarray answers the caller's own array
-        idx[sidx] += Int64.new(nidx).seq
+        shift = Int64.zeros(nidx)
+        shift[idx.sort_index] = Int64.new(nidx).seq
+        idx += shift
       end
       if axis
         bit = Bit.ones(shape[axis] + nidx)
@@ -1738,6 +1743,20 @@ module Cumo
       weights = weights.is_a?(Bit) ? Int32.cast(weights) : weights.view
       raise ArgumentError, "#{name} must be non-negative" if (weights < 0).any?
       weights
+    end
+
+    # @!visibility private
+    def insert_positions(idx, len, values)
+      raise TypeError, "insert takes positions, not a mask" if idx.is_a?(Bit)
+
+      # Arithmetic on the view does not overwrite an array with the inplace flag.
+      idx = Int64.cast(idx).view
+      min = idx.empty? ? 0 : Integer(idx.min)
+      if min < -len - 1 && !values.empty?
+        raise IndexError, "index #{min} is too small; minimum: #{-len - 1}"
+      end
+
+      min < 0 ? idx + (Int64.cast(idx < 0) * (len + 1)) : idx
     end
 
     # @!visibility private
