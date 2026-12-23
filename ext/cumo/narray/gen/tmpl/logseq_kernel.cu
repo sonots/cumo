@@ -2,7 +2,7 @@
 <% layouts = [["", "cumo_na_iarray_t", "cumo_na_iarray_at_dim"], ["stridx_", "cumo_na_iarray_stridx_t", "cumo_na_iarray_stridx_at_dim"]] %>
 <% layouts.each do |pfx, atype, at| %>
 <% indexer_dims(pfx.empty?).each do |idim| %>
-__global__ void <%="cumo_#{c_iter}_#{pfx}kernel_dim#{idim}"%>(<%=atype%> a1, cumo_na_indexer_t indexer, seq_data_t beg, seq_data_t step, dtype base, seq_count_t c, seq_data_t end, uint64_t end_at, int exp_base)
+__global__ void <%="cumo_#{c_iter}_#{pfx}kernel_dim#{idim}"%>(<%=atype%> a1, cumo_na_indexer_t indexer, seq_data_t beg, seq_data_t step, dtype base, size_t c, seq_data_t end, uint64_t end_at, int exp_base)
 {
     for (uint64_t i = blockIdx.x * blockDim.x + threadIdx.x; i < indexer.total_size; i += blockDim.x * gridDim.x) {
         cumo_na_indexer_set_dim<%=idim%>(&indexer, i);
@@ -19,7 +19,7 @@ __global__ void <%="cumo_#{c_iter}_#{pfx}kernel_dim#{idim}"%>(<%=atype%> a1, cum
 <% end %>
 
 <% layouts.each do |pfx, atype, at| %>
-void <%="cumo_#{c_iter}_#{pfx}kernel_launch"%>(<%=atype%>* a1, cumo_na_indexer_t* indexer, seq_data_t beg, seq_data_t step, dtype base, seq_count_t c, seq_data_t end, uint64_t end_at, int exp_base)
+void <%="cumo_#{c_iter}_#{pfx}kernel_launch"%>(<%=atype%>* a1, cumo_na_indexer_t* indexer, seq_data_t beg, seq_data_t step, dtype base, size_t c, seq_data_t end, uint64_t end_at, int exp_base)
 {
     size_t grid_dim = cumo_get_grid_dim(indexer->total_size);
     size_t block_dim = cumo_get_block_dim(indexer->total_size);
