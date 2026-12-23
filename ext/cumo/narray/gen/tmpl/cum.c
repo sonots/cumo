@@ -74,7 +74,18 @@ static void
     CUMO_SHOW_SYNCHRONIZE_FIXME_WARNING_ONCE("<%=name%><%=j%>", "<%=type_name%>");
     cumo_cuda_runtime_device_synchronize();
 
+  <% if j == '_nan' %>
+    // The first element that is not a NaN starts the scan by itself, since an
+    // Integer cannot be added to every kind of element.
+    for (;;) {
+        CUMO_GET_DATA_STRIDE(p1,s1,dtype,x);
+        if (not_nan(x)) { break; }
+        CUMO_SET_DATA_STRIDE(p2,s2,dtype,<%= name == 'cumsum' ? 'm_zero' : 'm_one' %>);
+        if (--i == 0) { return; }
+    }
+  <% else %>
     CUMO_GET_DATA_STRIDE(p1,s1,dtype,x);
+  <% end %>
     CUMO_SET_DATA_STRIDE(p2,s2,dtype,x);
     for (i--; i--;) {
         CUMO_GET_DATA_STRIDE(p1,s1,dtype,y);
@@ -87,14 +98,10 @@ static void
 
 /*
   <%=description%>
-<% if is_float && !is_object %>
+<% if is_float %>
   @overload <%=name%>(axis:nil, nan:false)
     <%= axis_param(:accumulate) %>
     @param [TrueClass] nan  If true, apply NaN-aware algorithm (avoid NaN if exists).
-<% elsif is_object %>
-  @overload <%=name%>(axis:nil, nan:false)
-    <%= axis_param(:accumulate) %>
-    @param [Boolean] nan  Accepted, and does not change the result.
 <% else %>
   @overload <%=name%>(axis:nil)
     <%= axis_param(:accumulate) %>

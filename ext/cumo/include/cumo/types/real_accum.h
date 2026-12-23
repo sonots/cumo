@@ -9,20 +9,10 @@
         }}
 
 #define m_cumsum(x,y) {(x)=m_add(x,y);}
-#define m_cumsum_nan(x,y) {      \
-        if (!not_nan(x)) {       \
-            (x) = (y);           \
-        } else if (not_nan(y)) { \
-            (x) = m_add(x,y);    \
-        }}
+#define m_cumsum_nan(x,y) {if (not_nan(y)) {(x)=m_add(x,y);}}
 
 #define m_cumprod(x,y) {(x)=m_mul(x,y);}
-#define m_cumprod_nan(x,y) {     \
-        if (!not_nan(x)) {       \
-            (x) = (y);           \
-        } else if (not_nan(y)) { \
-            (x) = m_mul(x,y);    \
-        }}
+#define m_cumprod_nan(x,y) {if (not_nan(y)) {(x)=m_mul(x,y);}}
 
 static inline dtype f_sum(size_t n, char *p, ssize_t stride)
 {
@@ -228,7 +218,7 @@ static inline dtype f_min(size_t n, char *p, ssize_t stride)
             for (; i--;) {
                 x = *(dtype*)p;
                 p += stride;
-                if (m_lt(x,y)) {
+                if (not_nan(x) && m_lt(x,y)) {
                     y = x;
                 }
             }
@@ -269,7 +259,7 @@ static inline dtype f_max(size_t n, char *p, ssize_t stride)
             for (; i--;) {
                 x = *(dtype*)p;
                 p += stride;
-                if (m_gt(x,y)) {
+                if (not_nan(x) && m_gt(x,y)) {
                     y = x;
                 }
             }
@@ -312,7 +302,7 @@ static inline size_t f_min_index(size_t n, char *p, ssize_t stride)
             for (; i<n; i++) {
                 x = *(dtype*)p;
                 p += stride;
-                if (m_lt(x,y)) {
+                if (not_nan(x) && m_lt(x,y)) {
                     y = x;
                     j = i;
                 }
@@ -356,7 +346,7 @@ static inline size_t f_max_index(size_t n, char *p, ssize_t stride)
             for (; i<n; i++) {
                 x = *(dtype*)p;
                 p += stride;
-                if (m_gt(x,y)) {
+                if (not_nan(x) && m_gt(x,y)) {
                     y = x;
                     j = i;
                 }
@@ -413,13 +403,13 @@ f_minmax(size_t n, char *p, ssize_t stride, dtype *amin, dtype *amax)
 
     min = max = m_zero;
     for (; i--; ) {
-        min = *(dtype*)p;
+        min = max = *(dtype*)p;
         p += stride;
         if (not_nan(min)) {
-            max = min;
             for (; i--;) {
                 x = *(dtype*)p;
                 p += stride;
+                if (!not_nan(x)) {continue;}
                 if (m_lt(x,min)) {
                     min = x;
                 }
@@ -445,44 +435,44 @@ static inline dtype f_ptp(size_t n, char *p, ssize_t stride)
 
 static inline dtype f_maximum(dtype x, dtype y)
 {
-    if (m_ge(x,y)) {
+    if (!not_nan(y)) {
         return x;
     }
-    if (not_nan(y)) {
+    if (!not_nan(x)) {
         return y;
     }
-    return x;
+    return m_ge(x,y) ? x : y;
 }
 
 static inline dtype f_maximum_nan(dtype x, dtype y)
 {
-    if (m_ge(x,y)) {
-        return x;
-    }
     if (!not_nan(x)) {
         return x;
     }
-    return y;
+    if (!not_nan(y)) {
+        return y;
+    }
+    return m_ge(x,y) ? x : y;
 }
 
 static inline dtype f_minimum(dtype x, dtype y)
 {
-    if (m_le(x,y)) {
+    if (!not_nan(y)) {
         return x;
     }
-    if (not_nan(y)) {
+    if (!not_nan(x)) {
         return y;
     }
-    return x;
+    return m_le(x,y) ? x : y;
 }
 
 static inline dtype f_minimum_nan(dtype x, dtype y)
 {
-    if (m_le(x,y)) {
-        return x;
-    }
     if (!not_nan(x)) {
         return x;
     }
-    return y;
+    if (!not_nan(y)) {
+        return y;
+    }
+    return m_le(x,y) ? x : y;
 }

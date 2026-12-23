@@ -544,8 +544,9 @@ if is_float
 end
 
 empty_raises = " An empty array raises Cumo::NArray::ShapeError."
-nan_spreads = is_float && !is_object ? " A NaN makes the result a NaN. With nan: true, a NaN is left out." : ""
-nan_left_out = is_float && !is_object ? " A NaN is left out unless every element is a NaN. With nan: true, a NaN makes the result a NaN." : ""
+nan_by_element = is_object ? " An element is a NaN if it answers nan? with true." : ""
+nan_spreads = is_float ? " A NaN makes the result a NaN. With nan: true, a NaN is left out." + nan_by_element : ""
+nan_left_out = is_float ? " A NaN is left out unless every element is a NaN. With nan: true, a NaN makes the result a NaN." + nan_by_element : ""
 compared_by_element = is_object ? " Elements are compared with their own comparison operator. An exception it raises is passed on." : ""
 # Int64 and UInt64 are already as wide as an integer sum gets.
 wide_int = is_int && !is_object && !%w[int64 uint64].include?(get(:type_name))
@@ -567,8 +568,8 @@ if is_int && !is_object
     accum "prod", "int64_t", "cumo_cInt64", desc: widened.call("product")
   end
 elsif is_object
-  accum "sum", "dtype", "cT", desc: "Returns the sum of the elements. Each element is the receiver of + with the sum so far, which starts as the Integer 0. A String element therefore raises TypeError." + empty_raises
-  accum "prod", "dtype", "cT", desc: "Returns the product of the elements. Each element is the receiver of * with the product so far, which starts as the Integer 1." + empty_raises
+  accum "sum", "dtype", "cT", desc: "Returns the sum of the elements. Each element is the receiver of + with the sum so far, which starts as the Integer 0. A String element therefore raises TypeError." + nan_spreads + empty_raises
+  accum "prod", "dtype", "cT", desc: "Returns the product of the elements. Each element is the receiver of * with the product so far, which starts as the Integer 1." + nan_spreads + empty_raises
 else
   accum "sum", "dtype", "cT", desc: "Returns the sum of the elements." + nan_spreads + empty_raises
   accum "prod", "dtype", "cT", desc: "Returns the product of the elements." + nan_spreads + empty_raises
@@ -626,14 +627,14 @@ if is_comparable
   ptp_desc = "Returns the largest element minus the smallest, in the element type of self."
   ptp_desc += " An integer class wraps around when the difference does not fit." if is_int && !is_object
   accum "ptp", "dtype", "cT", desc: ptp_desc + nan_left_out + compared_by_element + empty_raises
-  index_nan = is_float && !is_object ? " A NaN is left out, and a lane of nothing but NaNs gives the position of its first element. With nan: true, the result is the position of the first NaN." : ""
+  index_nan = is_float ? " A NaN is left out, and a lane of nothing but NaNs gives the position of its first element. With nan: true, the result is the position of the first NaN." + nan_by_element : ""
   [%w[max_index largest], %w[min_index smallest]].each do |name, which|
     accum_index name,
                 desc: "Returns the position of the #{which} element in the flattened self. This holds along an axis too, so the result indexes self.flatten. The first of equal elements wins." + index_nan + compared_by_element + empty_raises
   end
   accum_arg   "argmax"
   accum_arg   "argmin"
-  minmax_nan = is_float && !is_object ? " A NaN is left out unless every element is a NaN. With nan: true, both are a NaN." : ""
+  minmax_nan = is_float ? " A NaN is left out unless every element is a NaN. With nan: true, both are a NaN." + nan_by_element : ""
   def_method "minmax", desc: "Returns the smallest and the largest element as a pair." + minmax_nan + compared_by_element + empty_raises
   def_module_function "maximum", "ewcomp", n_arg:2
   def_module_function "minimum", "ewcomp", n_arg:2
@@ -651,9 +652,8 @@ end
     cum_desc += " They wrap around at the range of this class, unlike #{name.delete_prefix('cum')}, which widens to #{wide_name}."
   elsif is_int
     cum_desc += " They wrap around past the range of this class."
-  elsif is_float
-    cum_desc += " A NaN makes every later #{noun} a NaN. With nan: true, a NaN is left out."
   end
+  cum_desc += " A NaN makes every later #{noun} a NaN. With nan: true, a NaN is left out." + nan_by_element if is_float
   cum name, cmacro, desc: cum_desc
 end
 
