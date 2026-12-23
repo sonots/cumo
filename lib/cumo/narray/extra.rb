@@ -1673,7 +1673,7 @@ module Cumo
       if fweights
         fweights = NArray.cast(fweights) unless fweights.is_a?(NArray)
         raise ArgumentError, "fweights must be 1-D array" unless fweights.ndim == 1
-        raise ArgumentError, "fweights size is wrong" unless fweights.size == m.shape[1]
+        raise ArgumentError, "fweights size is wrong" unless fweights.size == m.shape[-1]
         raise ArgumentError, "fweights must be non-negative" if (fweights < 0).any?
         raise ArgumentError, "fweights must be integer" unless fweights == fweights.floor
         weights << fweights
@@ -1681,7 +1681,7 @@ module Cumo
       if aweights
         aweights = NArray.cast(aweights) unless aweights.is_a?(NArray)
         raise ArgumentError, "aweights must be 1-D array" unless aweights.ndim == 1
-        raise ArgumentError, "aweights size is wrong" unless aweights.size == m.shape[1]
+        raise ArgumentError, "aweights size is wrong" unless aweights.size == m.shape[-1]
         raise ArgumentError, "aweights must be non-negative" if (aweights < 0).any?
         weights << aweights
       end
