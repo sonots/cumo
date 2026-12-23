@@ -50,9 +50,16 @@
 #define m_cumsum(x,y) {x += y;}
 #define m_cumprod(x,y) {x *= y;}
 
-__host__ __device__ static inline double f_seq(double x, double y, double c)
+// The element is truncated to an integer. A fused multiply-add keeps the error
+// of a rounded step such as 2.0/3, and would stay just below the integer. A
+// whole step has no error, and past 2**53 only the fused form is exact.
+__device__ static inline double f_seq(double x, double y, double c, bool whole_step)
 {
-    return x + y * c;
+    if (!whole_step) {
+        y = __dmul_rn(y, c);
+        c = 1;
+    }
+    return fma(y, c, x);
 }
 
 __host__ __device__ static inline dtype f_maximum(dtype x, dtype y)

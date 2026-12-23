@@ -10,16 +10,10 @@ typedef double seq_data_t;
 #define SEQ_NUM_TO_DTYPE(x) <%= is_int ? "NUM2DBL(x)" : "#{to_acc}(m_num_to_data(x))" %>
 <% end %>
 
-<% if is_object %>
-typedef size_t seq_count_t;
-<% else %>
-typedef double seq_count_t;
-<% end %>
-
 typedef struct {
     seq_data_t beg;
     seq_data_t step;
-    seq_count_t count;
+    size_t count;
     seq_data_t end;
     size_t end_at;
 } seq_opt_t;
@@ -43,15 +37,15 @@ seq_object_at(VALUE beg, VALUE step, size_t i, VALUE end, size_t end_at)
     return x;
 }
 <% else %>
-void <%="cumo_#{c_iter}_kernel_launch"%>(cumo_na_iarray_t* a1, cumo_na_indexer_t* indexer, seq_data_t beg, seq_data_t step, seq_count_t c, seq_data_t end, uint64_t end_at);
-void <%="cumo_#{c_iter}_stridx_kernel_launch"%>(cumo_na_iarray_stridx_t* a1, cumo_na_indexer_t* indexer, seq_data_t beg, seq_data_t step, seq_count_t c, seq_data_t end, uint64_t end_at);
+void <%="cumo_#{c_iter}_kernel_launch"%>(cumo_na_iarray_t* a1, cumo_na_indexer_t* indexer, seq_data_t beg, seq_data_t step, size_t c, seq_data_t end, uint64_t end_at);
+void <%="cumo_#{c_iter}_stridx_kernel_launch"%>(cumo_na_iarray_stridx_t* a1, cumo_na_indexer_t* indexer, seq_data_t beg, seq_data_t step, size_t c, seq_data_t end, uint64_t end_at);
 <% end %>
 
 static void
 <%=c_iter%>(cumo_na_loop_t *const lp)
 {
     seq_data_t beg, step;
-    seq_count_t c;
+    size_t c;
     seq_opt_t *g;
 
     g = (seq_opt_t*)(lp->opt_ptr);
@@ -90,10 +84,10 @@ static void
 
         if (cumo_na_loop_has_index(lp)) {
             cumo_na_iarray_stridx_t b1 = cumo_na_make_iarray_stridx(&lp->args[0]);
-            <%="cumo_#{c_iter}_stridx_kernel_launch"%>(&b1,&indexer,beg,step,c,g->end,g->end_at-(size_t)c);
+            <%="cumo_#{c_iter}_stridx_kernel_launch"%>(&b1,&indexer,beg,step,c,g->end,g->end_at-c);
         } else {
             cumo_na_iarray_t a1 = cumo_na_make_iarray(&lp->args[0]);
-            <%="cumo_#{c_iter}_kernel_launch"%>(&a1,&indexer,beg,step,c,g->end,g->end_at-(size_t)c);
+            <%="cumo_#{c_iter}_kernel_launch"%>(&a1,&indexer,beg,step,c,g->end,g->end_at-c);
         }
         g->count += indexer.total_size;
     }

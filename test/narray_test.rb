@@ -9062,6 +9062,33 @@ class NArrayTest < Test::Unit::TestCase
     assert_equal(Cumo::HFloat[-2.0**-24 + 3 * 1.3330078125].to_a, Cumo::HFloat.new(4).seq(-2.0**-24, 1.3330078125)[-1..].to_a)
   end
 
+  test "an integer seq and linspace of a fractional step do not fall one short" do
+    want = [-5, -4, -3, -3, -2, -1, -1, 0, 0, 1, 1, 2, 3, 3, 4, 5]
+    assert_equal(want, Cumo::Int32.linspace(-5, 5, 16).to_a)
+    assert_equal(want.map(&:-@), Cumo::Int32.linspace(5, -5, 16).to_a)
+    assert_equal(want.map { |i| -i % 2**64 }, Cumo::UInt64.new(16).seq(5, -2.0 / 3).to_a)
+    [Cumo::Int8, Cumo::Int16, Cumo::Int32, Cumo::Int64,
+     Cumo::UInt8, Cumo::UInt16, Cumo::UInt32, Cumo::UInt64].each do |dtype|
+      [26, 51].each do |n|
+        step = -10 / (n - 1.0)
+        want = Array.new(n) { |i| (11 + step * i).to_i }
+        assert_equal(want, dtype.new(n).seq(11, step).to_a, "#{dtype}#seq, #{n} points")
+        assert_equal(want, dtype.linspace(11, 1, n).to_a, "#{dtype}.linspace, #{n} points")
+      end
+    end
+  end
+
+  test "an integer seq of a fractional start and step rounds as Ruby does" do
+    x = Cumo::Int32.new(3, 3).fill(7)
+    x[[2, 0], true].seq(0.1, 0.3)
+    want = Array.new(6) { |i| (0.1 + 0.3 * i).to_i }
+    assert_equal([want[3..], [7, 7, 7], want[..2]], x.to_a)
+  end
+
+  test "an integer seq of a whole step is exact where the product passes 2**53" do
+    assert_equal([-2, 2**53 - 3], Cumo::Int64.new(4).seq(-2**54, 2**53 - 1).to_a[2..])
+  end
+
   test "seq wraps an out-of-range start the way fill and cast do" do
     # f_seq answers a double for the integer types, and the device saturates an
     # out-of-range double, so a negative start collapsed to zero.

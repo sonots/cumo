@@ -2,15 +2,15 @@ typedef struct {
     seq_data_t beg;
     seq_data_t step;
     dtype base;
-    seq_count_t count;
+    size_t count;
     seq_data_t end;
     size_t end_at;
     int exp_base;
 } logseq_opt_t;
 
 <% unless is_object %>
-void <%="cumo_#{c_iter}_kernel_launch"%>(cumo_na_iarray_t* a1, cumo_na_indexer_t* indexer, seq_data_t beg, seq_data_t step, dtype base, seq_count_t c, seq_data_t end, uint64_t end_at, int exp_base);
-void <%="cumo_#{c_iter}_stridx_kernel_launch"%>(cumo_na_iarray_stridx_t* a1, cumo_na_indexer_t* indexer, seq_data_t beg, seq_data_t step, dtype base, seq_count_t c, seq_data_t end, uint64_t end_at, int exp_base);
+void <%="cumo_#{c_iter}_kernel_launch"%>(cumo_na_iarray_t* a1, cumo_na_indexer_t* indexer, seq_data_t beg, seq_data_t step, dtype base, size_t c, seq_data_t end, uint64_t end_at, int exp_base);
+void <%="cumo_#{c_iter}_stridx_kernel_launch"%>(cumo_na_iarray_stridx_t* a1, cumo_na_indexer_t* indexer, seq_data_t beg, seq_data_t step, dtype base, size_t c, seq_data_t end, uint64_t end_at, int exp_base);
 <% end %>
 
 static void
@@ -18,7 +18,7 @@ static void
 {
     seq_data_t beg, step;
     dtype base;
-    seq_count_t c;
+    size_t c;
     logseq_opt_t *g;
 
     g = (logseq_opt_t*)(lp->opt_ptr);
@@ -58,10 +58,10 @@ static void
 
         if (cumo_na_loop_has_index(lp)) {
             cumo_na_iarray_stridx_t b1 = cumo_na_make_iarray_stridx(&lp->args[0]);
-            <%="cumo_#{c_iter}_stridx_kernel_launch"%>(&b1,&indexer,beg,step,base,c,g->end,g->end_at-(size_t)c,g->exp_base);
+            <%="cumo_#{c_iter}_stridx_kernel_launch"%>(&b1,&indexer,beg,step,base,c,g->end,g->end_at-c,g->exp_base);
         } else {
             cumo_na_iarray_t a1 = cumo_na_make_iarray(&lp->args[0]);
-            <%="cumo_#{c_iter}_kernel_launch"%>(&a1,&indexer,beg,step,base,c,g->end,g->end_at-(size_t)c,g->exp_base);
+            <%="cumo_#{c_iter}_kernel_launch"%>(&a1,&indexer,beg,step,base,c,g->end,g->end_at-c,g->exp_base);
         }
         g->count += indexer.total_size;
     }
