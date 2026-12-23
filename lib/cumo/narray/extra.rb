@@ -1661,28 +1661,24 @@ module Cumo
       raise NArray::ShapeError, "y.ndim must be <= 2" if !y.nil? && y.ndim > 2
       raise ArgumentError, "ddof must be 0 or 1" unless [0, 1].include?(ddof)
 
+      # A view drops the inplace flag, which would make the arithmetic below
+      # overwrite self.
       if y
         m = NArray.vstack([self, y])
       else
-        m = self
+        m = ndim == 0 ? expand_dims(0) : view
       end
       # mean already promotes integer data. Promote it before weighting too, so
       # that centring and scaling do not divide in integers.
       m = m.class::UPCAST[Float].cast(m)
       weights = []
       if fweights
-        fweights = NArray.cast(fweights) unless fweights.is_a?(NArray)
-        raise ArgumentError, "fweights must be 1-D array" unless fweights.ndim == 1
-        raise ArgumentError, "fweights size is wrong" unless fweights.size == m.shape[-1]
-        raise ArgumentError, "fweights must be non-negative" if (fweights < 0).any?
+        fweights = cast_cov_weights(fweights, "fweights", m.shape[-1])
         raise ArgumentError, "fweights must be integer" unless fweights == fweights.floor
         weights << fweights
       end
       if aweights
-        aweights = NArray.cast(aweights) unless aweights.is_a?(NArray)
-        raise ArgumentError, "aweights must be 1-D array" unless aweights.ndim == 1
-        raise ArgumentError, "aweights size is wrong" unless aweights.size == m.shape[-1]
-        raise ArgumentError, "aweights must be non-negative" if (aweights < 0).any?
+        aweights = cast_cov_weights(aweights, "aweights", m.shape[-1])
         weights << aweights
       end
       objects = [m, *weights].any?(RObject)
@@ -1726,6 +1722,17 @@ module Cumo
     end
 
     private
+
+    # @!visibility private
+    def cast_cov_weights(weights, name, size)
+      weights = NArray.cast(weights) unless weights.is_a?(NArray)
+      raise ArgumentError, "#{name} must be 1-D array" unless weights.ndim == 1
+      raise ArgumentError, "#{name} size is wrong" unless weights.size == size
+      # Bit has no comparison, and a view drops the inplace flag.
+      weights = weights.is_a?(Bit) ? Int32.cast(weights) : weights.view
+      raise ArgumentError, "#{name} must be non-negative" if (weights < 0).any?
+      weights
+    end
 
     # @!visibility private
     def check_axis(axis)

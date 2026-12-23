@@ -1079,6 +1079,59 @@ class NArrayExtraTest < CumoTestBase
     end
   end
 
+  def test_cov_with_inplace_data
+    [[1, 2, 4], [[1, 2, 4], [3, 1, 1]]].each do |data|
+      [{}, { fweights: [1, 2, 1] }, { aweights: [2, 0.5, 1] }].each do |opts|
+        x = Cumo::DFloat[*data]
+        want = x.cov(**opts)
+        x.inplace!
+        assert_equal(want, x.cov(**opts), [data, opts])
+        assert_equal([data, true], [x.to_a, x.inplace?], [data, opts])
+      end
+    end
+  end
+
+  def test_cov_with_inplace_weights
+    x = Cumo::DFloat[1, 2, 4]
+    { fweights: [1, 2, 1], aweights: [2, 0.5, 1] }.each do |key, values|
+      w = Cumo::DFloat[*values]
+      want = x.cov(key => w)
+      w.inplace!
+      assert_equal(want, x.cov(key => w), key)
+      assert_equal([values, true], [w.to_a, w.inplace?], key)
+    end
+    w = Cumo::DFloat[1.5, 2, 1].inplace!
+    assert_raise(ArgumentError.new("fweights must be integer")) { x.cov(fweights: w) }
+    assert_equal([1.5, 2, 1], w.to_a)
+  end
+
+  def test_cov_with_bit_weights
+    [Cumo::SFloat[1, 2, 4], Cumo::DFloat[[1, 2, 4], [3, 1, 1]]].each do |x|
+      %i[fweights aweights].each do |key|
+        want = x.cov(key => Cumo::Int32[1, 0, 1])
+        [Cumo::Bit[1, 0, 1], [true, false, true]].each do |w|
+          c = x.cov(key => w)
+          assert_equal([want.class, want], [c.class, c], [key, w])
+        end
+      end
+    end
+  end
+
+  def test_cov_of_zero_dimension
+    [Cumo::Int32, Cumo::HFloat, Cumo::DFloat].each do |type|
+      x = type.cast(3)
+      [{ ddof: 0 }, { fweights: [2] }].each do |opts|
+        c = x.cov(**opts)
+        assert_equal(type[3].cov(**opts).class, c.class, [type, opts])
+        assert_equal(0.0, Float(c), [type, opts])
+      end
+      c = nil
+      _, warning = capture_output { c = x.cov }
+      assert_true(Float(c).nan?, type)
+      assert_equal("Degrees of freedom <= 0 for slice\n", warning, type)
+    end
+  end
+
   def test_cov_product_of_narrow_weights
     data = [[0, 1, 3], [2, 5, 4]]
     weights = {
