@@ -906,24 +906,13 @@ ndloop_get_arg_type(cumo_ndfunc_t *nf, VALUE args, VALUE t)
 }
 
 
-static VALUE
-ndloop_set_output_narray(cumo_ndfunc_t *nf, cumo_na_md_loop_t *lp, int k,
-                         VALUE type, VALUE args)
+// The shape of the k-th output, once every input has had its say in lp->n.
+static int
+ndloop_output_shape(cumo_ndfunc_t *nf, cumo_na_md_loop_t *lp, int k,
+                    size_t *cumo_na_shape, int *dim_map)
 {
-    int i, j;
+    int i, lp_dim;
     int cumo_na_ndim;
-    int lp_dim;
-    volatile VALUE v=Qnil;
-    size_t *cumo_na_shape;
-    int *dim_map;
-    int flag = CUMO_NDL_READ_WRITE;
-    int nd;
-    int max_nd = lp->ndim + nf->aout[k].dim;
-
-    cumo_na_shape = ALLOCA_N(size_t, max_nd);
-    dim_map = ALLOCA_N(int, max_nd);
-
-    //printf("max_nd=%d lp->ndim=%d\n",max_nd,lp->ndim);
 
     // md-loop shape
     cumo_na_ndim = 0;
@@ -953,6 +942,29 @@ ndloop_set_output_narray(cumo_ndfunc_t *nf, cumo_na_md_loop_t *lp, int k,
         cumo_na_shape[cumo_na_ndim] = nf->aout[k].shape[i];
         dim_map[cumo_na_ndim++] = i + lp->ndim;
     }
+
+    return cumo_na_ndim;
+}
+
+static VALUE
+ndloop_set_output_narray(cumo_ndfunc_t *nf, cumo_na_md_loop_t *lp, int k,
+                         VALUE type, VALUE args)
+{
+    int j;
+    int cumo_na_ndim;
+    volatile VALUE v=Qnil;
+    size_t *cumo_na_shape;
+    int *dim_map;
+    int flag = CUMO_NDL_READ_WRITE;
+    int nd;
+    int max_nd = lp->ndim + nf->aout[k].dim;
+
+    cumo_na_shape = ALLOCA_N(size_t, max_nd);
+    dim_map = ALLOCA_N(int, max_nd);
+
+    //printf("max_nd=%d lp->ndim=%d\n",max_nd,lp->ndim);
+
+    cumo_na_ndim = ndloop_output_shape(nf, lp, k, cumo_na_shape, dim_map);
 
     // find inplace from input arrays
     if (k==0 && CUMO_NDF_TEST(nf,CUMO_NDF_INPLACE)) {
@@ -1765,20 +1777,6 @@ ndloop_sync_md_index(cumo_na_md_loop_t *lp)
 static void
 loop_narray(cumo_ndfunc_t *nf, cumo_na_md_loop_t *lp);
 
-// The data object a view reads through, or the array itself. A view made from
-// another one already points at the original, so one hop is enough.
-static VALUE
-ndloop_alias_base(VALUE v)
-{
-    cumo_narray_t *na;
-
-    CumoGetNArray(v,na);
-    if (CUMO_NA_TYPE(na) == CUMO_NARRAY_VIEW_T) {
-        return CUMO_NA_VIEW(na)->data;
-    }
-    return v;
-}
-
 // The offset and per-dimension strides an argument walks with. A whole array
 // is the contiguous case of a view. Answers 0 for an index array, which walks
 // wherever the index says.
@@ -1854,10 +1852,13 @@ ndloop_walks_alike(VALUE v1, VALUE v2)
 // nothing orders the two. Take a copy, so the answer is the one the same
 // expression gives out of place.
 static void
-ndloop_copy_aliased_args(cumo_ndfunc_t *nf, VALUE args)
+ndloop_copy_aliased_args(cumo_ndfunc_t *nf, cumo_na_md_loop_t *lp, VALUE args)
 {
-    VALUE out = Qnil, type, base, v;
-    int j;
+    VALUE out = Qnil, type, v;
+    cumo_narray_t *na;
+    size_t *shape;
+    int *dim_map;
+    int j, nd, max_nd;
 
     // With one input there is nothing to look at but the one being written.
     if (nf->nin < 2 || !CUMO_NDF_TEST(nf,CUMO_NDF_INPLACE)) {
@@ -1873,25 +1874,48 @@ ndloop_copy_aliased_args(cumo_ndfunc_t *nf, VALUE args)
     if (NIL_P(out)) {
         return;
     }
-    // A named output class the flagged one is not, such as the Bit a comparison
-    // answers, means nothing here can be written in place.
-    type = nf->nout > 0 ? nf->aout[0].type : Qnil;
-    if (rb_obj_is_kind_of(type, rb_cClass) && type != rb_obj_class(out)) {
-        return;
+    if (nf->nout == 0) {
+        // Bit#mask writes neither of its inputs.
+        if (nf->ain[j].type != CUMO_OVERWRITE) {
+            return;
+        }
+    } else {
+        // The first flagged one can be turned down for its class or its shape,
+        // so ask the function that will choose.
+        type = ndloop_get_arg_type(nf, args, nf->aout[0].type);
+        if (!rb_obj_is_kind_of(type, rb_cClass)) {
+            return;
+        }
+        for (j=0; j<nf->nin; j++) {
+            v = RARRAY_AREF(args,j);
+            if (TYPE(nf->ain[j].type) != T_SYMBOL && CumoIsNArray(v)) {
+                CumoGetNArray(v,na);
+                ndloop_check_shape(lp, nf->ain[j].dim, na);
+            }
+        }
+        max_nd = lp->ndim + nf->aout[0].dim;
+        shape = ALLOCA_N(size_t, max_nd);
+        dim_map = ALLOCA_N(int, max_nd);
+        nd = ndloop_output_shape(nf, lp, 0, shape, dim_map);
+        out = ndloop_find_inplace(nf, lp, type, nd, shape, args);
+        // An input can still be reshaped by the allocate of another one, so the
+        // shape is not settled yet.
+        for (j=0; j<lp->ndim+lp->user.ndim; j++) {
+            lp->n[j] = 1;
+        }
+        if (NIL_P(out)) {
+            return;
+        }
     }
-    base = ndloop_alias_base(out);
     for (j=0; j<nf->nin; j++) {
         if (nf->ain[j].type == CUMO_OVERWRITE) {
             continue;
         }
         v = RARRAY_AREF(args,j);
-        if (!CumoIsNArray(v) || ndloop_alias_base(v) != base) {
+        if (v == out || !CumoIsNArray(v) || ndloop_walks_alike(out,v)) {
             continue;
         }
-        // ndloop_find_inplace weighs shape and class as well, so a later
-        // flagged argument can be the one written. Copying it would send the
-        // answer to the copy and leave the caller's array alone.
-        if (CUMO_TEST_INPLACE(v) || ndloop_walks_alike(out,v)) {
+        if (!cumo_na_overlaps(out,v)) {
             continue;
         }
         rb_ary_store(args, j, cumo_na_copy(v));
@@ -1911,7 +1935,7 @@ ndloop_run(VALUE vlp)
     // Every caller of ndloop_alloc builds this with rb_ary_new3/4 or
     // rb_assoc_new, so the general path through Ruby's dispatch buys nothing.
     args = rb_ary_dup(orig_args);
-    ndloop_copy_aliased_args(nf, args);
+    ndloop_copy_aliased_args(nf, lp, args);
 
     // setup ndloop iterator with arguments
     ndloop_init_args(nf, lp, args);
