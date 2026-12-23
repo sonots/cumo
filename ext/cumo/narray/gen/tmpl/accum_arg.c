@@ -68,11 +68,11 @@ static VALUE
         if (cumo_na_positions_need_int64(na->size)) {
             aout[0].type = cumo_cInt64;
             ndf.func = <%=c_iter%>_arg64;
-            reduce = cumo_na_reduce_dimension(argc, argv, 1, &self, &ndf, 0);
+            reduce = cumo_na_reduce_dimension(argc, argv, 1, &self, &ndf, <%=c_iter%>_arg64_nan);
         } else {
             aout[0].type = cumo_cInt32;
             ndf.func = <%=c_iter%>_arg32;
-            reduce = cumo_na_reduce_dimension(argc, argv, 1, &self, &ndf, 0);
+            reduce = cumo_na_reduce_dimension(argc, argv, 1, &self, &ndf, <%=c_iter%>_arg32_nan);
         }
 
         return cumo_na_ndloop(&ndf, 2, self, reduce);

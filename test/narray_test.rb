@@ -2920,6 +2920,73 @@ class NArrayTest < Test::Unit::TestCase
     assert_raise(ZeroDivisionError) { Cumo::RObject[1, 0].reciprocal }
   end
 
+  test "RObject reductions treat a NaN as DFloat does" do
+    nan = Float::NAN
+    answer = lambda do |a, name, opts|
+      result = a.public_send(name, **opts)
+      (result.is_a?(Array) ? result : [result]).map { |x| x.to_a.flatten.map { |e| e.to_f.nan? ? :nan : e.to_f.round(9) } }
+    end
+    rows = [[3.0, nan, 1.0, 2.5], [nan, 4.0, 6.0, nan], [nan, nan, nan, nan], [7.0, 5.0, 9.0, 8.0]]
+    d = Cumo::DFloat[*rows]
+    o = Cumo::RObject[*rows]
+    pairs = [[d, o], [d.transpose, o.transpose], [d[[3, 0, 1], [1, 0, 3]], o[[3, 0, 1], [1, 0, 3]]]]
+    %i[sum prod mean var stddev rms min max ptp minmax max_index min_index argmax argmin cumsum cumprod].each do |name|
+      pairs.product([{}, { nan: true }], [{}, { axis: 0 }, { axis: 1 }]) do |(x, y), nan_opt, axis_opt|
+        opts = nan_opt.merge(axis_opt)
+        assert_equal(answer.call(x, name, opts), answer.call(y, name, opts), "#{name} #{opts}")
+      end
+    end
+  end
+
+  test "RObject cumsum and cumprod with nan: true keep a NaN that the arithmetic makes" do
+    a = Cumo::RObject[Float::NAN, Float::INFINITY, -Float::INFINITY, 1.0]
+    assert_equal([0, Float::INFINITY], a.cumsum(nan: true).to_a.first(2))
+    assert_equal([true, true], a.cumsum(nan: true).to_a.last(2).map(&:nan?))
+    a = Cumo::RObject[Float::NAN, 0.0, Float::INFINITY, 1.0]
+    assert_equal([1, 0.0], a.cumprod(nan: true).to_a.first(2))
+    assert_equal([true, true], a.cumprod(nan: true).to_a.last(2).map(&:nan?))
+  end
+
+  test "RObject mulsum, maximum and minimum treat a NaN as DFloat does" do
+    nan = Float::NAN
+    a = Cumo::RObject[1.0, nan, 3.0, nan]
+    b = Cumo::RObject[4.0, 5.0, nan, nan]
+    assert_equal([4.0], a.mulsum(b, nan: true).to_a)
+    assert_equal([4.0, 0, 0, 0], a.reshape(1, 4).mulsum(b.reshape(1, 4), axis: 0, nan: true).to_a)
+    assert_equal("[4.0, 5.0, 3.0, NaN]", Cumo::RObject.maximum(a, b).to_a.inspect)
+    assert_equal("[1.0, 5.0, 3.0, NaN]", Cumo::RObject.minimum(a, b).to_a.inspect)
+    assert_equal("[4.0, NaN, NaN, NaN]", Cumo::RObject.maximum(a, b, nan: true).to_a.inspect)
+    assert_equal("[1.0, NaN, NaN, NaN]", Cumo::RObject.minimum(a, b, nan: true).to_a.inspect)
+    %i[maximum minimum].each do |name|
+      assert_equal([1/2r, 1/2r], Cumo::RObject.public_send(name, [1/2r, nan], [nan, 1/2r]).to_a, name)
+      assert_equal([true, true], Cumo::RObject.public_send(name, [1/2r, nan], [nan, 1/2r], nan: true).to_a.map { |e| e.is_a?(Float) && e.nan? }, name)
+    end
+  end
+
+  test "RObject takes an element as a NaN by its nan?" do
+    assert_equal([5/6r], Cumo::RObject[1/2r, Float::NAN, 1/3r].sum(nan: true).to_a)
+    assert_equal(["a"], Cumo::RObject["b", "a"].min(nan: true).to_a)
+    klass = Struct.new(:value) do
+      def nan? = value.nil?
+      def <(other) = value < other.value
+      def >(other) = value > other.value
+      def +(other) = self.class.new(value + other.value)
+      def -(other) = self.class.new(value - other.value)
+    end
+    [[nil, 2, 5], [2, nil, 5], [2, 5, nil]].each do |values|
+      a = Cumo::RObject[*values.map { |v| klass.new(v) }]
+      assert_equal([[2], [5]], a.minmax.map { |x| x.to_a.map(&:value) }, values)
+      assert_equal([2, 5, 3], [a.min, a.max, a.ptp].map { |x| x.to_a[0].value }, values)
+      assert_equal([values.index(2), values.index(5)] * 2, [a.argmin, a.argmax, a.min_index, a.max_index].map { |x| x.to_a[0] }, values)
+      assert_equal([nil, nil], [a.min(nan: true), a.max(nan: true)].map { |x| x.to_a[0].value }, values)
+      assert_equal([values.index(nil)] * 2, [a.argmin(nan: true), a.argmax(nan: true)].map { |x| x.to_a[0] }, values)
+    end
+    a = Cumo::RObject[klass.new(nil), klass.new(2), klass.new(nil), klass.new(5)]
+    assert_equal([0, 2, 2, 7], a.cumsum(nan: true).to_a.map { |e| e.is_a?(klass) ? e.value : e })
+    raising = Class.new { def nan? = raise(IndexError) }
+    assert_raise(IndexError) { Cumo::RObject[1, raising.new].sum(nan: true) }
+  end
+
   test "an RObject array keeps a part of itself as the object it is given" do
     x = Cumo::RObject[1, 2, 3, 4]
     part = x[0..1]

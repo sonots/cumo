@@ -73,7 +73,7 @@
 #define m_left_shift(x,y) rb_funcall(x,cumo_id_left_shift,1,y)
 #define m_right_shift(x,y) rb_funcall(x,cumo_id_right_shift,1,y)
 
-#define m_isnan(x)     ((rb_respond_to(x,cumo_id_nan_p)) ? RTEST(rb_funcall(x,cumo_id_nan_p,0)) : 0)
+#define m_isnan(x)     robj_isnan(x)
 #define m_isinf(x)     ((rb_respond_to(x,cumo_id_infinite_p)) ? RTEST(rb_funcall(x,cumo_id_infinite_p,0)) : 0)
 #define m_isposinf(x)  ((rb_respond_to(x,cumo_id_infinite_p)) ?        \
                         ((RTEST(rb_funcall(x,cumo_id_infinite_p,0))) ? \
@@ -83,7 +83,16 @@
                          m_lt(x,INT2FIX(0)) : 0) : 0)
 #define m_isfinite(x)  ((rb_respond_to(x,cumo_id_finite_p)) ? RTEST(rb_funcall(x,cumo_id_finite_p,0)) : 0)
 
+#define not_nan(x)     (!m_isnan(x))
+
 #define m_mulsum_init INT2FIX(0)
+
+static inline int robj_isnan(VALUE x)
+{
+    if (RB_INTEGER_TYPE_P(x)) { return 0; }
+    if (RB_FLOAT_TYPE_P(x)) { return isnan(RFLOAT_VALUE(x)); }
+    return rb_respond_to(x,cumo_id_nan_p) && RTEST(rb_funcall(x,cumo_id_nan_p,0));
+}
 
 #define m_sqrt(x)                                          \
     rb_funcall(rb_const_get(rb_mKernel,rb_intern("Math")), \
