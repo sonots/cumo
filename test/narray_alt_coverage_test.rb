@@ -138,11 +138,6 @@ class NArrayAltCoverageTest < CumoTestBase
     UNSIGNED_INTEGER_TYPES.each do |dtype|
       assert_equal(dtype[1, 0, 0], dtype[1, 2, 4].reciprocal)
     end
-    Float.class_eval %{
-      def reciprocal
-        1.fdiv(self)
-      end
-    }, __FILE__, __LINE__ - 4
     assert_equal(Cumo::RObject[0.5, 0.25, 0.125, 0.1], Cumo::RObject[2.0, 4.0, 8.0, 10.0].reciprocal)
   end
 
