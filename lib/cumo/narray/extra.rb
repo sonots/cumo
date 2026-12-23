@@ -1440,7 +1440,12 @@ module Cumo
       # here, or the pair silently takes the slow route.
       t ||= b.class::UPCAST[self.class] if b.is_a?(NArray)
       if self.ndim == 0 and b.ndim == 0
-        return self * b
+        # The product must not overwrite an array with the inplace flag. A view
+        # is taken only then, because it moves a number kept on the host to the
+        # device.
+        a = inplace? ? view : self
+        b = b.view if b.inplace?
+        return a * b
       end
       if GEMM_TYPES.include?(t)
         a = t.cast(self)
@@ -1560,7 +1565,8 @@ module Cumo
     def percentile(q, axis: nil)
       raise ArgumentError, "q is out of range" if q < 0 || q > 100
 
-      x = self
+      # sort would order an array with the inplace flag in place.
+      x = inplace? ? view : self
       unless axis
         axis = 0
         x = x.flatten

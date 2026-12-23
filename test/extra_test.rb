@@ -853,6 +853,15 @@ class NArrayExtraTest < CumoTestBase
     assert_equal(Cumo::DFloat[[10, 14], [14, 20]], b)
   end
 
+  def test_dot_of_zero_dimensions_with_inplace_flag
+    [[true, false], [false, true]].each do |flags|
+      a, b = [2, 3].zip(flags).map { |v, flag| flag ? Cumo::DFloat.cast(v).inplace! : Cumo::DFloat.cast(v) }
+      c = a.dot(b)
+      assert_equal([Cumo::DFloat, [], 6.0], [c.class, c.shape, Float(c)], flags)
+      assert_equal([[2.0, 3.0], flags], [[a, b].map { |v| Float(v) }, [a, b].map(&:inplace?)], flags)
+    end
+  end
+
   def test_dot_between_types
     a = Cumo::Int32[1, 2, 3]
     b = Cumo::DFloat[[4], [5], [6]]
@@ -900,6 +909,16 @@ class NArrayExtraTest < CumoTestBase
         assert_equal(Cumo::DFloat[3, 4.5, 7],      a.percentile(50, axis: 0))
         assert_equal(Cumo::DFloat[4.6, 6.5, 10.2], a.percentile(90, axis: 0))
         assert_equal(Cumo::DFloat[2.8, 10.2],      a.percentile(90, axis: 1))
+      end
+    end
+  end
+
+  def test_percentile_with_inplace_flag
+    [Cumo::Int32, Cumo::DFloat].each do |type|
+      a = type[[4, 1, 3], [2, 9, 5]]
+      [nil, 0, 1].each do |axis|
+        assert_equal(a.percentile(30, axis: axis), a.inplace.percentile(30, axis: axis), [type, axis])
+        assert_equal([[4, 1, 3], [2, 9, 5]], a.to_a, [type, axis])
       end
     end
   end

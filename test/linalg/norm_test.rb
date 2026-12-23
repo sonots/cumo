@@ -401,6 +401,26 @@ class LinalgNormTest < Test::Unit::TestCase
     end
   end
 
+  test "norm leaves an array with the inplace flag as it was" do
+    [Cumo::Int32[[1, -2], [-3, 4]], Cumo::DFloat[[1, -2], [-3, 4]], Cumo::DFloat[[1e200, -2e200], [-3e200, 4e200]]].each do |a|
+      host = a.to_a
+      [[nil, nil], [1, nil], ['-inf', nil], ['inf', 0], [-1, 0], [3, 1]].each do |ord, axis|
+        expected = Cumo::Linalg.norm(a, ord, axis: axis)
+        assert_equal(expected, Cumo::Linalg.norm(a.inplace, ord, axis: axis), [a, ord, axis])
+        assert_equal(host, a.to_a, [ord, axis])
+      end
+    end
+  end
+
+  test "cond leaves a matrix with the inplace flag as it was" do
+    omit_unless_cusolver
+    a = Cumo::Int32[[1, -2], [-3, 4]]
+    expected = Cumo::Linalg.cond(a, 1)
+    a.inplace!
+    assert_equal(expected, Cumo::Linalg.cond(a, 1))
+    assert_equal([[[1, -2], [-3, 4]], true], [a.to_a, a.inplace?])
+  end
+
   private
 
   def omit_unless_cusolver

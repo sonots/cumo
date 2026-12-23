@@ -88,6 +88,19 @@ class LinalgExpmTest < Test::Unit::TestCase
     assert_in_delta(-1.0, e.to_a[0][1] / (1e-300 * Math.exp(355) / 710 * Math.exp(355)), 1e-12)
   end
 
+  test "a matrix with the inplace flag stays as it was" do
+    [[[-0.5]], [[8.0]], [[0.0, -1.0], [1.0, 0.0]], [[1.0, -20.0], [30.0, 4.0]]].each do |host|
+      [nil, 8].each do |ord|
+        a = Cumo::DFloat.cast(host)
+        expected = Cumo::Linalg.expm(a, ord)
+        [a.inplace, a.inplace!].each do |flagged|
+          assert_equal(expected, Cumo::Linalg.expm(flagged, ord), [host, ord])
+          assert_equal([host, true], [a.to_a, flagged.inplace?], [host, ord])
+        end
+      end
+    end
+  end
+
   def assert_relatively_close(expected, actual, tol)
     actual = actual.to_a.flatten
     expected.flatten.each_with_index do |x, i|

@@ -113,7 +113,8 @@ module Cumo
       raise ArgumentError, 'Expect class of input array to be Cumo::NArray.' unless a.is_a?(NArray) && b.is_a?(NArray)
       raise ArgumentError, 'Expect input array to be non-empty.' if a.empty? || b.empty?
       raise ArgumentError, 'Input arrays should have the same dimensionarity' if a.ndim != b.ndim
-      return a * b if (a.shape + b.shape).all?(1)
+      # The views keep an array with the inplace flag from taking the product.
+      return a.view * b.view if (a.shape + b.shape).all?(1)
 
       type = [a, b].any? { |x| x.is_a?(SComplex) || x.is_a?(DComplex) } ? DComplex : DFloat
       FFT.fftconvolve(type.cast(a), type.cast(b))

@@ -109,4 +109,15 @@ class PocketfftTest < CumoTestBase
       assert_same_outcome("fftconvolve #{inputs.inspect}", inputs) { |m, a, b| m.fftconvolve(a, b) }
     end
   end
+
+  test "fftconvolve leaves arrays of one element with the inplace flag as they were" do
+    [[], [1], [1, 1]].each do |shape|
+      a = Cumo::DFloat.new(*shape).fill(2)
+      b = Cumo::DFloat.new(*shape).fill(3)
+      [[a.inplace, b], [a, b.inplace]].each do |x, y|
+        c = Cumo::Pocketfft.fftconvolve(x, y)
+        assert_equal([shape, 6.0, 2.0, 3.0], [c.shape, Float(c), Float(a), Float(b)])
+      end
+    end
+  end
 end

@@ -197,7 +197,8 @@ module Cumo
     def fftconvolve(a, b)
       check_array(a)
       check_array(b)
-      return a * b if a.ndim.zero? && b.ndim.zero?
+      # The views keep an array with the inplace flag from taking the product.
+      return a.view * b.view if a.ndim.zero? && b.ndim.zero?
       raise ArgumentError, 'in1 and in2 should have the same dimensionality' if a.ndim != b.ndim
 
       complex = complex?(a) || complex?(b)
