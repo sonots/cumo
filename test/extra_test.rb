@@ -1052,6 +1052,33 @@ class NArrayExtraTest < CumoTestBase
     assert_in_delta(want.to_a[0][0], c.to_a[0][0], 1e-5)
   end
 
+  def test_cov_of_one_dimension_with_weights
+    f = [1, 2, 1]
+    a = [2, 0.5, 1]
+    [Cumo::HFloat, Cumo::SFloat, Cumo::DFloat, Cumo::DComplex].each do |type|
+      x = type[1, 2, 4]
+      [{ fweights: f }, { aweights: a }, { fweights: f, aweights: a }, { fweights: f, ddof: 0 }].each do |opts|
+        c = x.cov(**opts)
+        expected = x.reshape(1, 3).cov(**opts)
+        unless Cumo.compatible_mode_enabled?
+          assert_equal([expected.class, []], [c.class, c.shape], [type, opts])
+          c = c.extract_cpu
+        end
+        assert_in_delta(expected.to_a[0][0].real, c.real, 1e-3, [type, opts])
+      end
+    end
+    assert_in_delta(2.fdiv(3), Float(Cumo::DFloat[1, 2, 3].cov(fweights: f)), 1e-12)
+    assert_in_delta(0.8, Float(Cumo::DFloat[1, 2, 3].cov(aweights: f)), 1e-12)
+  end
+
+  def test_cov_of_one_dimension_with_weights_of_wrong_size
+    %i[fweights aweights].each do |key|
+      [[1, 2], [1, 2, 1, 1]].each do |w|
+        assert_raise(ArgumentError.new("#{key} size is wrong")) { Cumo::DFloat[1, 2, 4].cov(key => w) }
+      end
+    end
+  end
+
   def test_cov_product_of_narrow_weights
     data = [[0, 1, 3], [2, 5, 4]]
     weights = {
