@@ -33,6 +33,7 @@ if is_object
   def_id "bit_xor"
   def_id "bit_not"
   def_id "abs"
+  def_id "conj"
   def_id "reciprocal"
   def_id "square"
   def_id "floor"
@@ -423,7 +424,11 @@ if is_complex
   def_alias "imag=", "set_imag"
   def_alias "real=", "set_real"
 else
-  def_alias "conj", "view", desc: (is_object ? nil : "Returns a view of self. A real number is its own complex conjugate.")
+  if is_object
+    unary "conj", desc: "Returns the result of calling conj on each element."
+  else
+    def_alias "conj", "view", desc: "Returns a view of self. A real number is its own complex conjugate."
+  end
   def_alias "im", "view"
 end
 

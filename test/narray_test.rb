@@ -2871,6 +2871,27 @@ class NArrayTest < Test::Unit::TestCase
     end
   end
 
+  test "RObject#conj is the conj of each element" do
+    a = Cumo::RObject[[1 + 2i, 3, 2.5], [Rational(1, 2), Complex(Rational(1, 2), -3), 2**80]]
+    expected = [[1 - 2i, 3, 2.5], [Rational(1, 2), Complex(Rational(1, 2), 3), 2**80]]
+    assert_equal(expected, a.conj.to_a)
+    assert_equal(expected, a.conjugate.to_a)
+    assert_equal(expected.transpose, a.transpose.conj.to_a)
+    assert_equal(expected.map(&:rotate), a[true, [1, 2, 0]].conj.to_a)
+    assert_equal(1 + 2i, a.to_a[0][0])
+    a[1, [2, 1]].inplace.conj
+    assert_equal([[1 + 2i, 3, 2.5], expected[1]], a.to_a)
+
+    element = Object.new
+    element.define_singleton_method(:conj) { [self] }
+    assert_same(element, Cumo::RObject[element].conj.to_a[0][0])
+  end
+
+  test "RObject#conj raises NoMethodError for an element without conj" do
+    assert_raise(NoMethodError) { Cumo::RObject[1i, nil].conj }
+    assert_raise(NoMethodError) { Cumo::RObject["a"].conj }
+  end
+
   test "an RObject array keeps a part of itself as the object it is given" do
     x = Cumo::RObject[1, 2, 3, 4]
     part = x[0..1]
