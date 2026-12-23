@@ -501,6 +501,7 @@ module Cumo
         idx = idx + Int64.new(nidx).seq
       else
         sidx = idx.sort_index
+        idx = Int64.cast(idx).dup # asarray answers the caller's own array
         idx[sidx] += Int64.new(nidx).seq
       end
       if axis
