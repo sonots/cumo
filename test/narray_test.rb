@@ -11258,6 +11258,69 @@ class NArrayTest < Test::Unit::TestCase
     assert_equal(want, a.to_a)
   end
 
+  test "an op with two overlapping inplace operands reads both from before its own writes" do
+    n = 1 << 20
+    [Cumo::Int32, Cumo::DFloat].each do |dtype|
+      a = dtype.new(n).seq
+      want = (a + a.reverse).to_a
+      3.times do |round|
+        b = dtype.new(n).seq
+        b.inplace + b.reverse.inplace
+        assert_equal(want, b.to_a, "#{dtype} round #{round}")
+      end
+    end
+
+    a = (Cumo::Int32.new(n).seq % 3).eq(0)
+    want = (a ^ a.reverse).to_a
+    3.times do |round|
+      b = a.copy
+      b.inplace ^ b.reverse.inplace
+      assert_equal(want, b.to_a, "Bit round #{round}")
+    end
+
+    a = Cumo::RObject[7, 3]
+    assert_equal([10, 10], (a.inplace + a.reverse.inplace).to_a)
+    a = Cumo::RObject[7, 3]
+    assert_equal([[2, 0], [1, 3]], a.inplace.divmod(a.reverse.inplace).map(&:to_a))
+    a = Cumo::RObject[1, 2, 3]
+    assert_equal([3, 5, 4], (a.inplace + a[[1, 2, 0]].inplace).to_a)
+  end
+
+  test "mask selects from the array itself when both carry the inplace flag" do
+    [[true, false], [false, true], [true, true]].each do |flags|
+      bits = Cumo::Bit[1, 0, 1, 1]
+      mask, value = [bits, bits.reverse].zip(flags).map { |x, flag| flag ? x.inplace : x }
+      assert_equal([1, 0, 1], mask.mask(value).to_a, flags.inspect)
+    end
+  end
+
+  test "an operand overlapping the one written is copied whichever carries the first flag" do
+    a = Cumo::RObject[1, 5, 2]
+    assert_equal([1, 2], a[0..1].clip(Cumo::RObject[0].inplace, a[1..2].inplace).to_a)
+    assert_equal([1, 1, 2], a.to_a)
+
+    a = Cumo::Int32.new(1024, 1024).seq
+    want = (a + a[0, true]).to_a
+    3.times do |round|
+      b = Cumo::Int32.new(1024, 1024).seq
+      b[0, true].inplace + b.inplace
+      assert_equal(want, b.to_a, "round #{round}")
+    end
+  end
+
+  test "an inplace op does not copy an operand that has no element of the output" do
+    n = 1 << 16
+    a = Cumo::Int32.new(n).seq
+    Cumo::CUDA::Runtime.cudaDeviceSynchronize
+    GC.start
+    before = Cumo::CUDA::MemoryPool.used_bytes
+    a[0...n / 2].inplace + a[n / 2..-1]
+    assert_equal(before, Cumo::CUDA::MemoryPool.used_bytes)
+    a[0...n / 2].inplace + a[n / 2..-1].inplace
+    assert_equal(before, Cumo::CUDA::MemoryPool.used_bytes)
+    assert_equal([n, n + 3], a[0..1].to_a)
+  end
+
   test "a comparison does not copy an operand it could never write over" do
     a = Cumo::SFloat.new(512, 512).seq
     want = (a > a.transpose).to_a
