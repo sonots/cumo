@@ -522,7 +522,6 @@ cumo_na_reshape_bang(int argc, VALUE *argv, VALUE self)
     cumo_narray_t *na;
     cumo_narray_view_t *na2;
     ssize_t stride;
-    cumo_stridx_t *stridx;
     int i;
     VALUE tmp;
 
@@ -550,28 +549,25 @@ cumo_na_reshape_bang(int argc, VALUE *argv, VALUE self)
     }
 
     CumoGetNArray(self, na);
+    if (na->type == CUMO_NARRAY_VIEW_T && na->ndim < argc) {
+        CumoGetNArrayView(self, na2);
+        REALLOC_N(na2->stridx, cumo_stridx_t, argc);
+    }
+    // The last call that can raise, so the strides are still the old ones if
+    // it does.
+    cumo_na_setup_shape(na, argc, shape);
     if (na->type == CUMO_NARRAY_VIEW_T) {
         CumoGetNArrayView(self, na2);
-        if (na->ndim < argc) {
-            stridx = ZALLOC_N(cumo_stridx_t,argc);
-        } else {
-            stridx = na2->stridx;
-        }
         // A contiguous view holds its elements one after another from its
         // offset, so the step between them is the element size whatever the
         // strides say: a length-1 dimension may carry any stride, including a
         // negative one.
         stride = cumo_na_element_stride(self);
         for (i=argc; i--;) {
-            CUMO_SDX_SET_STRIDE(stridx[i],stride);
+            CUMO_SDX_SET_STRIDE(na2->stridx[i],stride);
             stride *= shape[i];
         }
-        if (stridx != na2->stridx) {
-            xfree(na2->stridx);
-            na2->stridx = stridx;
-        }
     }
-    cumo_na_setup_shape(na, argc, shape);
     RB_ALLOCV_END(tmp);
     return self;
 }

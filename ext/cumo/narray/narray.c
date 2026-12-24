@@ -284,22 +284,21 @@ cumo_na_check_ndim(int ndim)
 void
 cumo_na_alloc_shape(cumo_narray_t *na, int ndim)
 {
+    size_t *shape = &(na->size);
+
     cumo_na_check_ndim(ndim);
 
-    na->ndim = ndim;
-    na->size = 0;
+    // This can run the GC, which marks the elements of an RObject array by the
+    // size it has, so the array is left alone until it returns.
+    if (ndim > 1) {
+        shape = ALLOC_N(size_t, ndim);
+    }
     if (na->shape != NULL && na->shape != &(na->size)) {
         xfree(na->shape);
-        na->shape = NULL;
     }
-    switch(ndim) {
-    case 0:
-    case 1:
-        na->shape = &(na->size);
-        break;
-    default:
-        na->shape = ALLOC_N(size_t, ndim);
-    }
+    na->ndim = ndim;
+    na->size = 0;
+    na->shape = shape;
 }
 
 void
