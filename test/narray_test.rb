@@ -1769,6 +1769,16 @@ class NArrayTest < Test::Unit::TestCase
       assert { dtype.eye(1, 3) == [[1, 0, 0]] }
     end
 
+    test "#{dtype},eye on a view writes the selected elements only" do
+      [[[2], [3, 0]], [[2, 0], [3]], [[1, 2], [0, 3]]].each do |rows, cols|
+        a = dtype.new(2, 2, 3, 4).fill(9)
+        want = a.to_a
+        rows.each_with_index { |r, i| cols.each_with_index { |c, j| want[1][0][r][c] = i == j ? 7 : 0 } }
+        a[[1], [0], rows, cols].eye(7)
+        assert_equal(want, a.to_a, "rows #{rows}, columns #{cols}")
+      end
+    end
+
     test "#{dtype},element-wise" do
       x = dtype[[1, 2, 3], [5, 7, 11]]
       assert { x + x == [[2, 4, 6], [10, 14, 22]] }
@@ -4153,6 +4163,44 @@ class NArrayTest < Test::Unit::TestCase
           assert_equal(want, got, "#{wtype} #{what}")
         end
       end
+    end
+
+    test "a view of one row is repeated over the rows of the other operand" do
+      # the neighbours are what a row stride left on the repeated axis reads
+      one_row = {
+        "row slice" => ->(rows) { rows[1..1, true] },
+        "new axis" => ->(rows) { rows[1, true][:new, true] },
+        "expand_dims" => ->(rows) { rows[1, true].expand_dims(0) },
+        "row index" => ->(rows) { rows[[1], true] },
+        "transpose" => ->(rows) { rows.transpose.dup.transpose[1..1, true] },
+        "reversed" => ->(rows) { rows[true, 2.step(0, -1)].dup[1..1, 2.step(0, -1)] },
+      }
+      xs = [[0, 1, 2], [2, 0, 0], [1, 1, 2]]
+      [Cumo::SFloat, Cumo::DFloat].each do |wtype|
+        weights = wtype[[100, 200, 300], [1, 2, 4], [500, 600, 700], [800, 900, 1000]]
+        items = Cumo::Int32[[2, 2, 2], [0, 2, 1], [1, 1, 1], [0, 0, 0]]
+        one_row.each do |what, take|
+          assert_equal([[1, 2, 4], [6, 0, 1], [0, 3, 4]],
+                       Cumo::Int32.cast(xs).bincount(take.call(weights)).to_a, "#{wtype} weight, #{what}")
+          assert_equal([[100, 300, 200], [1, 4, 2], [500, 700, 600], [800, 1000, 900]],
+                       take.call(items).bincount(weights).to_a, "#{wtype} items, #{what}")
+        end
+
+        plane = wtype[xs.map { |row| row.map { |v| 2**v } }, Array.new(3) { [100, 200, 300] }]
+        assert_equal([[[1, 2, 4], [2, 0, 4], [0, 4, 4]]] * 2,
+                     Cumo::Int32.cast([xs, xs]).bincount(plane[0..0, false]).to_a, "#{wtype} leading axis of three")
+      end
+    end
+
+    test "a last axis of one element taken by an index" do
+      items = Cumo::Int32[[0, 1, 2], [2, 0, 0], [1, 1, 2]]
+      weights = Cumo::DFloat[[1, 2, 4], [8, 16, 32], [64, 128, 256]]
+      assert_equal([[0, 0, 1], [1, 0, 0], [0, 0, 1]], items[true, [2]].bincount.to_a)
+      assert_equal([[0, 0, 4], [32, 0, 0], [0, 0, 256]], items[true, [2]].bincount(weights[true, [2]]).to_a)
+      assert_equal([[0, 0, 256], [0, 0, 4]], items[[2, 0], [2]].bincount(weights[[2, 0], [2]]).to_a)
+      # with the leading axis repeated as well
+      assert_equal([[0, 0, 32], [32, 0, 0], [0, 0, 32]], items[true, [2]].bincount(weights[[1], [2]]).to_a)
+      assert_equal([[0, 0, 4], [0, 0, 32], [0, 0, 256]], items[[2], [2]].bincount(weights[true, [2]]).to_a)
     end
 
     test "an array large enough that the filling kernel is still running" do
