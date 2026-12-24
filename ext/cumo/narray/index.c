@@ -845,29 +845,33 @@ cumo_na_index_at_nadata(cumo_narray_data_t *na1, cumo_narray_view_t *na2,
     size_t size = na2->base.size;
     ssize_t stride1;
     ssize_t *strides_na1;
-    size_t  *index;
+    size_t  *index, *last_idx;
     ssize_t beg, step;
 
     strides_na1 = ALLOCA_N(ssize_t, na1->base.ndim);
     cumo_na_get_strides_nadata(na1, strides_na1, elmsz);
 
-    if (q[ndim-1].idx != NULL) {
-        index = q[ndim-1].idx;
+    last_idx = q[ndim-1].idx;
+    if (last_idx != NULL) {
+        index = last_idx;
     } else {
         //index = ALLOC_N(size_t, size);
         index = (size_t*)cumo_cuda_runtime_malloc(sizeof(size_t)*size);
     }
     cumo_na_index_own(na2,0,index,size);
+    // The view frees it from here on. A launch below may raise, and
+    // cumo_na_aref_md_ensure would free it as well.
+    q[ndim-1].idx = NULL;
 
     for (i=ndim-1; i>=0; i--) {
+        size_t *idx = (i==ndim-1) ? last_idx : q[i].idx;
         stride1 = strides_na1[q[i].orig_dim];
 
-        if (q[i].idx != NULL) {
+        if (idx != NULL) {
             if (i==ndim-1) {
                 cumo_na_index_aref_nadata_index_stride_kernel_launch(index, stride1, size);
-                q[i].idx = NULL;
             } else {
-                cumo_na_index_at_nadata_index_stride_add_kernel_launch(index, q[i].idx, stride1, size);
+                cumo_na_index_at_nadata_index_stride_add_kernel_launch(index, idx, stride1, size);
             }
         } else {
             beg  = q[i].beg;
@@ -891,31 +895,35 @@ cumo_na_index_at_naview(cumo_narray_view_t *na1, cumo_narray_view_t *na2,
                      cumo_na_index_arg_t *q, ssize_t elmsz, int ndim, int keep_dim)
 {
     int i;
-    size_t  *index;
+    size_t  *index, *last_idx;
     size_t size = na2->base.size;
 
-    if (q[ndim-1].idx != NULL) {
-        index = q[ndim-1].idx;
+    last_idx = q[ndim-1].idx;
+    if (last_idx != NULL) {
+        index = last_idx;
     } else {
         //index = ALLOC_N(size_t, size);
         index = (size_t*)cumo_cuda_runtime_malloc(sizeof(size_t)*size);
     }
     cumo_na_index_own(na2,0,index,size);
+    // The view frees it from here on. A launch below may raise, and
+    // cumo_na_aref_md_ensure would free it as well.
+    q[ndim-1].idx = NULL;
 
     for (i=ndim-1; i>=0; i--) {
+        size_t *idx = (i==ndim-1) ? last_idx : q[i].idx;
         cumo_stridx_t sdx1 = na1->stridx[q[i].orig_dim];
 
-        if (q[i].idx != NULL && CUMO_SDX_IS_INDEX(sdx1)) {
+        if (idx != NULL && CUMO_SDX_IS_INDEX(sdx1)) {
             // index <- index
             size_t *index1 = CUMO_SDX_GET_INDEX(sdx1);
             if (i==ndim-1) {
                 cumo_na_index_aref_naview_index_index_kernel_launch(index, index1, size);
-                q[i].idx = NULL;
             } else {
-                cumo_na_index_at_naview_index_index_index_add_kernel_launch(index, index1, q[i].idx, size);
+                cumo_na_index_at_naview_index_index_index_add_kernel_launch(index, index1, idx, size);
             }
         }
-        else if (q[i].idx == NULL && CUMO_SDX_IS_INDEX(sdx1)) {
+        else if (idx == NULL && CUMO_SDX_IS_INDEX(sdx1)) {
             // step <- index
             size_t beg  = q[i].beg;
             ssize_t step = q[i].step;
@@ -926,7 +934,7 @@ cumo_na_index_at_naview(cumo_narray_view_t *na1, cumo_narray_view_t *na2,
                 cumo_na_index_at_naview_index_index_beg_step_add_kernel_launch(index, index1, beg, step, size);
             }
         }
-        else if (q[i].idx != NULL && CUMO_SDX_IS_STRIDE(sdx1)) {
+        else if (idx != NULL && CUMO_SDX_IS_STRIDE(sdx1)) {
             // index <- step
             ssize_t stride1 = CUMO_SDX_GET_STRIDE(sdx1);
             if (stride1<0) {
@@ -938,23 +946,21 @@ cumo_na_index_at_naview(cumo_narray_view_t *na1, cumo_narray_view_t *na2,
                 }
                 na2->offset -= last * stride1;
                 if (i==ndim-1) {
-                    // index aliases q[ndim-1].idx, so the accumulator still
-                    // holds the subscript here and is the right thing to read
+                    // index is idx here, so the accumulator still holds the
+                    // subscript and is the right thing to read
                     cumo_na_index_aref_naview_index_stride_last_kernel_launch(index, stride1, last, size);
-                    q[i].idx = NULL;
                 } else {
-                    cumo_na_index_at_naview_index_stride_last_add_kernel_launch(index, q[i].idx, stride1, last, size);
+                    cumo_na_index_at_naview_index_stride_last_add_kernel_launch(index, idx, stride1, last, size);
                 }
             } else {
                 if (i==ndim-1) {
                     cumo_na_index_aref_nadata_index_stride_kernel_launch(index, stride1, size);
-                    q[i].idx = NULL;
                 } else {
-                    cumo_na_index_at_nadata_index_stride_add_kernel_launch(index, q[i].idx, stride1, size);
+                    cumo_na_index_at_nadata_index_stride_add_kernel_launch(index, idx, stride1, size);
                 }
             }
         }
-        else if (q[i].idx == NULL && CUMO_SDX_IS_STRIDE(sdx1)) {
+        else if (idx == NULL && CUMO_SDX_IS_STRIDE(sdx1)) {
             // step <- step
             size_t beg  = q[i].beg;
             ssize_t step = q[i].step;
