@@ -18,19 +18,21 @@ Install CUDA and set your environment variables as follows:
 
 ```bash
 export CUDA_PATH="/usr/local/cuda"
-export CPATH="$CUDA_PATH/include:$CPATH"
-export LD_LIBRARY_PATH="$CUDA_PATH/lib64:$CUDA_PATH/lib:$LD_LIBRARY_PATH"
+export CPATH="$CUDA_PATH/include${CPATH:+:$CPATH}"
+export LD_LIBRARY_PATH="$CUDA_PATH/lib64:$CUDA_PATH/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export PATH="$CUDA_PATH/bin:$PATH"
-export LIBRARY_PATH="$CUDA_PATH/lib64:$CUDA_PATH/lib:$LIBRARY_PATH"
+export LIBRARY_PATH="$CUDA_PATH/lib64:$CUDA_PATH/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
 ```
+
+`${CPATH:+:$CPATH}` appends `:` and the old value only if `CPATH` is not empty. A trailing `:` would add the current directory to the search path.
 
 To use cuDNN features, install cuDNN and set your environment variables as follows:
 
 ```
 export CUDNN_ROOT_DIR=/path/to/cudnn
-export CPATH=$CUDNN_ROOT_DIR/include:$CPATH
-export LD_LIBRARY_PATH=$CUDNN_ROOT_DIR/lib64:$LD_LIBRARY_PATH
-export LIBRARY_PATH=$CUDNN_ROOT_DIR/lib64:$LIBRARY_PATH
+export CPATH="$CUDNN_ROOT_DIR/include${CPATH:+:$CPATH}"
+export LD_LIBRARY_PATH="$CUDNN_ROOT_DIR/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export LIBRARY_PATH="$CUDNN_ROOT_DIR/lib64${LIBRARY_PATH:+:$LIBRARY_PATH}"
 ```
 
 FYI: I use [cudnnenv](https://github.com/unnonouno/cudnnenv) to install cudnn under my home directory like `export CUDNN_ROOT_DIR=/home/sonots/.cudnn/active/cuda`.
