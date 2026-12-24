@@ -187,5 +187,14 @@ module Cumo::CUDA
       # the pool must be left usable
       assert { Cumo::DFloat.new(1024).seq.sum == 1024 * 1023 / 2 }
     end
+
+    def test_an_operation_after_a_failing_allocation
+      a = Cumo::DFloat[1, 2, 3]
+      [[:enable, OutOfMemoryError], [:disable, RuntimeError]].each do |pool, error|
+        MemoryPool.public_send(pool)
+        assert_raise(error) { Cumo::DFloat.new(2**60).allocate }
+        assert_equal([2, 3, 4], (a + 1).to_a)
+      end
+    end
   end
 end
