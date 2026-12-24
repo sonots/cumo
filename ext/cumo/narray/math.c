@@ -56,14 +56,24 @@ static VALUE cumo_na_math_cast2(VALUE type1, VALUE type2)
 
 VALUE cumo_na_ary_composition_dtype(VALUE);
 
+static VALUE cumo_na_math_dtype(VALUE arg)
+{
+    VALUE type = cumo_na_ary_composition_dtype(arg);
+
+    if (NIL_P(type)) {
+        rb_raise(rb_eTypeError,"no type of NArray fits an Array of nils");
+    }
+    return type;
+}
+
 static VALUE cumo_na_mathcast(int argc, VALUE *argv)
 {
     VALUE type, type2;
     int i;
 
-    type = cumo_na_ary_composition_dtype(argv[0]);
+    type = cumo_na_math_dtype(argv[0]);
     for (i=1; i<argc; i++) {
-        type2 = cumo_na_ary_composition_dtype(argv[i]);
+        type2 = cumo_na_math_dtype(argv[i]);
         type = cumo_na_math_cast2(type, type2);
         if (NIL_P(type)) {
             rb_raise(rb_eTypeError,"includes unknown DataType for upcast");

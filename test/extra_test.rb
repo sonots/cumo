@@ -1601,6 +1601,27 @@ class NArrayExtraTest < CumoTestBase
     assert_equal(Cumo::Int32[1, 2, 3], a)
   end
 
+  def test_no_type_for_an_array_of_nils
+    [[nil], [nil, nil], [[nil], [nil]], Set[nil]].each do |nils|
+      assert_raise(TypeError) { Cumo::NArray.cast(nils) }
+      assert_raise(TypeError) { Cumo::NArray.asarray(nils) }
+    end
+    assert_raise(TypeError) { Cumo::NArray.parse('nil nil') }
+    %i[concatenate hstack vstack dstack column_stack].each do |name|
+      assert_raise(TypeError) { Cumo::NArray.send(name, [[nil], [nil]]) }
+    end
+    assert_raise(TypeError) { Cumo::DFloat[1, 2].searchsorted([nil]) }
+    assert_raise(TypeError) { Cumo::DFloat[1, 2].searchsorted(1.0, sorter: [nil, nil]) }
+    assert_raise(Cumo::NArray::CastError) { Cumo::NArray[nil] }
+
+    # a class that is named, or an element that has one, settles the type
+    assert_nil(Cumo::NArray.array_type([nil]))
+    assert_equal([1], Cumo::DFloat.cast([nil]).isnan.to_a)
+    assert_equal([1, 0], Cumo::NArray.cast([nil, 1.5]).isnan.to_a)
+    assert_equal([1, 0], Cumo::NArray.concatenate([[nil], [1.5]]).isnan.to_a)
+    assert_equal([nil], Cumo::RObject.cast([nil]).to_a)
+  end
+
   def test_triu_indices
     TYPES.each do |dtype|
       a = dtype.new(3, 3).seq + 1

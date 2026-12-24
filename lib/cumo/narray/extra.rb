@@ -157,16 +157,21 @@ module Cumo
       when NArray
         a
       when Array,Numeric
-        NArray.array_type(a).cast(a)
+        type_to_cast(a).cast(a)
       else
         if a.respond_to?(:to_a)
           a = a.to_a
-          NArray.array_type(a).cast(a)
+          type_to_cast(a).cast(a)
         else
           raise TypeError,"invalid type for NArray"
         end
       end
     end
+
+    def self.type_to_cast(a)
+      NArray.array_type(a) || raise(TypeError, "no type of NArray fits an Array of nils")
+    end
+    private_class_method :type_to_cast
 
     # Converts a to an NArray. An NArray is returned as it is, except that a
     # 0-dimensional one becomes a 1-dimensional view. A number or a Range
@@ -559,7 +564,7 @@ module Cumo
     #   #  [3, 4, 6]]
 
     def concatenate(arrays, axis:0)
-      klass = (self == NArray) ? NArray.array_type(arrays) : self
+      klass = (self == NArray) ? type_to_cast(arrays) : self
       nd = 0
       arrays = arrays.map do |a|
         case a
@@ -660,7 +665,7 @@ module Cumo
     #   #  [3, 4]]
 
     def hstack(arrays)
-      klass = (self == NArray) ? NArray.array_type(arrays) : self
+      klass = (self == NArray) ? type_to_cast(arrays) : self
       nd = 0
       arys = arrays.map do |a|
         a = klass.cast(a)
