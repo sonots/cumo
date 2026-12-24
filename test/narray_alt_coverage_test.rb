@@ -765,6 +765,18 @@ class NArrayAltCoverageTest < CumoTestBase
     assert_equal([1, [], 0, [:sym]], Cumo::RObject.cast(:sym).view.marshal_dump)
   end
 
+  def test_reshape_bang_of_a_view_with_fewer_as_many_and_more_dimensions
+    [[24], [6, 4], [2, 3, 4]].each do |shape|
+      a = Cumo::Int32.new(3, 4, 6).seq
+      view = a[1, true, true]
+      assert_same(view, view.reshape!(*shape))
+      assert_equal(shape, view.shape)
+      assert_equal((24...48).to_a, view.to_a.flatten)
+      view.store(0)
+      assert_equal([*0...24, *[0] * 24, *48...72], a.to_a.flatten)
+    end
+  end
+
   def test_reshape_bang_on_a_zero_dimensional_view
     a = Cumo::DFloat.cast(3.5)
 

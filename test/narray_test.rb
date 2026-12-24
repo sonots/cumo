@@ -8520,6 +8520,26 @@ class NArrayTest < Test::Unit::TestCase
     assert_equal("[true, true]", run_child(script))
   end
 
+  test "reshape! of an RObject keeps the elements through the GC" do
+    script = <<~RUBY
+      require "cumo/narray"
+      strings = ->(tag) { Array.new(16) { |i| "\#{tag}-\#{i}-" + "x" * 40 } }
+      changes = {
+        "reshape!" => ->(a) { a.reshape!(2, 2, 4) },
+        "tril!" => ->(a) { a.tril!(3) },
+        "triu!" => ->(a) { a.triu!(-3) },
+      }
+      arrays = changes.keys.map { |tag| Cumo::RObject.cast(strings[tag]).reshape!(4, 4) }
+      GC.stress = true
+      changes.each_value.with_index { |change, i| change[arrays[i]] }
+      GC.stress = false
+      strings["other"]
+      GC.start
+      print changes.keys.zip(arrays).reject { |tag, a| a.to_a.flatten == strings[tag] }.map(&:first).inspect
+    RUBY
+    assert_equal("[]", run_child(script))
+  end
+
   test "an RObject loop over an index view keeps the elements that Ruby takes out of the array" do
     script = <<~RUBY
       require "cumo/narray"
