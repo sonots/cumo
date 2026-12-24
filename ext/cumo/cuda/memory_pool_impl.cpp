@@ -9,6 +9,9 @@ namespace internal {
 
 void CheckStatus(cudaError_t status) {
     if (status != 0) {
+        // As in cumo_cuda_runtime_check_status. It matters here even when
+        // nothing is raised, since the pool tries again after a failure.
+        cudaGetLastError();
         throw CUDARuntimeError(status);
     }
 }

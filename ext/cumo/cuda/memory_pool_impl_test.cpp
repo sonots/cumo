@@ -935,6 +935,26 @@ private:
 };
 
 // Resets the CUDA device, so it has to run after every other test.
+class TestMemoryAllocation {
+public:
+    void Run() {
+        TestFailureLeavesNoLastError();
+    }
+
+    // The pool goes on after a failure, and a kernel launch would take what is
+    // left in the last error for its own.
+    void TestFailureLeavesNoLastError() {
+        cudaError_t status = cudaSuccess;
+        try {
+            Memory mem(static_cast<size_t>(1) << 60);
+        } catch (const CUDARuntimeError& e) {
+            status = e.status();
+        }
+        assert(status == cudaErrorMemoryAllocation);
+        assert(cudaPeekAtLastError() == cudaSuccess);
+    }
+};
+
 class TestMemoryDestructor {
 public:
     void Run() {
@@ -965,6 +985,7 @@ int main() {
     cumo::internal::TestSingleDeviceMemoryPool{}.Run();
     cumo::internal::TestMemoryPool{}.Run();
     cumo::internal::TestConcurrency{}.Run();
+    cumo::internal::TestMemoryAllocation{}.Run();
     cumo::internal::TestMemoryDestructor{}.Run();
     return 0;
 }
