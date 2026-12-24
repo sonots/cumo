@@ -170,6 +170,8 @@ Float(a.sum)          #=> 7.0 in either mode
 They are methods on an NArray, so chaining one onto a result that `compatible_mode` has already turned into a Ruby object, as in `a.sum.extract_cpu`, raises `NoMethodError` while the mode is on.
 `Kernel#Float` and `Kernel#Integer` read either representation, and read Numo's too, so they are what code that runs against both libraries wants.
 
+`dot` raises `ShapeError` when the two axes it sums over differ in length. Numo stretches an axis of length 1 there, so `Numo::Int32[1, 2, 3].dot(Numo::Int32[2])` is 12. Cumo treats a number as an array of length 1, so `Cumo::Int32[1, 2, 3].dot(2)` raises `ShapeError` too. `mulsum` stretches the axis in both libraries.
+
 #### A Length-One Axis Does Not Break Contiguity
 
 `contiguous?` answers true for some views Numo calls false.

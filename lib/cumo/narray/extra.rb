@@ -1438,10 +1438,12 @@ module Cumo
     private_constant :GEMM_TYPES
 
     # Returns the dot product of self and b. Two 1-dimensional arrays give their inner product. Otherwise it sums over the last axis of self and the second-to-last axis of b, or the only axis of a 1-dimensional b, as matrix multiplication does. Leading axes that stack matrices broadcast against each other. A complex array is not conjugated.
-    # @param b [Cumo::NArray]
+    # @param b [Cumo::NArray, Array, Numeric] a number counts as an array of length 1
     # @return [Cumo::NArray, Numeric]  return dot product, a Ruby number under
     #   compatible mode where the result is 0-dimensional and not a product of
     #   two 0-dimensional arrays
+    # @raise [Cumo::NArray::ShapeError] if the two axes it sums over differ in
+    #   length, even where one of them has length 1
 
     def dot(b)
       t = self.class::UPCAST[b.class]
@@ -1460,6 +1462,7 @@ module Cumo
       if GEMM_TYPES.include?(t)
         a = t.cast(self)
         b = t.asarray(t.cast(b))
+        check_dot_lengths(a, b)
         case a.ndim
         when 1
           case b.ndim
@@ -1479,6 +1482,7 @@ module Cumo
         end
       else
         b = self.class.asarray(b)
+        check_dot_lengths(self, b)
         case b.ndim
         when 1
           mulsum(b, axis:-1)
@@ -1505,6 +1509,16 @@ module Cumo
         end
       end
     end
+
+    # mulsum would stretch an axis of length 1 to the length of the other.
+    def check_dot_lengths(a, b)
+      i = [a.ndim - 1, 0].max
+      j = [b.ndim - 2, 0].max
+      m = a.shape[i] || 1
+      n = b.shape[j] || 1
+      raise ShapeError, "shape1[#{i}](=#{m}) != shape2[#{j}](=#{n})" if m != n
+    end
+    private :check_dot_lengths
 
     # Inner product of two arrays.
     # Same as `mulsum(b, axis: axis)`, which accumulates in the dtype of the

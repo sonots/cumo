@@ -929,6 +929,58 @@ class NArrayExtraTest < CumoTestBase
     assert_equal(Cumo::DFloat[[10, 14], [14, 20]], b)
   end
 
+  def test_dot_does_not_stretch_a_length_of_one
+    [*TYPES, Cumo::RObject].each do |dtype|
+      [
+        [[3], [1]],
+        [[1], [3]],
+        [[2, 3], [1]],
+        [[2, 1], [3]],
+        [[3], [1, 2]],
+        [[1], [3, 2]],
+        [[2, 3], [1, 2]],
+        [[2, 1], [3, 2]],
+        [[3, 2, 3], [3, 1, 2]],
+        [[2, 2, 1], [2, 3, 2]],
+        [[], [3]],
+        [[], [3, 2]],
+        [[0], [1]],
+        [[2, 1], [0, 2]]
+      ].each do |shapes|
+        a, b = shapes.map { |shape| dtype.ones(*shape) }
+        assert_raise(Cumo::NArray::ShapeError, "#{dtype} #{shapes}") { a.dot(b) }
+      end
+      assert_raise(Cumo::NArray::ShapeError, dtype.name) { dtype.ones(3).dot(1) }
+      assert_raise(Cumo::NArray::ShapeError, dtype.name) { dtype.ones(3).dot(dtype.cast(1)) }
+      assert_raise(Cumo::NArray::ShapeError, dtype.name) { dtype.ones(3).dot([1]) }
+      assert_raise(Cumo::NArray::ShapeError, dtype.name) { dtype.ones(3).dot(Cumo::DFloat.ones(1)) }
+      assert_equal(2, dtype.ones(1).dot(2), dtype.name)
+      assert_equal(3, dtype.ones(3).inner(dtype.ones(1)), dtype.name)
+
+      # the axes that stack matrices still broadcast
+      assert_equal([4, 2, 2], dtype.ones(1, 2, 3).dot(dtype.ones(4, 3, 2)).shape, dtype.name)
+      assert_equal([2, 2], dtype.ones(2, 1).dot(dtype.ones(1, 2)).shape, dtype.name)
+    end
+  end
+
+  def test_dot_of_robject_with_an_object_that_is_not_a_number
+    b = Object.new
+    def b.coerce(other) = [other, 3]
+    assert_equal([6], Cumo::RObject[2].dot(b).to_a)
+    e = assert_raise(Cumo::NArray::ShapeError) { Cumo::RObject[2, 4].dot(b) }
+    assert_equal("shape1[0](=2) != shape2[0](=1)", e.message)
+  end
+
+  def test_dot_checks_the_shape_it_computes_with
+    a = Cumo::Int32[1, 2, 3]
+    b = Cumo::DFloat.cast(1)
+    b.define_singleton_method(:[]) do |*args|
+      a.reshape!(3, 1)
+      super(*args)
+    end
+    assert_raise(Cumo::NArray::ShapeError) { a.dot(b) }
+  end
+
   def test_dot_of_zero_dimensions_with_inplace_flag
     [[true, false], [false, true]].each do |flags|
       a, b = [2, 3].zip(flags).map { |v, flag| flag ? Cumo::DFloat.cast(v).inplace! : Cumo::DFloat.cast(v) }
