@@ -1377,7 +1377,9 @@ cumo_ndfunc_set_bufcp(cumo_ndfunc_t *nf, cumo_na_md_loop_t *lp)
                 buf_shape[i] = n;
                 sz *= n;
             }
-            LBUFCP(lp,j) = ALLOC(cumo_na_buffer_copy_t);
+            // ndloop_release frees what this holds even if the allocation of
+            // buf_ptr below raises.
+            LBUFCP(lp,j) = ZALLOC(cumo_na_buffer_copy_t);
             LBUFCP(lp,j)->buf_on_device = cumo_cuda_runtime_is_device_memory(LARG(lp,j).ptr);
             LBUFCP(lp,j)->buf_is_robject = RTEST(rb_obj_is_kind_of(LARG(lp,j).value, cumo_cRObject));
             if (LBUFCP(lp,j)->buf_on_device) {

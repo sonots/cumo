@@ -3789,6 +3789,39 @@ class NArrayTest < Test::Unit::TestCase
     end
   end
 
+  test "at frees its index array once when a launch raises" do
+    require "fiddle"
+    so = $LOADED_FEATURES.grep(%r{/cumo\.so\z}).first
+    set_device = Fiddle::Function.new(Fiddle.dlopen(so)["cudaSetDevice"], [Fiddle::TYPE_INT], Fiddle::TYPE_INT)
+    a = Cumo::DFloat.new(3, 3).seq
+
+    [a, a.transpose, a.reverse, a[[0, 1, 2], [0, 1, 2]]].each do |x|
+      8.times do
+        # The next launch reports the error this call leaves behind.
+        set_device.call(9999)
+        assert_raise(Cumo::CUDA::RuntimeError) { x.at([0, 1], [1, 2]) }
+      end
+    end
+    live = Array.new(40) { |i| Cumo::Int64.new(2).fill(i) }
+    GC.start
+    Array.new(40) { |i| Cumo::Int64.new(2).fill(1000 + i) }
+    assert_equal(Array.new(40) { |i| [i, i] }, live.map(&:to_a))
+  end
+
+  test "an operation works after the buffer of a loop could not be allocated" do
+    small = Cumo::DFloat.ones(4, 4, 4, 4)
+    ids = [0, 1, 2, 3]
+    zeros = [0] * 4096
+    # 2**48 elements, which take no memory until a loop needs a buffer
+    big = Cumo::DFloat.ones(1, 1, 1, 1)[zeros, zeros, zeros, zeros]
+
+    30.times { small[ids, ids, ids, ids].inplace + 1 }
+    10.times do
+      assert_raise(Cumo::CUDA::OutOfMemoryError, Cumo::CUDA::RuntimeError) { big.inplace + 1 }
+      assert_equal([3, 4], (Cumo::DFloat[1, 2] + 2).to_a)
+    end
+  end
+
   test "a negative NArray index counts from the end" do
     a = Cumo::DFloat.new(4).seq
     v = Cumo::DFloat.new(8).seq[0..3]
