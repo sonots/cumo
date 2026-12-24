@@ -730,7 +730,7 @@ ndloop_set_stepidx(cumo_na_md_loop_t *lp, int j, VALUE vna, int *dim_map, int rw
         break;
     case CUMO_NARRAY_VIEW_T:
         LITER(lp,0,j).pos = CUMO_NA_VIEW_OFFSET(na);
-        for (k=0; k<na->ndim; k++) {
+        for (k=na->ndim; k--;) {
             n = na->shape[k];
             sdx = CUMO_NA_VIEW_STRIDX(na)[k];
             if (n > 1 || nd > 0) {
