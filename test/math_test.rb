@@ -12,6 +12,16 @@ class NArrayMathTest < CumoTestBase
     Cumo::DComplex,
   ]
 
+  def test_an_array_of_nils_raises
+    [[nil], [nil, nil], [[nil], [nil]]].each do |nils|
+      assert_raise(TypeError) { Cumo::NMath.sqrt(nils) }
+      assert_raise(TypeError) { Cumo::NMath.atan2(nils, [1.0]) }
+      assert_raise(TypeError) { Cumo::NMath.atan2([1.0], nils) }
+      assert_raise(TypeError) { Cumo::NMath.atan2(nils, nils) }
+    end
+    assert_equal([1, 0], Cumo::NMath.sqrt([nil, 4.0]).isnan.to_a)
+  end
+
   def test_sqrt
     # NArray
     FLOAT_TYPES.each do |dtype|
