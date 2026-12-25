@@ -303,6 +303,48 @@ class NArrayExtraTest < CumoTestBase
     assert_equal([[8, 9]] * 2, [-1, [0, -1]].map { |idx| Cumo::Int32[].insert(idx, [8, 9]).to_a })
   end
 
+  def test_insert_of_an_object_that_is_not_a_number
+    a = Cumo::RObject[[1, 2], [3, 4]]
+    assert_equal([[1, 2], ["x", "x"], [3, 4]], a.insert(1, "x", axis: 0).to_a)
+    assert_equal([[1, "x", 2], [3, "x", 4]], a.insert(1, "x", axis: 1).to_a)
+    assert_equal([1, "x", 2, 3, 4], a.insert(1, "x").to_a)
+    assert_equal([1, "x", 2], Cumo::RObject[1, 2].insert(1, "x", axis: 0).to_a)
+  end
+
+  def test_insert_with_an_axis_into_one_dimension
+    a = Cumo::Int32[1, 2]
+    [0, -1].each do |axis|
+      assert_equal([1, 9, 2], a.insert(1, 9, axis: axis).to_a, axis)
+      assert_equal([1, 8, 9, 2], a.insert(1, [8, 9], axis: axis).to_a, axis)
+      assert_equal([1, 2, 9], a.insert(-1, 9, axis: axis).to_a, axis)
+    end
+  end
+
+  def test_insert_with_an_axis_into_three_dimensions
+    a = Cumo::Int32.new(2, 2, 2).seq
+    assert_equal([[[0, 1], [2, 3]], [[9, 9], [9, 9]], [[4, 5], [6, 7]]], a.insert(1, 9, axis: 0).to_a)
+    assert_equal([[[0, 1], [2, 3]], [[8, 9], [8, 9]], [[4, 5], [6, 7]]], a.insert(1, [8, 9], axis: 0).to_a)
+    assert_equal([[[0, 1], [9, 9], [2, 3]], [[4, 5], [9, 9], [6, 7]]], a.insert(1, 9, axis: 1).to_a)
+    assert_equal([[[0, 9, 1], [2, 9, 3]], [[4, 9, 5], [6, 9, 7]]], a.insert(1, 9, axis: -1).to_a)
+
+    v = Cumo::Int32[[6, 7], [8, 9]]
+    assert_equal([[[0, 1], [6, 7], [2, 3]], [[4, 5], [8, 9], [6, 7]]], a.insert(1, v, axis: -2).to_a)
+    v = Cumo::Int32.new(2, 2, 2).seq(10)
+    assert_equal(a.insert([1], v, axis: 1), a.insert(1, v, axis: 1))
+  end
+
+  def test_insert_of_an_empty_array_with_an_axis
+    a = Cumo::Int32[[1], [2]]
+    empty = Cumo::Int32.new(1, 0)
+    [1, [1]].each do |i|
+      assert_raise(Cumo::NArray::ShapeError) { a.insert(i, [], axis: 0) }
+      assert_raise(Cumo::NArray::ShapeError) { a.insert(i, empty, axis: 0) }
+      assert_raise(Cumo::NArray::ShapeError) { a[true, :new, true].insert(i, [], axis: 0) }
+      assert_equal([1, 2], a.flatten.insert(i, [], axis: 0).to_a)
+      assert_equal([3, 0], Cumo::Int32.new(2, 0).insert(i, [], axis: 0).shape)
+    end
+  end
+
   def test_insert_of_no_values
     a = Cumo::Int32[10, 20, 30]
     [-5, -1, 0, 3, [], [-5]].each { |idx| assert_equal([10, 20, 30], a.insert(idx, []).to_a, idx) }
@@ -963,10 +1005,31 @@ class NArrayExtraTest < CumoTestBase
     end
   end
 
+  def test_dot_treats_a_zero_dimensional_receiver_as_a_length_of_one
+    [*TYPES, Cumo::RObject].each do |dtype|
+      a = dtype.cast(2)
+      [3, [3], dtype[3], dtype.cast(3)].each { |b| assert_equal(6, a.dot(b), -> { "#{dtype} #{b.inspect}" }) }
+      [[[3, 4]], dtype[[3, 4]]].each { |b| assert_equal([6, 8], a.dot(b).to_a, -> { "#{dtype} #{b.inspect}" }) }
+      assert_raise(Cumo::NArray::ShapeError, dtype.name) { a.dot([3, 4]) }
+    end
+    assert_equal(6.5, Float(Cumo::Int32.cast(2).dot(3.25)))
+
+    a = Cumo::DFloat.cast(2).inplace!
+    assert_equal(6, a.dot(3))
+    assert_equal([2, true], [Float(a), a.inplace?])
+  end
+
   def test_dot_of_robject_with_an_object_that_is_not_a_number
     b = Object.new
     def b.coerce(other) = [other, 3]
-    assert_equal([6], Cumo::RObject[2].dot(b).to_a)
+    [Cumo::RObject[2], Cumo::RObject.cast(2)].each { |a| assert_equal(6, a.dot(b)) }
+    assert_equal([6, 12], Cumo::RObject[[2], [4]].dot(b).to_a)
+
+    left = Object.new
+    def left.*(_other) = 1
+    right = Object.new
+    def right.*(_other) = 2
+    [[[right]], Cumo::RObject[[right]]].each { |m| assert_equal([1], Cumo::RObject.cast(left).dot(m).to_a) }
     e = assert_raise(Cumo::NArray::ShapeError) { Cumo::RObject[2, 4].dot(b) }
     assert_equal("shape1[0](=2) != shape2[0](=1)", e.message)
   end
@@ -1461,12 +1524,12 @@ class NArrayExtraTest < CumoTestBase
 
       a = dtype.asarray(1..3)
       assert_equal(dtype[1, 2, 3], a)
-
-      next unless [Cumo::RObject].include?(dtype)
-
-      a = dtype.asarray('a')
-      assert_equal(dtype.cast('a'), a)
     end
+  end
+
+  def test_asarray_of_an_object_that_is_not_a_number
+    a = Cumo::RObject.asarray("a")
+    assert_equal([[1], ["a"]], [a.shape, a.to_a])
   end
 
   def test_parse

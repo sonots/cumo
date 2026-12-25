@@ -176,7 +176,8 @@ module Cumo
     # Converts a to an NArray. An NArray is returned as it is, except that a
     # 0-dimensional one becomes a 1-dimensional view. A number or a Range
     # becomes the 1-dimensional array that self[a] makes. The Range needs
-    # finite ends that convert to Float. Anything else is cast.
+    # finite ends that convert to Float. Anything else is cast, and a
+    # 0-dimensional result becomes 1-dimensional as well.
     def self.asarray(a)
       case a
       when NArray
@@ -184,7 +185,7 @@ module Cumo
       when Numeric, Range
         self[a]
       else
-        cast(a)
+        asarray(cast(a))
       end
     end
 
@@ -495,11 +496,8 @@ module Cumo
         values = self.class.asarray(values)
         nd = values.ndim
         midx = [:new] * (ndim - nd) + [true] * nd
-        case indice
-        when Numeric
-          midx[-nd - 1] = true
-          midx[axis] = :new
-        end
+        # values has no axis for a single position, so a spare :new goes there.
+        midx.insert(axis, midx.shift) if indice.is_a?(Numeric)
         values = values[*midx]
       else
         values = self.class.asarray(values).flatten
@@ -520,6 +518,8 @@ module Cumo
         new_shape = shape
         new_shape[axis] += nidx
         a = self.class.zeros(new_shape)
+        # The store below leaves the zeros where it stretches length 0 over 1.
+        raise ShapeError, "cannot insert an empty array" if values.empty? && a.size > size
         mdidx = [true] * ndim
         mdidx[axis] = bit.where
         a[*mdidx] = self
@@ -1437,8 +1437,8 @@ module Cumo
     GEMM_TYPES = [BFloat, HFloat, SFloat, DFloat, SComplex, DComplex].freeze
     private_constant :GEMM_TYPES
 
-    # Returns the dot product of self and b. Two 1-dimensional arrays give their inner product. Otherwise it sums over the last axis of self and the second-to-last axis of b, or the only axis of a 1-dimensional b, as matrix multiplication does. Leading axes that stack matrices broadcast against each other. A complex array is not conjugated.
-    # @param b [Cumo::NArray, Array, Numeric] a number counts as an array of length 1
+    # Returns the dot product of self and b. Two 1-dimensional arrays give their inner product. Otherwise it sums over the last axis of self and the second-to-last axis of b, or the only axis of a 1-dimensional b, as matrix multiplication does. Leading axes that stack matrices broadcast against each other. Two 0-dimensional arrays are multiplied. Otherwise a number or a 0-dimensional array counts as an array of length 1. A complex array is not conjugated.
+    # @param b [Cumo::NArray, Array, Numeric]
     # @return [Cumo::NArray, Numeric]  return dot product, a Ruby number under
     #   compatible mode where the result is 0-dimensional and not a product of
     #   two 0-dimensional arrays
@@ -1451,7 +1451,7 @@ module Cumo
       # declared on one side only. cumo_na_upcast reads both tables; do the same
       # here, or the pair silently takes the slow route.
       t ||= b.class::UPCAST[self.class] if b.is_a?(NArray)
-      if self.ndim == 0 and b.ndim == 0
+      if ndim == 0 && b.is_a?(NArray) && b.ndim == 0
         # The product must not overwrite an array with the inplace flag. A view
         # is taken only then, because it moves a number kept on the host to the
         # device.
@@ -1460,7 +1460,7 @@ module Cumo
         return a * b
       end
       if GEMM_TYPES.include?(t)
-        a = t.cast(self)
+        a = t.asarray(t.cast(self))
         b = t.asarray(t.cast(b))
         check_dot_lengths(a, b)
         case a.ndim
@@ -1481,17 +1481,16 @@ module Cumo
           end
         end
       else
+        a = self.class.asarray(self)
         b = self.class.asarray(b)
-        check_dot_lengths(self, b)
+        check_dot_lengths(a, b)
         case b.ndim
         when 1
-          mulsum(b, axis:-1)
+          a.mulsum(b, axis:-1)
         else
-          case ndim
-          when 0
-            b.mulsum(self, axis:-2)
+          case a.ndim
           when 1
-            self[true, :new].mulsum(b, axis:-2)
+            a[true, :new].mulsum(b, axis:-2)
           else
             unless @@warn_slow_dot
               nx = 200
@@ -1504,7 +1503,7 @@ module Cumo
                 warn "\nwarning: matrix dot for #{t} is slow. Consider SFloat, DFloat, SComplex, or DComplex to use cuBLAS, or BFloat or HFloat where sixteen bits are enough.\n\n"
               end
             end
-            self[false, :new].mulsum(b[false, :new, true, true], axis:-2)
+            a[false, :new].mulsum(b[false, :new, true, true], axis:-2)
           end
         end
       end
@@ -1512,10 +1511,10 @@ module Cumo
 
     # mulsum would stretch an axis of length 1 to the length of the other.
     def check_dot_lengths(a, b)
-      i = [a.ndim - 1, 0].max
+      i = a.ndim - 1
       j = [b.ndim - 2, 0].max
-      m = a.shape[i] || 1
-      n = b.shape[j] || 1
+      m = a.shape[i]
+      n = b.shape[j]
       raise ShapeError, "shape1[#{i}](=#{m}) != shape2[#{j}](=#{n})" if m != n
     end
     private :check_dot_lengths
