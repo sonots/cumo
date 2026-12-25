@@ -403,6 +403,7 @@ module Cumo
 
     def delete(indice, axis=nil)
       if axis
+        raise ArgumentError, "axis=#{axis} is invalid" unless shape[axis]
         bit = Bit.ones(shape[axis])
         bit[indice] = 0
         idx = [true] * ndim
@@ -493,8 +494,10 @@ module Cumo
 
     def insert(indice, values, axis:nil)
       if axis
+        raise ArgumentError, "axis=#{axis} is invalid" unless shape[axis]
         values = self.class.asarray(values)
         nd = values.ndim
+        raise DimensionError, "dimension mismatch" if nd > ndim
         midx = [:new] * (ndim - nd) + [true] * nd
         # values has no axis for a single position, so a spare :new goes there.
         midx.insert(axis, midx.shift) if indice.is_a?(Numeric)
@@ -1657,12 +1660,12 @@ module Cumo
 
     # Returns the covariance matrix of the variables in the rows of self, and in those of y if it is given. A 1-dimensional self is one variable, so without y it gives its variance.
     #
-    # @param y [Cumo::NArray] (optional) If not nil, the covariance matrix of `self` and `y` is computed.
+    # @param y [Cumo::NArray, Array] (optional) If not nil, the covariance matrix of `self` and `y` is computed.
     # @param ddof [Integer] (optional) Delta degrees of freedom, 0 or 1. Without weights the divisor is `N - ddof`,
     #   where `N` represents the number of observations. Weights change the
     #   divisor.
-    # @param fweights [Cumo::NArray] (optional) 1-D array of integer frequency weights.
-    # @param aweights [Cumo::NArray] (optional) 1-D array of observation vector weights.
+    # @param fweights [Cumo::NArray, Array] (optional) 1-D array of integer frequency weights.
+    # @param aweights [Cumo::NArray, Array] (optional) 1-D array of observation vector weights.
     # @return [Cumo::NArray, Numeric]  return covariance matrix. Integer self and
     #   y give a Cumo::DFloat. A 1-dimensional self without y gives a Ruby number
     #   under compatible mode.
@@ -1687,7 +1690,8 @@ module Cumo
     #   #  [0.5, -0.5, 1]]
     def cov(y=nil, ddof:1, fweights:nil, aweights:nil)
       raise NArray::ShapeError, "ndim must be <= 2" if ndim > 2
-      raise NArray::ShapeError, "y.ndim must be <= 2" if !y.nil? && y.ndim > 2
+      y = NArray.cast(y) unless y.nil?
+      raise NArray::ShapeError, "y.ndim must be <= 2" if y && y.ndim > 2
       raise ArgumentError, "ddof must be 0 or 1" unless [0, 1].include?(ddof)
 
       # A view drops the inplace flag, which would make the arithmetic below
