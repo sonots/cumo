@@ -238,6 +238,12 @@ class NArrayExtraTest < CumoTestBase
     end
   end
 
+  def test_delete_with_an_invalid_axis
+    a = Cumo::Int32[[1, 2], [3, 4]]
+    [2, -3].each { |axis| assert_raise(ArgumentError.new("axis=#{axis} is invalid")) { a.delete(0, axis) } }
+    [-1, 1.0].each { |axis| assert_equal([[2], [4]], a.delete(0, axis).to_a, axis) }
+  end
+
   def test_insert
     TYPES.each do |dtype|
       a = dtype[[1, 2], [3, 4], [5, 6]]
@@ -342,6 +348,15 @@ class NArrayExtraTest < CumoTestBase
       assert_raise(Cumo::NArray::ShapeError) { a[true, :new, true].insert(i, [], axis: 0) }
       assert_equal([1, 2], a.flatten.insert(i, [], axis: 0).to_a)
       assert_equal([3, 0], Cumo::Int32.new(2, 0).insert(i, [], axis: 0).shape)
+    end
+  end
+
+  def test_insert_with_an_invalid_axis
+    a = Cumo::Int32[[1, 2], [3, 4]]
+    [1, [1]].each do |i|
+      [2, -3].each { |axis| assert_raise(ArgumentError.new("axis=#{axis} is invalid")) { a.insert(i, 9, axis: axis) } }
+      [-1, 1.0].each { |axis| assert_equal([[1, 9, 2], [3, 9, 4]], a.insert(i, 9, axis: axis).to_a, axis) }
+      assert_raise(Cumo::NArray::DimensionError) { a.insert(i, [[[9]]], axis: 0) }
     end
   end
 
@@ -1441,6 +1456,20 @@ class NArrayExtraTest < CumoTestBase
       v = x.cov(ddof: ddof, fweights: fw, aweights: aw).to_a[0][0]
       assert_instance_of(Rational, v)
       assert_equal(want, v)
+    end
+  end
+
+  def test_cov_with_a_ruby_array
+    [Cumo::DFloat, Cumo::SFloat, Cumo::Int32].each do |dtype|
+      x = dtype[4, 5, 6]
+      [Cumo::DFloat[7.5, 9, 8], Cumo::DFloat[[7.5, 9, 8], [1, 2, 4]], Cumo::Int32[7, 9, 8]].each do |y|
+        want = x.cov(y)
+        got = x.cov(y.to_a)
+        assert_equal(want, got, dtype)
+        assert_equal(want.class, got.class, dtype)
+      end
+      assert_raise(Cumo::NArray::ShapeError) { x.cov([7, 9]) }
+      assert_raise(Cumo::NArray::ShapeError.new("y.ndim must be <= 2")) { x.cov([[[7, 9, 8]]]) }
     end
   end
 
