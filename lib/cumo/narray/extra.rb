@@ -1539,7 +1539,7 @@ module Cumo
     # `self[false,:new] * b` for a 0-dimensional b.
     #
     # @param b [Cumo::NArray]
-    # @param axis [Integer, nil] applied axis (default=nil, the product above)
+    # @param axis [Integer, nil] applied axis, which both arrays need, counted in the one with more axes (default=nil, the product above)
     # @return [Cumo::NArray]  return outer product
     # @example
     #   a = Cumo::DFloat.ones(5)
@@ -1564,14 +1564,14 @@ module Cumo
         self[false, :new] * ((b.ndim == 0) ? b : b[false, :new, true])
       else
         md, nd = [ndim, b.ndim].minmax
-        axis = check_axis(axis) - nd
-        if axis < -md
+        pos = check_axis(axis, nd) - nd
+        if pos < -md
           raise ArgumentError, "axis=#{axis} is out of range"
         end
         adim = [true] * ndim
-        adim[axis + ndim + 1, 0] = :new
+        adim[pos + ndim + 1, 0] = :new
         bdim = [true] * b.ndim
-        bdim[axis + b.ndim, 0] = :new
+        bdim[pos + b.ndim, 0] = :new
         self[*adim] * b[*bdim]
       end
     end
@@ -1697,7 +1697,9 @@ module Cumo
       # A view drops the inplace flag, which would make the arithmetic below
       # overwrite self.
       if y
-        m = NArray.vstack([self, y])
+        # Some signed and unsigned types share a class that cannot hold every
+        # value, so integers are joined as floats.
+        m = self.class.upcast(y.class)::UPCAST[Float].vstack([self, y])
       else
         m = ndim == 0 ? expand_dims(0) : view
       end
@@ -1782,7 +1784,7 @@ module Cumo
     end
 
     # @!visibility private
-    def check_axis(axis)
+    def check_axis(axis, ndim = self.ndim)
       unless Integer === axis
         raise ArgumentError, "axis=#{axis} must be Integer"
       end
