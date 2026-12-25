@@ -1093,6 +1093,21 @@ class NArrayExtraTest < CumoTestBase
     end
   end
 
+  def test_outer_with_an_axis_and_fewer_axes_than_the_other
+    a = Cumo::Int32.new(2, 3).seq(1)
+    b = Cumo::Int32.new(4, 5, 3).seq(1)
+    want = a[true, :new, true] * b[true, :new, true, true]
+    [-2, 1].each { |axis| assert_equal(want, a.outer(b, axis: axis), axis) }
+
+    b = Cumo::Int32.new(4, 2, 5).seq(1)
+    want = a[true, true, :new] * b[true, true, :new, true]
+    [-1, 2].each { |axis| assert_equal(want, a.outer(b, axis: axis), axis) }
+    [-3, 0].each { |axis| assert_raise(ArgumentError.new("axis=#{axis} is out of range")) { a.outer(b, axis: axis) } }
+    assert_raise(ArgumentError.new("axis=3 is invalid")) { a.outer(b, axis: 3) }
+
+    assert_equal([[[[3, 4], [6, 8]]]], Cumo::Int32[1, 2].outer(Cumo::Int32[[[3, 4]]], axis: -1).to_a)
+  end
+
   def test_percentile
     TYPES.each do |dtype|
       next if [Cumo::DComplex, Cumo::SComplex, Cumo::RObject].include?(dtype)
@@ -1470,6 +1485,19 @@ class NArrayExtraTest < CumoTestBase
       end
       assert_raise(Cumo::NArray::ShapeError) { x.cov([7, 9]) }
       assert_raise(Cumo::NArray::ShapeError.new("y.ndim must be <= 2")) { x.cov([[[7, 9, 8]]]) }
+    end
+  end
+
+  def test_cov_of_signed_and_unsigned_integers
+    { Cumo::UInt16 => 2**15, Cumo::UInt32 => 2**31, Cumo::UInt64 => 2**63 }.each do |unsigned, large|
+      [Cumo::Int8, Cumo::Int16, Cumo::Int32, Cumo::Int64].each do |signed|
+        x = unsigned[0, large]
+        y = signed[0, 1]
+        [x.cov(y), y.cov(x).rot90(2)].each do |c|
+          assert_instance_of(Cumo::DFloat, c)
+          assert_equal([[large**2 / 2, large / 2], [large / 2, 0.5]], c.to_a, [unsigned, signed].inspect)
+        end
+      end
     end
   end
 
