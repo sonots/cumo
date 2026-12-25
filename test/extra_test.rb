@@ -1501,6 +1501,28 @@ class NArrayExtraTest < CumoTestBase
     end
   end
 
+  def test_cov_of_a_narrow_float_and_integers_past_its_precision
+    y = Cumo::Int32[2**24, 2**24 + 1]
+    [Cumo::BFloat, Cumo::HFloat, Cumo::SFloat, Cumo::SComplex].each do |dtype|
+      x = dtype[0, 1]
+      { float_first: x.cov(y), integer_first: y.cov(x), array: x.cov(y.to_a) }.each do |name, c|
+        assert_instance_of(dtype, c, name)
+        assert_equal([[0.5, 0.5], [0.5, 0.5]], c.to_a, "#{dtype} #{name}")
+      end
+
+      c = x.cov(y, aweights: Cumo::DFloat[1, 1])
+      assert_instance_of(dtype.upcast(Cumo::DFloat), c)
+      assert_equal([[0.5, 0.5], [0.5, 0.5]], c.to_a, dtype.name)
+    end
+
+    c = Cumo::SComplex[0, 2i].cov(y, fweights: Cumo::Int32[1, 3])
+    assert_instance_of(Cumo::SComplex, c)
+    assert_equal([[1, 0.5i], [-0.5i, 0.25]], c.to_a)
+
+    c = Cumo::Int32[0, 100000].cov(Cumo::HFloat[0, 1])
+    assert_equal([[Float::INFINITY, 49984], [49984, 0.5]], c.to_a)
+  end
+
   def test_cov_invalid_argument
     x = Cumo::DFloat[[3, 1, 2], [2, 5, 8]]
     a = Cumo::DFloat.new(2, 2, 3).seq
