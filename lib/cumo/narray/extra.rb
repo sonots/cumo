@@ -1696,16 +1696,17 @@ module Cumo
 
       # A view drops the inplace flag, which would make the arithmetic below
       # overwrite self.
-      if y
-        # Some signed and unsigned types share a class that cannot hold every
-        # value, so integers are joined as floats.
-        m = self.class.upcast(y.class)::UPCAST[Float].vstack([self, y])
-      else
-        m = ndim == 0 ? expand_dims(0) : view
-      end
+      m = ndim == 0 ? expand_dims(0) : view
       # mean already promotes integer data. Promote it before weighting too, so
       # that centring and scaling do not divide in integers.
       m = m.class::UPCAST[Float].cast(m)
+      type = m.class
+      if y
+        # The class of the answer may be too narrow for integers, so they count
+        # as DFloat for the join.
+        m = type.upcast(y.class::UPCAST[Float]).vstack([m, y])
+        type = self.class.upcast(y.class)::UPCAST[Float]
+      end
       weights = []
       if fweights
         fweights = cast_cov_weights(fweights, "fweights", m.shape[-1])
@@ -1717,9 +1718,9 @@ module Cumo
         weights << aweights
       end
       objects = [m, *weights].any?(RObject)
-      type = objects ? RObject : weights.reduce(m.class) { |acc, elem| acc.upcast(elem.class) }
+      type = objects ? RObject : weights.reduce(type) { |acc, elem| acc.upcast(elem.class) }
       # Half precision is too narrow for the sums and the divisor.
-      m = type.upcast(SFloat).cast(m)
+      m = type.upcast(SFloat).upcast(m.class).cast(m)
       if weights.empty?
         fact = m.shape[-1] - ddof
       else
