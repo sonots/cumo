@@ -1463,13 +1463,15 @@ module Cumo
         return a * b
       end
       if GEMM_TYPES.include?(t)
-        a = t.asarray(t.cast(self))
-        b = t.asarray(t.cast(b))
-        check_dot_lengths(a, b)
+        a = t.cast(self)
+        a = a[:new] if a.ndim == 0
+        b = t.cast(b)
+        b = b[:new] if b.ndim == 0
         case a.ndim
         when 1
           case b.ndim
           when 1
+            check_dot_lengths(a, b)
             a.mulsum(b, axis:-1)
           else
             *batch, _, n = b.shape
