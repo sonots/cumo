@@ -37,7 +37,8 @@ static VALUE
     }
     // Reshaping an array xfrees its shape, and the Ruby below is free to do
     // that, so the shape the kernel is sized by is taken before any of it runs.
-    memcpy(shape, nx->shape, ndim * sizeof(size_t));
+    // gcc 16 copies byte by byte for a memcpy of a few elements.
+    memmove(shape, nx->shape, ndim * sizeof(size_t));
     cols = shape[ndim - 1];
     for (i = 0; i < ndim - 1; ++i) {
         rows *= shape[i];

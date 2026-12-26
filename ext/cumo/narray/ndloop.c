@@ -1914,10 +1914,7 @@ ndloop_copy_aliased_args(cumo_ndfunc_t *nf, cumo_na_md_loop_t *lp, VALUE args)
             continue;
         }
         v = RARRAY_AREF(args,j);
-        if (v == out || !CumoIsNArray(v) || ndloop_walks_alike(out,v)) {
-            continue;
-        }
-        if (!cumo_na_overlaps(out,v)) {
+        if (v == out || !CumoIsNArray(v) || !cumo_na_overlaps(out,v) || ndloop_walks_alike(out,v)) {
             continue;
         }
         rb_ary_store(args, j, cumo_na_copy(v));

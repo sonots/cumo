@@ -137,7 +137,8 @@ static void
 gemm_keep_shape(gemm_shape_t *s, cumo_narray_t *na)
 {
     s->ndim = CUMO_NA_NDIM(na);
-    memcpy(s->shape, CUMO_NA_SHAPE(na), sizeof(size_t) * s->ndim);
+    // gcc 16 copies byte by byte for a memcpy of a few elements.
+    memmove(s->shape, CUMO_NA_SHAPE(na), sizeof(size_t) * s->ndim);
 }
 
 static bool
@@ -505,7 +506,7 @@ static VALUE
         // the scalar handed over is the plain one cuBLAS reads no c for.
         g.beta = <%=scalar_zero%>;
         g.c_shape.ndim = batch_ndim + 2; // ... x m x n
-        memcpy(g.c_shape.shape, shape, sizeof(size_t) * batch_ndim);
+        memmove(g.c_shape.shape, shape, sizeof(size_t) * batch_ndim);
         g.c_shape.shape[batch_ndim] = g.m;
         g.c_shape.shape[batch_ndim + 1] = g.n;
         c = cumo_na_new(cT, g.c_shape.ndim, g.c_shape.shape);

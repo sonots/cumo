@@ -467,7 +467,8 @@ static void
 cumo_na_check_dtype_answer(VALUE klass, VALUE answer, const char *method)
 {
     if (!CumoIsNArray(answer) ||
-            rb_get_alloc_func(rb_obj_class(answer)) != rb_get_alloc_func(klass)) {
+            (rb_obj_class(answer) != klass &&
+             rb_get_alloc_func(rb_obj_class(answer)) != rb_get_alloc_func(klass))) {
         // rb_class2name, as the class's own to_s is Ruby too.
         rb_raise(rb_eTypeError, "%s did not return a %s", method, rb_class2name(klass));
     }
@@ -492,7 +493,8 @@ cumo_na_new(VALUE klass, int ndim, size_t *shape)
     // that array a new shape, which frees the old one.
     cumo_na_check_ndim(ndim);
     if (ndim > 0) {
-        memcpy(shape_copy, shape, ndim * sizeof(size_t));
+        // gcc 16 copies byte by byte for a memcpy of a few elements.
+        memmove(shape_copy, shape, ndim * sizeof(size_t));
     }
     obj = rb_funcall(klass, cumo_id_allocate, 0);
     // allocate is a Ruby method and can hand back an array that already holds
@@ -1625,6 +1627,7 @@ cumo_na_store_overlaps(VALUE dst, VALUE src)
     if (dst == src || !CumoIsNArray(src)) { return 0; }
     CumoGetNArray(dst, nd);
     CumoGetNArray(src, ns);
+    if (na_base_data(dst, nd) != na_base_data(src, ns)) { return 0; }
     if (na_same_place(dst, nd, src, ns)) { return 0; }
     return cumo_na_overlaps(dst, src);
 }
