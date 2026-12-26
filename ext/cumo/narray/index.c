@@ -102,18 +102,6 @@ cumo_na_range_check(ssize_t pos, ssize_t size, int dim)
     return idx;
 }
 
-// A view's index arrays are written once, by the kernels that build the view,
-// and never again, so a host read of one entry has to wait for those and for
-// nothing else. A device synchronize is the only way to ask, and it waits for
-// everything queued, so a scalar read of a[idx, true] waits behind every kernel
-// in flight where the same read on a view built from a range waits for none.
-//
-// What it does give is that one of them settles every view built before it. So
-// count them in cumo_cuda_sync_epoch, have a view remember the count its fills
-// were issued at, and skip the wait once the count has moved on. A view whose
-// count is unknown waits as it did before, which is what makes missing a place
-// that builds one cost speed rather than correctness.
-
 // An index array a view holds is freed only through index_owned and kept alive
 // only through index_owner, so one that has neither leaks when this view is its
 // last reference and dangles when it is not. The free hook cannot tell those
@@ -145,25 +133,148 @@ cumo_na_index_check_stray(cumo_narray_view_t *nv)
     }
 }
 
-void
-cumo_na_index_mark_filled(cumo_narray_view_t *nv)
+// Kernels fill a view's index arrays and read them in device memory, and
+// nothing writes one again. The host never reads them there: it takes a copy
+// the first time it needs one, which the view that owns the array keeps, so
+// only that first time waits for the device.
+
+// Up to this many entries, all of them come over in the time one takes. This is
+// a tuning value, not a hard limit.
+#define CUMO_NA_INDEX_HOST_WHOLE 2048
+
+// Where the host's copy of idx, an index array of nv, is kept: in the view that
+// owns the array, which is nv or the one nv borrows it from. n is how many
+// entries idx has.
+static cumo_na_index_host_t *
+cumo_na_index_host_of(cumo_narray_view_t *nv, const size_t *idx, size_t *n)
 {
-    cumo_na_index_check_stray(nv);
-    nv->index_sync_epoch = cumo_cuda_sync_epoch_now();
+    int i;
+
+    for (;;) {
+        for (i = 0; i < nv->base.ndim; i++) {
+            if (CUMO_SDX_GET_INDEX(nv->stridx[i]) == idx) {
+                break;
+            }
+        }
+        if (i == nv->base.ndim) {
+            rb_bug("cumo_na_index_host_of: the view has no such index array");
+        }
+        if ((nv->index_owned & ((uint64_t)1 << i)) || !RTEST(nv->index_owner)) {
+            break;
+        }
+        CumoGetNArrayView(nv->index_owner, nv);
+    }
+    if (nv->index_host == NULL) {
+        nv->index_host = ZALLOC_N(cumo_na_index_host_t, nv->base.ndim);
+    }
+    *n = nv->base.shape[i];
+    return &nv->index_host[i];
+}
+
+// The fill may have been queued on a stream or a device that is no longer the
+// current one, so this waits for the whole device the array was made on.
+static void
+cumo_na_index_host_wait(cumo_na_index_host_t *host, const size_t *idx)
+{
+    struct cudaPointerAttributes attrs;
+    cudaError_t status;
+    int device;
+
+    if (host->waited) {
+        return;
+    }
+    CUMO_SHOW_SYNCHRONIZE_WARNING_ONCE("index", "any");
+    cumo_cuda_runtime_check_status(cudaPointerGetAttributes(&attrs, idx));
+    device = cumo_cuda_runtime_get_device();
+    if (attrs.device == device) {
+        cumo_cuda_runtime_device_synchronize();
+    } else {
+        cumo_cuda_runtime_check_status(cudaSetDevice(attrs.device));
+        status = cudaDeviceSynchronize();
+        cumo_cuda_runtime_check_status(cudaSetDevice(device));
+        cumo_cuda_runtime_check_status(status);
+    }
+    host->waited = true;
+}
+
+static size_t *
+cumo_na_index_host_fill(cumo_na_index_host_t *host, const size_t *idx, size_t n)
+{
+    if (!host->filled) {
+        cumo_na_index_host_wait(host, idx);
+        if (host->entries == NULL) {
+            host->entries = ALLOC_N(size_t, n);
+        }
+        cumo_cuda_runtime_check_status(
+            cumo_cuda_runtime_memcpy_to_host(host->entries, idx, sizeof(size_t) * n));
+        host->filled = true;
+    }
+    return host->entries;
+}
+
+// The host's copy of idx, an index array of nv. A dimension of no elements has
+// NULL for its array, and for the copy.
+size_t *
+cumo_na_index_host(cumo_narray_view_t *nv, size_t *idx)
+{
+    size_t n;
+    cumo_na_index_host_t *host;
+
+    if (idx == NULL) {
+        return NULL;
+    }
+    host = cumo_na_index_host_of(nv, idx, &n);
+    return cumo_na_index_host_fill(host, idx, n);
+}
+
+// Entry k of idx, an index array of nv. A long array gives up the first entry
+// asked for on its own, since many a view is only ever asked for one.
+size_t
+cumo_na_index_host_at(cumo_narray_view_t *nv, size_t *idx, size_t k)
+{
+    size_t n, entry;
+    cumo_na_index_host_t *host = cumo_na_index_host_of(nv, idx, &n);
+
+    if (host->waited || n <= CUMO_NA_INDEX_HOST_WHOLE) {
+        return cumo_na_index_host_fill(host, idx, n)[k];
+    }
+    cumo_na_index_host_wait(host, idx);
+    cumo_cuda_runtime_check_status(
+        cumo_cuda_runtime_memcpy_to_host(&entry, idx + k, sizeof(entry)));
+    return entry;
 }
 
 void
-cumo_na_index_wait_fill(cumo_narray_view_t *nv)
+cumo_na_index_host_free(cumo_narray_view_t *nv)
 {
-    if (nv->index_sync_epoch < cumo_cuda_sync_epoch_now()) {
+    int i;
+
+    if (nv->index_host == NULL) {
         return;
     }
-    CUMO_SHOW_SYNCHRONIZE_FIXME_WARNING_ONCE("index", "cumo_na_index_wait_fill");
-    cumo_cuda_runtime_device_synchronize();
-    // This view is settled now whatever its constructor recorded. Without
-    // saying so, one that recorded nothing waits again on every read, and
-    // once per index dimension within a read.
-    nv->index_sync_epoch = cumo_cuda_sync_epoch_now() - 1;
+    for (i = 0; i < nv->base.ndim; i++) {
+        xfree(nv->index_host[i].entries);
+    }
+    xfree(nv->index_host);
+    nv->index_host = NULL;
+}
+
+size_t
+cumo_na_index_host_memsize(const cumo_narray_view_t *nv)
+{
+    size_t size = 0;
+    int i;
+
+    if (nv->index_host == NULL) {
+        return 0;
+    }
+    for (i = 0; i < nv->base.ndim; i++) {
+        size += sizeof(cumo_na_index_host_t);
+        if (nv->index_host[i].entries != NULL) {
+            size += sizeof(size_t) * nv->base.shape[i];
+        }
+    }
+    return size;
 }
 
 // copy ruby array to idx
@@ -739,8 +850,7 @@ cumo_na_index_aref_naview(cumo_narray_view_t *na1, cumo_narray_view_t *na2,
             // numeric index -- trim dimension
             if (!keep_dim && q[i].n==1 && q[i].step==0) {
                 if (CUMO_SDX_IS_INDEX(sdx1)) {
-                    cumo_na_index_wait_fill(na1);
-                    na2->offset += CUMO_SDX_GET_INDEX(sdx1)[q[i].beg];
+                    na2->offset += cumo_na_index_host_at(na1, CUMO_SDX_GET_INDEX(sdx1), q[i].beg);
                 } else {
                     na2->offset += CUMO_SDX_GET_STRIDE(sdx1)*q[i].beg;
                 }
@@ -1127,7 +1237,7 @@ VALUE cumo_na_aref_md_protected(VALUE data_value)
         }
         break;
     }
-    cumo_na_index_mark_filled(na2);
+    cumo_na_index_check_stray(na2);
 
     if (store) {
         cumo_na_get_pointer_for_write(store); // allocate memory
@@ -1370,8 +1480,7 @@ cumo_na_get_result_dimension(VALUE self, int argc, VALUE *argv, ssize_t stride, 
             for (i=j-1; i>=0; i--) {
                 sdx = nv->stridx[i];
                 if (CUMO_SDX_IS_INDEX(sdx)) {
-                    cumo_na_index_wait_fill(nv);
-                    pos += CUMO_SDX_GET_INDEX(sdx)[idx[i]];
+                    pos += cumo_na_index_host_at(nv, CUMO_SDX_GET_INDEX(sdx), idx[i]);
                 } else {
                     pos += CUMO_SDX_GET_STRIDE(sdx)*idx[i];
                 }
@@ -1387,8 +1496,7 @@ cumo_na_get_result_dimension(VALUE self, int argc, VALUE *argv, ssize_t stride, 
                 x = x / s;
                 sdx = nv->stridx[i];
                 if (CUMO_SDX_IS_INDEX(sdx)) {
-                    cumo_na_index_wait_fill(nv);
-                    pos += CUMO_SDX_GET_INDEX(sdx)[m];
+                    pos += cumo_na_index_host_at(nv, CUMO_SDX_GET_INDEX(sdx), m);
                 } else {
                     pos += CUMO_SDX_GET_STRIDE(sdx)*m;
                 }

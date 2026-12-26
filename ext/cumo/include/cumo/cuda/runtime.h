@@ -33,14 +33,6 @@ cudaStream_t cumo_cuda_stream_get(VALUE stream);
 // more Ruby, such as one holding a pointer or another handle.
 cudaStream_t cumo_cuda_stream_get_now(size_t handle);
 
-// How many times the whole device has been seen to settle, which is what a host
-// read of managed memory needs. One settling covers every kernel and copy issued
-// before it, so code that recorded the count when it queued work can skip a wait
-// the moment the count has moved on. cumo_cuda_runtime_device_synchronize
-// advances it, and so does a host read under a stream of the caller's, and a
-// count that is behind costs a wait rather than correctness.
-extern size_t cumo_cuda_sync_epoch;
-
 // How many times device memory was written from here: every kernel launch,
 // copy into it and library call counts. A host loop reads a staged copy,
 // and reads again once the count moves.
@@ -83,21 +75,11 @@ cumo_cuda_runtime_check_status(cudaError_t status)
 void cumo_cuda_runtime_return_scratch(char *ptr, int wait_for_stream, cudaError_t *status);
 
 static inline size_t
-cumo_cuda_sync_epoch_now(void)
-{
-    return cumo_atomic_size_load(&cumo_cuda_sync_epoch);
-}
-
-static inline size_t
 cumo_cuda_launch_epoch_now(void)
 {
     return cumo_atomic_size_load(&cumo_cuda_launch_epoch);
 }
 
-// The counts move before the wait, not after it. A view that records the
-// count while another thread is already waiting then waits itself, where
-// recording the count the wait left behind would have let it skip a wait
-// that never covered its fill.
 static inline void
 cumo_cuda_runtime_device_synchronize(void)
 {
@@ -105,15 +87,12 @@ cumo_cuda_runtime_device_synchronize(void)
     // when it began.
     size_t writes = cumo_cuda_launch_epoch_now();
 
-    cumo_atomic_size_fetch_add(&cumo_cuda_sync_epoch, 1);
     cumo_cuda_runtime_check_status(cudaDeviceSynchronize());
     cumo_cuda_memory_pool_device_waited(writes);
 }
 
 // Asking costs less than half of waiting, and there is nothing to wait for
-// whenever the block stayed off the device. Neither answer advances the settle
-// count: one stream going quiet is not the whole device settling, and a host read
-// of managed memory needs the latter where concurrentManagedAccess is 0.
+// whenever the block stayed off the device.
 // Under a stream of the caller's, what the host is about to read may have
 // been written on the null stream as well, and nothing records which, so
 // unless both are idle the whole device is waited for. The idle check is what
@@ -163,7 +142,6 @@ cumo_cuda_runtime_memcpy_to_pinned(void *dst, const void *src, size_t bytes)
     if (stream != 0 && !cumo_cuda_runtime_streams_idle_on(stream)) {
         size_t writes = cumo_cuda_launch_epoch_now();
 
-        cumo_atomic_size_fetch_add(&cumo_cuda_sync_epoch, 1);
         status = cudaDeviceSynchronize();
         if (status != cudaSuccess) { return status; }
         cumo_cuda_memory_pool_device_waited(writes);

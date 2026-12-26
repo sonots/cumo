@@ -11,7 +11,6 @@
 
 VALUE cumo_cuda_eRuntimeError;
 VALUE cumo_cuda_mRuntime;
-size_t cumo_cuda_sync_epoch = 0;
 size_t cumo_cuda_launch_epoch = 0;
 
 // The two ivars a thread's current stream is: the handle, and the number the

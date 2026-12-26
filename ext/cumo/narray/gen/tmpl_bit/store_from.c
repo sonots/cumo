@@ -20,6 +20,8 @@ static void
     CUMO_INIT_COUNTER(lp, i);
     CUMO_INIT_PTR_BIT_IDX(lp, 0, a1, p1, s1, idx1);
     CUMO_INIT_PTR_IDX(lp, 1, p2, s2, idx2);
+    idx1 = cumo_na_ndloop_host_index(lp, 0);
+    idx2 = cumo_na_ndloop_host_index(lp, 1);
 
     if (idx2) {
         if (idx1) {

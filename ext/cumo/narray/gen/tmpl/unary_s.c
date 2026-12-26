@@ -13,12 +13,10 @@ static void
     CUMO_INIT_COUNTER(lp, i);
     CUMO_INIT_PTR_IDX(lp, 0, p1, s1, idx1);
     CUMO_INIT_PTR_IDX(lp, 1, p2, s2, idx2);
+    idx1 = cumo_na_ndloop_host_index(lp, 0);
+    idx2 = cumo_na_ndloop_host_index(lp, 1);
     {
         dtype x;
-        CUMO_SHOW_SYNCHRONIZE_FIXME_WARNING_ONCE("<%=name%>", "<%=type_name%>");
-        // The index arrays are filled by a kernel; wait for it before reading
-        // them from here.
-        cumo_cuda_runtime_device_synchronize();
         if (idx1) {
             if (idx2) {
                 for (; i--;) {

@@ -22,6 +22,8 @@ static ID cumo_id_swap_byte;
     CUMO_INIT_COUNTER(lp, i);                           \
     CUMO_INIT_PTR_IDX(lp, 0, p1, s1, idx1);             \
     CUMO_INIT_PTR_IDX(lp, 1, p2, s2, idx2);             \
+    idx1 = cumo_na_ndloop_host_index(lp, 0);       \
+    idx2 = cumo_na_ndloop_host_index(lp, 1);       \
     if (idx1) {                                    \
         if (idx2) {                                \
             for (; i--;) {                         \
@@ -76,10 +78,6 @@ iter_copy_bytes(cumo_na_loop_t *const lp)
     }
     // Cumo::RObject data is host memory. A kernel would write it asynchronously
     // with nothing ordering that against the host reading it back.
-    if (idx1 || idx2) {
-        CUMO_SHOW_SYNCHRONIZE_WARNING_ONCE("copy", "any");
-        cumo_cuda_runtime_device_synchronize();
-    }
     e = lp->args[0].elmsz;
     LOOP_UNARY_PTR(lp,m_memcpy);
 }
@@ -126,7 +124,7 @@ cumo_na_copy(VALUE self)
     // Cumo::RObject data is host memory, which the kernel below must not touch.
     // Everything else goes through the indexer so that ndloop hands the whole
     // view over at once: walking the outer dimensions itself costs a
-    // synchronization per step when an operand carries an index array.
+    // launch per step.
     if (!rb_obj_is_kind_of(self, cumo_cRObject)) {
         ndf.func = iter_copy_bytes_indexer;
         ndf.flag = CUMO_FULL_LOOP_NIP|CUMO_NDF_INDEXER_LOOP;
@@ -720,11 +718,7 @@ cumo_na_flatten_dim(VALUE self, int sd)
         }
         break;
     }
-    if (na1 != NULL) {
-        cumo_na_index_mark_derived(na2, na1);
-    } else {
-        cumo_na_index_mark_filled(na2);
-    }
+    cumo_na_index_check_stray(na2);
     return view;
 }
 
@@ -967,11 +961,7 @@ cumo_na_diagonal(int argc, VALUE *argv, VALUE self)
         }
         break;
     }
-    if (na1 != NULL) {
-        cumo_na_index_mark_derived(na2, na1);
-    } else {
-        cumo_na_index_mark_filled(na2);
-    }
+    cumo_na_index_check_stray(na2);
     return view;
 }
 

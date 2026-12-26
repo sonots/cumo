@@ -34,6 +34,8 @@ static void
 
     CUMO_SHOW_SYNCHRONIZE_FIXME_WARNING_ONCE("<%=name%>", "<%=type_name%>");
     cumo_cuda_runtime_device_synchronize();
+    idx1 = cumo_na_ndloop_host_index(lp, 0);
+    idx2 = cumo_na_ndloop_host_index(lp, 1);
 
     if (idx1) {
         if (idx2) {
@@ -179,7 +181,7 @@ static VALUE
     RB_GC_GUARD(idx_1);
 
     nv->offset = 0;
-    cumo_na_index_mark_filled(nv);
+    cumo_na_index_check_stray(nv);
 
     switch(CUMO_NA_TYPE(na)) {
     case CUMO_NARRAY_DATA_T:
