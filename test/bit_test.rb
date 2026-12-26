@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "objspace"
 require_relative "test_helper"
 
 class BitTest < Test::Unit::TestCase
@@ -789,6 +790,31 @@ class BitTest < Test::Unit::TestCase
     assert_equal(ones.map { |k| vals[k] }, f[v].to_a)
     assert_equal(ones.map(&:to_f), Cumo::DFloat.new(8, 4).seq[v].to_a)
     assert_equal(ones.map { |k| vals[k] }, f[Cumo::Bit.cast(want).reshape(8, 4)].to_a)
+  end
+
+  # A long row goes to a kernel, which must be given the index array itself and
+  # not the copy a host loop reads, whatever memory the values are in.
+  test "mask over a long index view, of values in host and in device memory" do
+    n = 20_000
+    order = Array.new(n) { |i| ((i * 7) + 1) % n }
+    mask = Cumo::Bit.cast(Array.new(n) { |i| (i % 3).zero? ? 1 : 0 })
+    want = (0...n).step(3).map { |i| order[i] }
+    [Cumo::RObject.cast((0...n).to_a), Cumo::Int32.new(n).seq].each do |a|
+      view = a[order]
+      flags = mask[(0...n).to_a]
+      sizes = [view, flags].map { |v| ObjectSpace.memsize_of(v) }
+      assert_equal(want, view[mask].to_a)
+      assert_equal(want, view[flags].to_a)
+      assert_equal(sizes, [view, flags].map { |v| ObjectSpace.memsize_of(v) })
+    end
+  end
+
+  test "count_true_cpu over rows indexed on the inner axis" do
+    src = (0...64).map { |i| (i * 5 + 3) % 7 < 3 ? 1 : 0 }
+    cols = [7, 0, 3, 5]
+    want = src.each_slice(8).map { |row| row.values_at(*cols).sum }
+    v = Cumo::Bit.cast(src).reshape(8, 8)[true, cols]
+    assert_equal([want.sum, want], [v.count_true_cpu, v.count_true_cpu(axis: 1).to_a])
   end
 
   test "a short where, where2 and mask do not synchronize" do

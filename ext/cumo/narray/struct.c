@@ -156,11 +156,7 @@ cumo_na_make_view_struct(VALUE self, VALUE dtype, VALUE offset)
         na2->offset += NUM2SIZET(offset);
     }
 
-    if (na1 != NULL) {
-        cumo_na_index_mark_derived(na2, na1);
-    } else {
-        cumo_na_index_mark_filled(na2);
-    }
+    cumo_na_index_check_stray(na2);
     return view;
 }
 
@@ -663,6 +659,8 @@ iter_struct_store_struct(cumo_na_loop_t *const lp)
     CUMO_INIT_COUNTER(lp, i);
     CUMO_INIT_PTR_IDX(lp, 0, p1, s1, idx1);
     CUMO_INIT_PTR_IDX(lp, 1, p2, s2, idx2);
+    idx1 = cumo_na_ndloop_host_index(lp, 0);
+    idx2 = cumo_na_ndloop_host_index(lp, 1);
     CUMO_INIT_ELMSIZE(lp, 0, elmsz);
     if (idx2) {
         if (idx1) {

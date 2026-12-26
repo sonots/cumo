@@ -33,6 +33,7 @@ static void
 
     CUMO_SHOW_SYNCHRONIZE_FIXME_WARNING_ONCE("<%=name%>", "<%=type_name%>");
     cumo_cuda_runtime_device_synchronize();
+    idx = cumo_na_ndloop_host_index(lp, 0);
 
     if (idx) {
         for (; i--;) {

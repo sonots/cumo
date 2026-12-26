@@ -111,6 +111,12 @@ void cumo_na_ndloop_refresh_next(cumo_na_loop_t *lp, const void *next, size_t by
 int cumo_na_ndloop_writes_existing(cumo_na_loop_t *lp);
 void cumo_na_ndloop_wrote(cumo_na_loop_t *lp);
 
+// For a function that walks argument j on the host: the host's copy of the
+// index array iter[0] holds, or NULL if it holds none. The array itself is in
+// device memory, which only a kernel may read. An argument
+// CUMO_NDF_HOST_READ stages holds the copy already.
+size_t *cumo_na_ndloop_host_index(cumo_na_loop_t *lp, int j);
+
 // spec of user function
 typedef struct {
     cumo_na_iter_func_t func;    // user function

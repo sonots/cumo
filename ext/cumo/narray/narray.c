@@ -87,7 +87,7 @@ cumo_na_debug_info_naview(VALUE self)
         for (i=0; i<na->base.ndim; i++) {
             if (CUMO_SDX_IS_INDEX(na->stridx[i])) {
 
-                idx = CUMO_SDX_GET_INDEX(na->stridx[i]);
+                idx = cumo_na_index_host(na, CUMO_SDX_GET_INDEX(na->stridx[i]));
                 printf("  index[%d]=[", i);
                 for (j=0; j<na->base.shape[i]; j++) {
                     printf(" %"SZF"d", idx[j]);
@@ -153,6 +153,7 @@ cumo_na_view_memsize(const void* ptr)
     assert(na->base.type == CUMO_NARRAY_VIEW_T);
 
     size += na->index_bytes;
+    size += cumo_na_index_host_memsize(na);
     if (na->stridx != NULL) {
         size += sizeof(cumo_stridx_t) * na->base.ndim;
     }
@@ -171,6 +172,8 @@ cumo_na_view_free(void* ptr)
     cumo_narray_view_t *na = (cumo_narray_view_t*)ptr;
 
     assert(na->base.type == CUMO_NARRAY_VIEW_T);
+
+    cumo_na_index_host_free(na);
 
     // A constructor that raises partway through still reaches here, so stridx
     // is always allocated zeroed, and a fresh index is stored before anything
@@ -227,7 +230,7 @@ cumo_na_s_allocate_view(VALUE klass)
     na->offset = 0;
     na->stridx = NULL;
     na->reach_end = 0;
-    na->index_sync_epoch = SIZE_MAX;
+    na->index_host = NULL;
     na->index_owner = Qnil;
     na->index_owned = 0;
     na->index_bytes = 0;
@@ -981,14 +984,10 @@ cumo_na_view_reach_end(cumo_narray_view_t *nv, size_t unit)
             // An index is a signed distance from the offset kept in a size_t:
             // flattening a reversed axis leaves some before it, and possibly
             // all of them.
-            size_t *idx = CUMO_SDX_GET_INDEX(nv->stridx[i]);
-            VALUE buf;
-            ssize_t *host = RB_ALLOCV_N(ssize_t, buf, n);
+            const ssize_t *host = (const ssize_t*)cumo_na_index_host(nv,
+                    CUMO_SDX_GET_INDEX(nv->stridx[i]));
             size_t k;
 
-            cumo_na_index_wait_fill(nv);
-            cumo_cuda_runtime_check_status(
-                cumo_cuda_runtime_memcpy_to_host(host, idx, sizeof(*host)*n));
             min_step = max_step = host[0];
             for (k=1; k<n; k++) {
                 if (host[k] < min_step) {
@@ -998,7 +997,6 @@ cumo_na_view_reach_end(cumo_narray_view_t *nv, size_t unit)
                     max_step = host[k];
                 }
             }
-            RB_ALLOCV_END(buf);
         }
         if (__builtin_add_overflow(lo, min_step, &lo) ||
             __builtin_add_overflow(hi, max_step, &hi)) {
@@ -1958,11 +1956,7 @@ cumo_na_make_view(VALUE self)
         break;
     }
 
-    if (na1 != NULL) {
-        cumo_na_index_mark_derived(na2, na1);
-    } else {
-        cumo_na_index_mark_filled(na2);
-    }
+    cumo_na_index_check_stray(na2);
     return view;
 }
 
@@ -2153,11 +2147,7 @@ cumo_na_reverse(int argc, VALUE *argv, VALUE self)
         break;
     }
 
-    if (na1 != NULL) {
-        cumo_na_index_mark_derived(na2, na1);
-    } else {
-        cumo_na_index_mark_filled(na2);
-    }
+    cumo_na_index_check_stray(na2);
     return view;
 }
 

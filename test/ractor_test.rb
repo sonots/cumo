@@ -49,6 +49,40 @@ class NArrayRactorTest < CumoTestBase
       release_destroyed_stream(stream)
     end
 
+    # A view took a wait another Ractor had only begun for one that was over,
+    # and read an index array that was still being filled.
+    def test_index_view_read_while_another_ractor_waits
+      out = run_child(<<~RUBY)
+        require "cumo"
+        Warning[:experimental] = false
+        waiter = Ractor.new do
+          a = Cumo::RObject[1]
+          t = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 3
+          a.sum while Process.clock_gettime(Process::CLOCK_MONOTONIC) < t
+        end
+        reader = Ractor.new do
+          n = 1 << 16
+          slow = Cumo::SFloat.new(3000, 3000).seq
+          slow.dot(slow).free
+          a = Cumo::Int32.new(n).seq
+          order = Array.new(n) { |i| (i * 7 + 1) % n }
+          wrong = 0
+          t = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 2.5
+          while Process.clock_gettime(Process::CLOCK_MONOTONIC) < t
+            Cumo::Int64.zeros(n).free
+            view = a[order]
+            slow.dot(slow).free
+            turned = view.reverse
+            wrong += 1 if Array.new(8) { |i| turned[i].to_i } != order.last(8).reverse
+          end
+          wrong
+        end
+        wrong, = [reader, waiter].map { |r| r.respond_to?(:take) ? r.take : r.value }
+        print "wrong: \#{wrong}"
+      RUBY
+      assert_match(/wrong: 0\z/, out)
+    end
+
     # The driver hands a stream's address out again soon after a destroy, so
     # the address alone does not say whether the stream a thread bound is the
     # one that holds it now.

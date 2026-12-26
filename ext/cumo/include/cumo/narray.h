@@ -244,6 +244,13 @@ typedef union {
     size_t *index;
 } cumo_stridx_t;
 
+// The host's copy of an index array.
+typedef struct {
+    size_t *entries;    // NULL until the host asks for all of them
+    bool    filled;     // entries hold the copy
+    bool    waited;     // the kernel that fills the array is done
+} cumo_na_index_host_t;
+
 typedef struct {
     cumo_narray_t base;
     VALUE    data;       // data object
@@ -259,8 +266,9 @@ typedef struct {
     // is worked out once, and it stays right even after the base has moved on.
     // SIZE_MAX marks a view that no base can hold.
     size_t   reach_end;
-    size_t index_sync_epoch;   // synchronizes counted when the index fills were
-                               // issued; SIZE_MAX when that is not known
+    // The host's copies of the index arrays this view owns, by dimension. NULL
+    // until the host reads one. See cumo_na_index_host.
+    cumo_na_index_host_t *index_host;
     // A view made from another one can point at the index arrays it already
     // has rather than copy them. index_owner keeps that view alive for as long
     // as this one borrows from it, and index_owned says which dimensions are
@@ -578,20 +586,6 @@ cumo_na_index_borrow(cumo_narray_view_t *nv, VALUE from)
     CumoGetNArrayView(from, nv1);
     nv->index_owner = (nv1->index_owned == 0 && RTEST(nv1->index_owner))
         ? nv1->index_owner : from;
-}
-
-// Called once a view built from another one has all its dimensions. A view that
-// owns index arrays built them here, so a fill is in flight and the first read
-// waits. One that borrows them all is as settled as the view it borrowed from.
-static inline void
-cumo_na_index_mark_derived(cumo_narray_view_t *nv, cumo_narray_view_t *nv1)
-{
-    if (nv->index_owned != 0) {
-        cumo_na_index_mark_filled(nv);
-    } else {
-        cumo_na_index_check_stray(nv);
-        nv->index_sync_epoch = nv1->index_sync_epoch;
-    }
 }
 
 // for Ractor support code

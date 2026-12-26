@@ -4720,6 +4720,111 @@ class NArrayTest < Test::Unit::TestCase
     end
   end
 
+  # A chunk of zeros comes back for the index array, so a loop that reads it
+  # before the kernel filling it has run finds the first element everywhere.
+  # What an operation takes is made up front, since making it can wait.
+  sub_test_case "a host loop over an index view waits for its index array" do
+    len = 64
+    order = (0...len).to_a
+    numbers = Array.new(len) { |i| (i * 5) + 1 }
+    bits = Array.new(len) { |i| (i * 5) % 7 < 3 ? 1 : 0 }
+    elements = { Cumo::RObject => numbers, Cumo::Int32 => numbers, Cumo::Bit => bits }
+    operations = lambda do |type, shape|
+      like = ->(t, list) { t.cast(list * (shape.inject(:*) / len)).reshape(*shape) }
+      into = ->(t) { ->(v) { t.zeros(*shape).store(v) } }
+      from = ->(source) { ->(v) { v.store(source) } }
+      list = elements[type].reverse
+      ops = {
+        "copy" => :copy.to_proc,
+        "to_a" => :to_a.to_proc,
+        "inspect" => :inspect.to_proc,
+        "each" => ->(v) { v.enum_for(:each).to_a },
+        "each_with_index" => ->(v) { v.enum_for(:each_with_index).to_a },
+        "stored into Int32" => into[Cumo::Int32],
+        "stored into RObject" => into[Cumo::RObject],
+        "stored into Bit" => into[Cumo::Bit],
+        "stored as rows" => ->(v) { type.zeros(2, *shape).store([v, v]) },
+        "stored as rows of RObject" => ->(v) { Cumo::RObject.zeros(2, *shape).store([v, v]) },
+        "store of numbers" => from[like[Cumo::Int32, list]],
+        "store of RObject" => from[like[Cumo::RObject, list]],
+        "store of an Array" => from[like[Cumo::Int32, list].to_a],
+      }
+      if type == Cumo::Bit
+        ops["where"] = :where.to_proc
+        ops["where2"] = :where2.to_proc
+        ops["count_true_cpu"] = :count_true_cpu.to_proc
+        [Cumo::Int32, Cumo::RObject].each do |t|
+          values = like[t, numbers]
+          ops["mask of #{t}"] = ->(v) { values[v] }
+        end
+        return ops
+      end
+      ops["map"] = ->(v) { v.map { |x| x + 1 } }
+      ops["map_with_index"] = ->(v) { v.map_with_index { |x, i| x + i } }
+      ops["inplace map"] = ->(v) { v.inplace.map { |x| x + 1 } }
+      ops["inplace map_with_index"] = ->(v) { v.inplace.map_with_index { |x, i| x + i } }
+      ops["inplace +"] = ->(v) { v.inplace + 1 }
+      ops["fill"] = ->(v) { v.fill(7) }
+      ops["seq"] = ->(v) { v.seq(3, 2) }
+      ops["rand"] = ->(v) { v.rand(-2, -1).store(v.lt(0)) }
+      ops["store of Bit"] = from[like[Cumo::Bit, bits]]
+      return ops unless type == Cumo::RObject
+
+      ops["logseq"] = ->(v) { v.logseq(0, 1, 2) }
+      ops["-@"] = :-@.to_proc
+      ops["+"] = ->(v) { v + v }
+      ops["eq"] = ->(v) { v.eq(numbers.last) }
+      ops["sum"] = :sum.to_proc
+      ops["isnan"] = :isnan.to_proc
+      ops["abs"] = :abs.to_proc
+      ops
+    end
+    elements.each do |type, list|
+      [[len], [len, 2], [2, len]].each do |shape|
+        test "#{type} #{shape}" do
+          slow = Cumo::SFloat.new(3000, 3000).seq
+          slow.dot(slow).free
+          axis = shape.index(len)
+          pick = shape.map { |n| n == len ? order : true }
+          plain = ->(x) { x.respond_to?(:to_a) ? x.to_a : x }
+          answer = lambda do |op, settle|
+            base = type.cast(list * (shape.inject(:*) / len)).reshape(*shape)
+            view = base[*pick]
+            Cumo::Int64.zeros(len).free
+            slow.dot(slow).free
+            turned = view.reverse(axis)
+            Cumo::CUDA::Runtime.cudaDeviceSynchronize if settle
+            [Array(op.call(turned)).map(&plain), base.to_a]
+          end
+          operations.call(type, shape).each do |name, op|
+            assert_equal(answer.call(op, true), answer.call(op, false), name)
+          end
+        end
+      end
+    end
+
+    test "one row or element of a view another stream made" do
+      slow = Cumo::SFloat.new(3000, 3000).seq
+      slow.dot(slow).free
+      a = Cumo::Int32.new(len).seq
+      stream = Cumo::CUDA::Stream.new(non_blocking: true)
+      make = lambda do
+        view = a[order]
+        Cumo::CUDA::Runtime.cudaDeviceSynchronize
+        stream.use
+        Cumo::Int64.zeros(len).free
+        slow.dot(slow).free
+        view.reverse
+      ensure
+        Cumo::CUDA::Stream.null.use
+      end
+      assert_equal(len - 1, make.call[0].to_i)
+      assert_equal(order.reverse, make.call.to_a)
+    ensure
+      stream&.destroy
+    end
+  end
+
   test "a shape whose element count overflows raises" do
     assert_raise(RangeError) { Cumo::Int8.new((2**62) + 1, 4) }
     assert_raise(RangeError) { Cumo::Bit.new((2**62) + 1, 4) }
@@ -6250,6 +6355,16 @@ class NArrayTest < Test::Unit::TestCase
     assert_equal([0] * 11, out.scan(/offset = (\d+)/).flatten.map(&:to_i))
   end
 
+  test "debug_info prints an index view of no rows" do
+    out = run_child(<<~RUBY)
+      require "cumo/narray"
+      v = Cumo::Int32.new(4, 3).seq[[2, 0, 1], true]
+      [v, v[1...1, true], v[[], true], v[[], true].reverse(0), v[[], true].transpose].each(&:debug_info)
+    RUBY
+    want = ["index[0]=[ 24 0 12 ]", *["index[0]=[ ]"] * 3, "index[1]=[ ]"]
+    assert_equal(want, out.scan(/index\[\d\]=\[.*?\]/))
+  end
+
   # The zeroing also kept every host loop off an empty buffer. What reads one
   # now is a segmentation fault, so a child takes these; to_a nests the way
   # numpy's tolist does.
@@ -7018,6 +7133,63 @@ class NArrayTest < Test::Unit::TestCase
     b = Cumo::DFloat.cast(xs).reshape(rows, n / rows)
     assert_equal(xs.sum, b.sum(axis: 1).to_a.sum)
     assert_equal(xs.min, b.min(axis: 1).to_a.min)
+  end
+
+  # A long index array gives the host its first entry alone and all of them at
+  # the next read, and a view that borrows the array reads the same copy.
+  [5, 3000].each do |n|
+    test "an index view of #{n} rows answers one row or element at a time" do
+      order = Array.new(n) { |i| ((i * 7) + 1) % n }
+      want = order.map { |i| [i * 2, (i * 2) + 1] }
+      make = -> { Cumo::Int32.new(n, 2).seq[order, true] }
+      [0, n / 2, -1].permutation do |rows|
+        view = make.call
+        assert_equal(want.values_at(*rows), rows.map { |i| view[i, true].to_a })
+      end
+      view = make.call
+      turned = view.transpose
+      assert_equal([want[1][1], want[2][0], want[3][1]], [turned[1, 1], view[2, 0], turned[1, 3]].map(&:to_i))
+      assert_equal(want.reverse.first(3), Array.new(3) { |i| view.reverse(0)[i, true].to_a })
+      assert_equal(want.flatten.last(3), Array.new(3) { |i| view[(n * 2) - 3 + i].to_i })
+      assert_equal(want.map(&:sum), view.sum(axis: 1).to_a)
+    end
+  end
+
+  test "an index view holds one host copy of its index array and frees it" do
+    n = 100_000
+    order = (0...n).to_a
+    a = Cumo::Int8.zeros(n, 1)
+    view = a[order, true]
+    before = ObjectSpace.memsize_of(view)
+    turned = view.transpose
+    borrower = ObjectSpace.memsize_of(turned)
+    view.sum
+    assert_equal(before, ObjectSpace.memsize_of(view))
+    held = Array.new(3) do |i|
+      turned[0, i]
+      ObjectSpace.memsize_of(view) - before
+    end
+    assert_operator(held[0], :<, n)
+    assert_include(n * 8..(n * 8) + 64, held[1])
+    view.to_a
+    assert_equal([held[1], held[1]], [held[2], ObjectSpace.memsize_of(view) - before])
+    assert_equal(borrower, ObjectSpace.memsize_of(turned))
+
+    omit "needs /proc/self/status" unless File.readable?("/proc/self/status")
+    rss = -> { File.read("/proc/self/status")[/VmRSS:\s+(\d+)/, 1].to_i }
+    read = lambda do |times|
+      times.times do |i|
+        v = view.reverse(0)
+        3.times { |k| v[k, 0] }
+        GC.start if (i % 50).zero?
+      end
+      GC.start
+    end
+    read.call(60)
+    start = rss.call
+    read.call(300)
+    # the copies alone would be 300 * 100_000 * 8 bytes = 240 MB
+    assert_operator(rss.call - start, :<, 100_000)
   end
 
   test "copy of a view built from an index array" do

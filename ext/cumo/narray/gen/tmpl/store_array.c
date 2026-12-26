@@ -23,6 +23,9 @@ static void
 
     CUMO_INIT_COUNTER(lp, n);
     CUMO_INIT_PTR_IDX(lp, 0, p1, s1, idx1);
+    //<% if c_iter.include? 'robject' %>
+    idx1 = cumo_na_ndloop_host_index(lp, 0);
+    //<% end %>
     v1 = lp->args[1].value;
     i = 0;
 

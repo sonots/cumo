@@ -42,6 +42,9 @@ typedef struct CUMO_NA_LOOP_XARGS {
                            // Kept because some loops move the arg's value from
                            // row to row, and the hold has to go back to the
                            // array it was taken on.
+    cumo_narray_view_t *view;  // the arg, whose index arrays its iterators
+                           // walk, or NULL if it is no view. A struct for the
+                           // reason above.
 } cumo_na_loop_xargs_t;
 
 typedef struct CUMO_NA_MD_LOOP {
@@ -72,8 +75,7 @@ typedef struct CUMO_NA_MD_LOOP {
 } cumo_na_md_loop_t;
 
 // What a host loop reads through: the pinned copy of the byte range each
-// input walks, and host copies of its index arrays. The originals are kept
-// to put back at release.
+// input walks. The device pointers are kept to put back at release.
 typedef struct CUMO_NA_HOST_STAGE {
     int      narg;
     int      ndim;       // dimensions walked, the outer loop's and the user function's
@@ -83,8 +85,6 @@ typedef struct CUMO_NA_HOST_STAGE {
     size_t  *min;        // per arg: first byte of the range copied
     size_t  *len;        // per arg: bytes in the range, or in a row
     size_t  *off;        // per arg: where its copy starts in the buffer
-    size_t **idx;        // per (dim, arg): the device index array LITER held
-    size_t **host_idx;   // per (dim, arg): its host copy
     cumo_cuda_stage_t stage;
     size_t epoch;        // the launch count when the whole range was copied
     size_t row_epoch;    // the launch count when the current row was copied
@@ -443,6 +443,7 @@ ndloop_alloc(cumo_na_md_loop_t *lp, cumo_ndfunc_t *nf, VALUE args,
         lp->xargs[j].flag = (j<lp->nin) ? CUMO_NDL_READ : CUMO_NDL_WRITE;
         lp->xargs[j].free_user_iter = 0;
         lp->xargs[j].lock = NULL;
+        lp->xargs[j].view = NULL;
     }
 
     for (i=0; i<=max_nd; i++) {
@@ -489,6 +490,37 @@ ndloop_alloc(cumo_na_md_loop_t *lp, cumo_ndfunc_t *nf, VALUE args,
 
 
 static void ndloop_unstage_host_reads(cumo_na_md_loop_t *lp);
+
+static inline cumo_na_md_loop_t *
+ndloop_of_user(cumo_na_loop_t *user)
+{
+    return (cumo_na_md_loop_t*)((char*)user - offsetof(cumo_na_md_loop_t, user));
+}
+
+// Points argument j at the host's copies of the index arrays it walks
+// dimensions from..to through.
+static void
+ndloop_host_index(cumo_na_md_loop_t *lp, int j, int from, int to)
+{
+    int i;
+
+    for (i=from; i<to; i++) {
+        if (LITER(lp,i,j).idx) {
+            LITER(lp,i,j).idx = cumo_na_index_host(lp->xargs[j].view, LITER(lp,i,j).idx);
+        }
+    }
+}
+
+size_t *
+cumo_na_ndloop_host_index(cumo_na_loop_t *user, int j)
+{
+    size_t *idx = user->args[j].iter[0].idx;
+
+    if (idx == NULL) {
+        return NULL;
+    }
+    return cumo_na_index_host(ndloop_of_user(user)->xargs[j].view, idx);
+}
 
 // Whether the loop wrote an array that was there before it: an input it
 // overwrites, or an output it took over from an input. A new output is
@@ -704,6 +736,7 @@ ndloop_set_stepidx(cumo_na_md_loop_t *lp, int j, VALUE vna, int *dim_map, int rw
         rb_bug("invalid value for read-write flag");
     }
     CumoGetNArray(vna,na);
+    lp->xargs[j].view = na->type == CUMO_NARRAY_VIEW_T ? (cumo_narray_view_t*)na : NULL;
     nd = LARG(lp,j).ndim;
 
     switch(CUMO_NA_TYPE(na)) {
@@ -744,8 +777,8 @@ ndloop_set_stepidx(cumo_na_md_loop_t *lp, int j, VALUE vna, int *dim_map, int rw
                 }
             } else if (n==1) {
                 if (CUMO_SDX_IS_INDEX(sdx)) {
-                    cumo_na_index_wait_fill((cumo_narray_view_t *)na);
-                    LITER(lp,0,j).pos += CUMO_SDX_GET_INDEX(sdx)[0];
+                    LITER(lp,0,j).pos += cumo_na_index_host_at(
+                            (cumo_narray_view_t *)na, CUMO_SDX_GET_INDEX(sdx), 0);
                 }
             }
             nd--;
@@ -1396,6 +1429,10 @@ cumo_ndfunc_set_bufcp(cumo_ndfunc_t *nf, cumo_na_md_loop_t *lp)
             LARG(lp,j).iter = buf_iter;
             //printf("in cumo_ndfunc_set_bufcp(1): lp->user.args[%d].iter=%lx\n",j,(size_t)(LARG(lp,j).iter));
             LBUFCP(lp,j)->src_ptr = LARG(lp,j).ptr;
+            if (!LBUFCP(lp,j)->buf_on_device) {
+                // The copies in and out of the buffer walk these on the host.
+                ndloop_host_index(lp, j, lp->ndim, lp->ndim + ndim);
+            }
             if (LBUFCP(lp,j)->buf_on_device) {
                 LARG(lp,j).ptr = LBUFCP(lp,j)->buf_ptr = cumo_cuda_runtime_malloc(sz);
             }
@@ -1475,39 +1512,6 @@ cumo_na_make_indexer_buffer_copy(cumo_na_buffer_copy_t* lp)
     return indexer;
 }
 
-// The index arrays live in device memory and are filled by kernels, so a host
-// loop must not read them until those kernels are done.
-static void
-ndloop_sync_src_index(cumo_na_buffer_copy_t *lp)
-{
-    int i;
-    for (i=0; i<lp->ndim; i++) {
-        if (LITER_SRC(lp,i).idx) {
-            CUMO_SHOW_SYNCHRONIZE_WARNING_ONCE("ndloop buffer copy", "any");
-            cumo_cuda_runtime_device_synchronize();
-            return;
-        }
-    }
-}
-
-// Same for the index arrays the user function itself walks, which it reads on
-// the host whenever the data it indexes is host memory.
-static void
-ndloop_sync_user_index(cumo_na_md_loop_t *lp)
-{
-    int i, j;
-    for (j=0; j<lp->narg; j++) {
-        if (LARG(lp,j).iter == NULL) continue;
-        for (i=0; i<LARG(lp,j).ndim; i++) {
-            if (LARG(lp,j).iter[i].idx == NULL) continue;
-            if (cumo_cuda_runtime_is_device_memory(LARG(lp,j).ptr)) break;
-            CUMO_SHOW_SYNCHRONIZE_WARNING_ONCE("ndloop", "any");
-            cumo_cuda_runtime_device_synchronize();
-            return;
-        }
-    }
-}
-
 void cumo_ndloop_copy_to_buffer_kernel_launch(cumo_na_iarray_stridx_t *a, cumo_na_indexer_t* indexer, char *buf, size_t elmsz);
 
 // Make contiguous memory for ops not supporting index or stride (step) loop
@@ -1531,7 +1535,6 @@ ndloop_copy_to_buffer(cumo_na_buffer_copy_t *lp)
 
     // A host buffer is read by a host loop, which an async kernel is not
     // ordered against, so copy it on the host as well.
-    ndloop_sync_src_index(lp);
 
     //printf("\nto_buf nd=%d elmsz=%ld\n",nd,elmsz);
     DBG(printf("<to buf> ["));
@@ -1593,8 +1596,6 @@ ndloop_copy_from_buffer(cumo_na_buffer_copy_t *lp)
         cumo_ndloop_copy_from_buffer_kernel_launch(&a, &indexer, lp->buf_ptr, lp->elmsz);
         return;
     }
-
-    ndloop_sync_src_index(lp);
 
     //printf("\nfrom_buf nd=%d elmsz=%ld\n",nd,elmsz);
     DBG(printf("<from buf> ["));
@@ -1729,50 +1730,15 @@ loop_is_using_idx(cumo_na_md_loop_t *lp)
 }
 
 // The md-loops below find each position by reading an index array on the host,
-// whatever memory the data it indexes lives in, and a kernel filled that array.
-// ndloop_sync_user_index covers the dimensions the user function walks; these
-// are the ones ndloop walks itself.
+// whatever memory the data it indexes lives in. The dimensions the user function
+// walks are left alone, since a kernel may be what walks them.
 static void
-ndloop_sync_device(void)
-{
-    CUMO_SHOW_SYNCHRONIZE_WARNING_ONCE("ndloop", "any");
-    cumo_cuda_runtime_device_synchronize();
-}
-
-// An argument walked through an index array is a view whose fills were counted,
-// so ask that view rather than stopping the device outright: one that settled
-// since costs nothing, and one that has not settles every other argument with
-// it. The index an iterator walks belongs to the view this argument was built
-// from, which ndloop_set_stepidx put in LARG(lp,j).value.
-static void
-ndloop_wait_arg_index(cumo_na_md_loop_t *lp, int j)
-{
-    cumo_narray_t *na;
-    VALUE v;
-
-    if (!loop_arg_is_using_idx(lp, j)) {
-        return;
-    }
-    v = LARG(lp,j).value;
-    if (!CumoIsNArray(v)) {
-        ndloop_sync_device();
-        return;
-    }
-    CumoGetNArray(v, na);
-    if (na->type != CUMO_NARRAY_VIEW_T) {
-        ndloop_sync_device();
-        return;
-    }
-    cumo_na_index_wait_fill((cumo_narray_view_t *)na);
-}
-
-static void
-ndloop_sync_md_index(cumo_na_md_loop_t *lp)
+ndloop_host_md_index(cumo_na_md_loop_t *lp)
 {
     int j;
 
     for (j=0; j<lp->narg; j++) {
-        ndloop_wait_arg_index(lp, j);
+        ndloop_host_index(lp, j, 0, lp->ndim);
     }
 }
 
@@ -2139,14 +2105,15 @@ ndloop_stage_row_len(cumo_na_md_loop_t *lp, int j)
 // Reads the inputs of a host loop into pinned memory and points the
 // iterators at the copy, so that the loop's pointer arithmetic lands there
 // unchanged. Index arrays come over first, since the range an input walks
-// is read off them. The whole range is copied once when it fits the cache;
-// otherwise each row is copied as the loop reaches it, and an input whose
-// rows alone do not fit is read where it is.
+// is read off them, and ndloop_host_md_index has brought the outer ones. The
+// whole range is copied once when it fits the cache; otherwise each row is
+// copied as the loop reaches it, and an input whose rows alone do not fit is
+// read where it is.
 static void
 ndloop_stage_host_reads(cumo_na_md_loop_t *lp)
 {
     cumo_na_host_stage_t *hs;
-    int nd, narg, i, j;
+    int nd, narg, j;
     size_t total = 0, rows = 0;
 
     if (!CUMO_NDF_TEST(lp->ndfunc, CUMO_NDF_HOST_READ) || lp->hs) return;
@@ -2162,8 +2129,6 @@ ndloop_stage_host_reads(cumo_na_md_loop_t *lp)
     hs->min = ZALLOC_N(size_t, narg);
     hs->len = ZALLOC_N(size_t, narg);
     hs->off = ZALLOC_N(size_t, narg);
-    hs->idx = ZALLOC_N(size_t*, (size_t)nd * narg);
-    hs->host_idx = ZALLOC_N(size_t*, (size_t)nd * narg);
 
     for (j=0; j<narg; j++) {
         VALUE v = LARG(lp,j).value;
@@ -2172,18 +2137,7 @@ ndloop_stage_host_reads(cumo_na_md_loop_t *lp)
         if (lp->xargs[j].flag != CUMO_NDL_READ || lp->xargs[j].bufcp) continue;
         if (!CumoIsNArray(v) || LARG(lp,j).ptr == NULL) continue;
 
-        for (i=0; i<nd; i++) {
-            size_t *idx = LITER(lp,i,j).idx;
-            size_t n = lp->n[i];
-            size_t *h;
-            if (idx == NULL) continue;
-            h = ALLOC_N(size_t, n);
-            hs->idx[i*narg+j] = idx;
-            hs->host_idx[i*narg+j] = h;
-            LITER(lp,i,j).idx = h;
-            cumo_cuda_runtime_check_status(
-                cumo_cuda_runtime_memcpy_to_host(h, idx, n * sizeof(size_t)));
-        }
+        ndloop_host_index(lp, j, lp->ndim, nd);
         // Its data is host memory already.
         if (rb_obj_is_kind_of(v, cumo_cRObject)) { hs->direct++; continue; }
 
@@ -2263,12 +2217,6 @@ ndloop_stage_before_row(cumo_na_md_loop_t *lp)
     }
 }
 
-static inline cumo_na_md_loop_t *
-ndloop_of_user(cumo_na_loop_t *user)
-{
-    return (cumo_na_md_loop_t*)((char*)user - offsetof(cumo_na_md_loop_t, user));
-}
-
 // After a yield: the block may have written the element the user function
 // reads next, which is copied again on its own so that a block writing at
 // every element costs an element, not a row, each time.
@@ -2332,24 +2280,18 @@ static void
 ndloop_unstage_host_reads(cumo_na_md_loop_t *lp)
 {
     cumo_na_host_stage_t *hs = lp->hs;
-    int i, j;
+    int j;
 
     if (hs == NULL) return;
     lp->hs = NULL;
     for (j=0; j<hs->narg; j++) {
         if (hs->ptr[j]) LARG(lp,j).ptr = hs->ptr[j];
-        for (i=0; i<hs->ndim; i++) {
-            if (hs->idx[i*hs->narg+j]) LITER(lp,i,j).idx = hs->idx[i*hs->narg+j];
-            if (hs->host_idx[i*hs->narg+j]) xfree(hs->host_idx[i*hs->narg+j]);
-        }
     }
     cumo_cuda_runtime_stage_free(&hs->stage);
     xfree(hs->ptr);
     xfree(hs->min);
     xfree(hs->len);
     xfree(hs->off);
-    xfree(hs->idx);
-    xfree(hs->host_idx);
     xfree(hs);
 }
 
@@ -2367,10 +2309,7 @@ loop_narray(cumo_ndfunc_t *nf, cumo_na_md_loop_t *lp)
         return;
     }
 
-    // One wait settles every index array the loop below reads, so the loop
-    // reads them without one of its own.
-    ndloop_sync_md_index(lp);
-    ndloop_sync_user_index(lp);
+    ndloop_host_md_index(lp);
     ndloop_stage_host_reads(lp);
 
     if (nd==0 || CUMO_NDF_TEST(nf,CUMO_NDF_INDEXER_LOOP)) {
@@ -2580,7 +2519,7 @@ loop_inspect(cumo_ndfunc_t *nf, cumo_na_md_loop_t *lp)
     cumo_na_text_func_t func = (cumo_na_text_func_t)(nf->func);
     VALUE buf, opt;
 
-    ndloop_sync_md_index(lp);
+    ndloop_host_md_index(lp);
     ndloop_stage_host_reads(lp);
 
     nd = lp->ndim;
@@ -2727,14 +2666,9 @@ loop_store_subnarray(cumo_ndfunc_t *nf, cumo_na_md_loop_t *lp, int i0, size_t *c
     LITER(lp,i0,1).pos = LITER(lp,0,1).pos;
     LARG(lp,1).shape = &lp->sub_narray_len;
 
-    // The sub-narray binds its own index array here, after the entry point
-    // looked, so the wait for the kernel that filled it belongs here too. The
-    // destination was asked about at the entry point, which waits only if it
-    // has not settled, so a row that binds no index the loop below walks has
-    // nothing left to ask. An index on the row's last dimension goes to the
-    // per-dtype store iterator, which waits for itself where it reads one on
-    // the host.
-    ndloop_wait_arg_index(lp, 1);
+    // The sub-narray binds its own index arrays here, after the entry point
+    // looked.
+    ndloop_host_index(lp, 1, 0, nd);
 
     // loop body
     reach = ALLOCA_N(bool, nd+1);
@@ -2768,6 +2702,7 @@ loop_store_subnarray(cumo_ndfunc_t *nf, cumo_na_md_loop_t *lp, int i0, size_t *c
     // that a row already copied can be freed from inside the next one.
     ndloop_unlock_arg(lp, 1);
     lp->sub_narray = Qnil;
+    lp->xargs[1].view = NULL;
     LARG(lp,1).value = Qnil;
     LARG(lp,1).ptr = NULL;
     LARG(lp,1).shape = saved_shape;
@@ -2787,8 +2722,7 @@ loop_store_rarray(cumo_ndfunc_t *nf, cumo_na_md_loop_t *lp)
         return;
     }
 
-    ndloop_sync_md_index(lp);
-    ndloop_sync_user_index(lp);
+    ndloop_host_md_index(lp);
 
     // counter
     c = ALLOCA_N(size_t, nd+1);
@@ -2974,7 +2908,7 @@ loop_narray_to_rarray(cumo_ndfunc_t *nf, cumo_na_md_loop_t *lp)
     VALUE *a;
     volatile VALUE a0;
 
-    ndloop_sync_md_index(lp);
+    ndloop_host_md_index(lp);
     ndloop_stage_host_reads(lp);
 
     // alloc counter
@@ -3062,7 +2996,7 @@ loop_narray_with_index(cumo_ndfunc_t *nf, cumo_na_md_loop_t *lp)
         return;
     }
 
-    ndloop_sync_md_index(lp);
+    ndloop_host_md_index(lp);
     ndloop_stage_host_reads(lp);
 
     // pass total ndim to iterator
