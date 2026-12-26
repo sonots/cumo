@@ -1,3 +1,9 @@
+# 0.19.1 (2026/12/26)
+
+Fixes:
+
+* Fix a slowdown in programs that make many small calls. The checks added in 0.19.0 made decoding with small language models up to about 4% slower than on 0.18.0. The checks stay but cost less, most of all in `dot`, and the programs measured are within about 2% of 0.18.0 (PR #767)
+
 # 0.19.0 (2026/12/26)
 
 Breaking changes:
