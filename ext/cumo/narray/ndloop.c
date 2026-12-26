@@ -2788,6 +2788,7 @@ loop_store_rarray(cumo_ndfunc_t *nf, cumo_na_md_loop_t *lp)
     }
 
     ndloop_sync_md_index(lp);
+    ndloop_sync_user_index(lp);
 
     // counter
     c = ALLOCA_N(size_t, nd+1);

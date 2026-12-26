@@ -4696,6 +4696,28 @@ class NArrayTest < Test::Unit::TestCase
       b.real = Cumo::DFloat.new(n).seq(100)
       assert_equal([Complex(100, 0), Complex(101, 0)], b.to_a.first(2))
     end
+
+    # A chunk of zeros comes back for the index array, so a loop that runs
+    # before the kernel filling it writes every element of a row to the first.
+    test "rows with nothing to store into an index view of RObject" do
+      len = 64
+      slow = Cumo::SFloat.new(3000, 3000).seq
+      slow.dot(slow).free
+      {
+        [2, len] => [[], [nil, nil], [nil, [0]], [Cumo::RObject.new(0)]],
+        [2, 2, len] => [[], [nil, nil], [Cumo::RObject.new(0, len)]],
+      }.each do |shape, sources|
+        sources.each do |source|
+          a = Cumo::RObject.new(*shape).fill(9)
+          rest = [true] * (shape.size - 1)
+          view = a[*rest, (0...len).to_a]
+          Cumo::Int64.zeros(len).free
+          slow.dot(slow)
+          view.reverse(-1).store(source)
+          assert_equal([0], a.to_a.flatten.uniq, "#{shape} from #{source.inspect}")
+        end
+      end
+    end
   end
 
   test "a shape whose element count overflows raises" do
