@@ -4621,6 +4621,25 @@ class NArrayTest < Test::Unit::TestCase
       end
     end
 
+    test "comparison of RObject over a recycled chunk" do
+      len = 4096
+      x = Array.new(len) { |i| i }
+      y = Array.new(len) { |i| i + i % 3 - 1 }
+      a = Cumo::RObject.cast(x)
+      b = Cumo::RObject.cast(y)
+      slow = Cumo::SFloat.new(3000, 3000).seq
+      slow.dot(slow).free
+      ops = { eq: :==, ne: :!=, gt: :>, ge: :>=, lt: :<, le: :<=, nearly_eq: :== }
+      ops.each do |name, op|
+        expected = x.zip(y).map { |l, r| l.public_send(op, r) ? 1 : 0 }
+        [0, -1].each do |stale|
+          slow.dot(slow)
+          Cumo::Int8.new(len / 8).fill(stale).free
+          assert_equal(expected, a.public_send(name, b).to_a, "#{name} over #{stale}")
+        end
+      end
+    end
+
     # A frozen string is pointed at rather than copied, so nothing is written.
     test "store_binary of a frozen string" do
       a = Cumo::DFloat.new(n).seq(1)

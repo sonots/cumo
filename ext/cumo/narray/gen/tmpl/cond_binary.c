@@ -21,6 +21,7 @@ static void
         CUMO_INIT_PTR(lp, 1, p2, s2);
         CUMO_INIT_PTR_BIT(lp, 2, a3, p3, s3);
         CUMO_SHOW_SYNCHRONIZE_FIXME_WARNING_ONCE("<%=name%>", "<%=type_name%>");
+        cumo_cuda_runtime_device_synchronize();
         for (; i--;) {
             CUMO_GET_DATA_STRIDE(p1,s1,dtype,x);
             CUMO_GET_DATA_STRIDE(p2,s2,dtype,y);
