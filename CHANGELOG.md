@@ -1,3 +1,54 @@
+# 0.19.0 (2026/12/26)
+
+Breaking changes:
+
+* `dot` raises `Cumo::NArray::ShapeError` when the two axes it sums over differ in length. The integer classes and `RObject` stretched an axis of length 1, so `Cumo::Int32.ones(2, 3).dot(Cumo::Int32.ones(1, 2))` gave an answer, and two 1-dimensional arrays did so in every numeric class. A number counts as an array of length 1, so `Cumo::Int32[1, 2].dot(2)` raises too. Numo still stretches the axis. For vectors use `a.mulsum(b)`, and for matrices `a[false, :new].mulsum(b[false, :new, true, true], axis: -2)`. The check costs `dot` of two 16x16 matrices about 10%, and larger ones less (PR #761)
+* Storing an NArray into one that is too small for it raises `Cumo::NArray::ShapeError`. `Cumo::DFloat.new(1).store(Cumo::DFloat[4, 7])` kept the 4 and dropped the 7, and assigning several rows to `x[0, true]` kept one of them. `store`, `[]=`, `real=` and `imag=` are covered. Slice the source first to store a part of it. Values that broadcast to the receiver, and a Ruby Array, are stored as before (PR #729)
+* The pooling and convolution methods raise `ArgumentError` for a negative `pad`. `max_pool` and `avg_pool` took it as a crop, so a sign mistake went unnoticed. Slice the array first to crop it. `conv` and `conv_transpose` raised `Cumo::CUDA::CUDNNError` (PR #718)
+* `batch_norm`, `fixed_batch_norm` and `batch_norm_backward` normalize over the batch alone when `axis` is `[0]`, which is the default. Since 0.5.1 they normalized each channel instead on an array of three or more dimensions, and read only the first entries of `gamma` and the other parameters. To normalize each channel, pass every axis but 1, such as `axis: [0, 2, 3]`, and parameters of one element per channel. Any other `axis` raises `ArgumentError` or `Cumo::NArray::ShapeError`, and an array of more than five dimensions raises `ArgumentError` (PR #717)
+* `gemm`, and `dot` of the floating-point and complex classes, broadcast the axes that stack matrices, as Numo's `dot` does. They paired the matrices by count, so (4, 1) stacked against (4) gave 4 matrices where it gives (4, 4) now, an axis of length 1 could be dropped from the answer, and (2, 4) against (4) raised. Axes that do not broadcast but hold as many matrices, such as (2, 3) against (6), now raise `Cumo::NArray::ShapeError` where they gave an answer. Reshape both to the same axes to pair the matrices in order (PR #715)
+* In the C API, `cumo_na_step_sequence` takes `double *pend` before `pstep`, `cumo_na_store_rary_fetch` takes `bool *single` at the end, and `cumo_cuda_cudnn_GetBatchNormMode` takes the number of dimensions of the input first. Rebuild an extension that uses them (PR #754, PR #721, PR #717)
+
+Fixes:
+
+* Fix `cov` answering wrong values without an error. `Cumo::UInt16[0, 40000].cov(Cumo::Int16[0, 1])` read 40000 as -25536. Integers next to `HFloat`, `BFloat` or `SFloat` were rounded to that class first, so `Cumo::Int32[1000, 1001].cov(Cumo::BFloat[0, 1])` gave a covariance of 0 where it is 0.5. Weights of a narrow class wrapped or rounded, `HFloat` data overflowed in the sums, and an array with the `inplace` flag was overwritten. The class of the answer is the same as before (PR #766, PR #765, PR #746, PR #744)
+* Fix `outer` counting `axis` in the receiver when the argument has more dimensions. A valid axis raised `ArgumentError`, or a negative one multiplied along another axis (PR #765)
+* Fix `cov` raising for weights with 1-dimensional data, for `Bit` weights, for a 0-dimensional receiver, and for a Ruby Array as the second variable (PR #764, PR #746, PR #745)
+* Fix `insert` putting the values of a negative index in the wrong places. `Cumo::Int32[1, 2, 3].insert(-1, [8, 9])` was [9, 1, 2, 3, 8], and is now [1, 2, 3, 8, 9] as with `Array#insert`. `insert` no longer changes the index array it is given, and takes a frozen one. A single position works with `axis` on an array of any number of dimensions. `insert` raises `IndexError` for an index before the start and `TypeError` for a `Bit` index, and `insert` and `delete` raise `ArgumentError` for an `axis` out of range (PR #764, PR #763, PR #748, PR #743)
+* Fix `dot` of a 0-dimensional array with a number, which raised `NoMethodError`, and with an array of length 1, which raised on the floating-point and complex classes. `Cumo::RObject.asarray` of a single object now has the shape [1], as the other classes have (PR #763)
+* Fix memory being shared between two arrays after a kernel launch fails inside `at`, and an invalid pointer being freed after an operation runs out of memory (PR #762)
+* Fix the operation after a rescued `Cumo::CUDA::OutOfMemoryError` raising "out of memory" itself. It could also raise when the pool had freed unused memory and the allocation had worked in the end (PR #759)
+* Fix `RObject` arrays losing elements to the GC, which crashed the process or turned an element into another object. It happened when the GC ran during `reshape!`, `tril!` or `triu!`, and during an operation on a view made with an index array (PR #758, PR #749)
+* Fix the methods of `Cumo::NMath` crashing the process when given an Array of nils. They raise `TypeError`, as `Cumo::NArray.cast` now does (PR #757)
+* Fix `bincount` with weights reading the wrong rows, or memory outside the array, when the values or the weights are a view of one row (PR #756)
+* Fix an operator answering wrong when both operands have the `inplace` flag and overlap, as in `a.inplace + a.reverse.inplace`, and `Bit#mask` selecting the wrong elements when the mask has the flag and overlaps the values (PR #755)
+* Fix the last element of an array made from a decimal step passing the end. `Cumo::DFloat[0.0.step(0.3, 0.1)]` ended with 0.30000000000000004, and now ends with 0.3 as `to_a` does. `Cumo::Int32[0...0]` is empty where it was [0], and `Cumo::Int32[0..4.35 * 100]` has 435 elements where it had 436 (PR #754)
+* Fix the reductions of `RObject` ignoring `nan: true`. An element counts as a NaN when its `nan?` says so. Without `nan: true`, `min`, `max`, `minimum` and `maximum` now pass over a NaN as they do on `DFloat` (PR #753)
+* Fix `&`, `|`, `^`, `~` and `reciprocal` of `RObject` raising `NoMethodError` for numbers. They call the operators of the element, and `reciprocal` is `1 / x` as Ruby computes it (PR #752)
+* Fix `RObject#conj` returning `Complex` elements unchanged. It calls `conj` on each element, so it raises `NoMethodError` for an element that has none, such as a String, where it returned the array (PR #751)
+* Fix a complex array converted to `RObject` holding the whole array in every element. Arithmetic, `dot` and `concatenate` of the two classes were wrong too (PR #750)
+* Fix `Cumo::Linalg.expm` answering wrong for an array with the `inplace` flag. `norm`, `eig` with `left: true`, `lstsq` and `percentile` with an `axis` answered right but changed such an array, and so did `dot` and `fftconvolve` for a 0-dimensional one (PR #747)
+* Fix `linspace` and `logspace`. One point gave NaN or an unrelated number and now gives the start, the last point could miss the end value, and the integer classes could come out one too low. `Cumo::Int32.linspace(-5, 5, 16)[9]` was 0 and is now 1. `seq` of the integer classes with a decimal step also came out one too low at times (PR #742, PR #741, PR #740)
+* Fix `cumsum` and `cumprod` with `nan: true` keeping the NaNs before the first number, which are 0 and 1 now. A NaN that the computation itself makes, as Inf - Inf, now stays to the end instead of starting over (PR #739)
+* Fix an operation on an array that was never initialized, such as `Cumo::DFloat.allocate`, reading invalid memory on the GPU. Every operation after it failed too. It now raises `RuntimeError` (PR #738)
+* Fix operations reading or writing memory they do not own when a class overrides `allocate`, `cast` or `dup`. `gemm`, `bincount`, `add_at`, `quantize_symmetric`, the elementwise operations and storing an Array of arrays were affected. An answer of another element type raises `TypeError` (PR #737, PR #736, PR #735, PR #726)
+* Fix `median` wrapping around or overflowing on an even count of large elements. `Cumo::Int32[2**30, 2**30].median` was negative (PR #734)
+* Fix `Cumo::CUDA::ReductionKernel` raising `Cumo::CUDA::CompileError` for a long axis when its reduce expression, identity or post expression uses an input passed as a number (PR #733)
+* Fix `to_i`, `to_f`, `to_c`, `Cumo::Linalg.norm` and `Cumo::Linalg.cond` raising `NoMethodError` under compatible mode (PR #732, PR #730)
+* Fix `CUMO_DUMP_CUDA_SOURCE_ON_ERROR=1` hiding the compile error it was meant to explain (PR #731)
+* Fix an Array that holds an empty row losing its last rows. `Cumo::DFloat.cast([[], [7]])` was [[0]], and is now [[0], [7]]. An empty row counts in the shape, so `Cumo::DFloat.cast([[7], []])` has the shape [2, 1] where it had [1, 1] (PR #728)
+* Fix complex `asinh`, `asin` and `acos` losing digits at large values and near 0. `asinh(-1e4)` was -Infinity on `SComplex`. They take about 1.3 times as long on `DComplex` (PR #727)
+* Fix `batch_norm` failing when the receiver or `y:` is an `HFloat` or `BFloat` view that starts at an odd element. Every operation after it failed too (PR #724)
+* Fix `gemm` and the cuDNN methods, such as `conv` and `batch_norm`, answering garbage or raising when the array they write to shares memory with an input (PR #723, PR #722)
+* Fix 0-dimensional arrays being dropped from an Array. `Cumo::DFloat[x.sum, y.sum]` was empty, `x.append([x.sum])` appended nothing, and `x[[x.max_index, 0]]` raised. `a[0..1, true] = [a[1, true], a[0, true]]` now swaps the two rows, where it left both alike. `RObject` takes the element out of such an array (PR #721)
+* Fix `Cumo::CUDA::ElementwiseKernel` reading an input after an output overwrote it, when the same array is given for both (PR #720)
+* Fix `divmod` answering wrong when an operand has the `inplace` flag, is an Array or is of another class. `Cumo::Int64[-7].divmod([3])` gave -2 and -1, and gives -3 and 2 (PR #719)
+* Fix `percentile` with integers far apart wrapping around. `Cumo::Int16[-20000, 20000].percentile(50)` was -32768 (PR #716)
+
+Changes:
+
+* The setup in the README no longer adds the current directory to `CPATH`, `LIBRARY_PATH` and `LD_LIBRARY_PATH` when they are not set. If you copied the old lines into your shell profile, copy the new ones (PR #760)
+
 # 0.18.0 (2026/12/12)
 
 Breaking changes:
