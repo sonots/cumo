@@ -146,7 +146,12 @@ module Cumo::CUDA
       Runtime.cudaDeviceGetAttributes(89, Runtime.cudaGetDevice) == 1
     end
 
+    def omit_unless_launches_return_early
+      omit "a launch waits for its kernel here" if ENV["CUDA_LAUNCH_BLOCKING"] == "1"
+    end
+
     test "a host loop waits for every stream where the host may not touch memory while a kernel runs" do
+      omit_unless_launches_return_early
       omit "the host may touch memory meanwhile here" if host_may_touch_memory_while_a_kernel_runs?
       x = Cumo::SFloat.new(4096).fill(1)
       y = Cumo::SFloat.zeros(4096)
@@ -181,6 +186,7 @@ module Cumo::CUDA
     end
 
     test "a host loop leaves the other streams running where the host may touch memory meanwhile" do
+      omit_unless_launches_return_early
       omit "the host has to wait here" unless host_may_touch_memory_while_a_kernel_runs?
       x = Cumo::SFloat.new(4096).fill(1)
       y = Cumo::SFloat.zeros(4096)
@@ -203,28 +209,33 @@ module Cumo::CUDA
       assert(left_running)
     end
 
-    # An RObject array is host memory, so the kernels a block queued for each
-    # element can go on while the next one is read.
+    # An RObject array is host memory, so a kernel queued before the loop or by
+    # its block can go on while the elements are read.
     test "a host loop over RObject does not wait for the device" do
+      omit_unless_launches_return_early
       x = Cumo::SFloat.new(4096).fill(1)
       y = Cumo::SFloat.zeros(4096)
       a = Cumo::RObject[1, 2, 3]
       SLOW_FILL.call(x, 1, y)
-      s = Stream.new(non_blocking: true)
-      [Stream.null, s].product(%i[each each_with_index map map_with_index]).each do |stream, name|
+      streams = [Stream.null, Stream.new(non_blocking: true)]
+      streams.product(%i[each each_with_index map map_with_index], %i[before in_the_block]).each do |stream, name, queued|
+        slow = lambda do
+          stream.use
+          SLOW_FILL.call(x, 10_000_000, y)
+          Stream.null.use
+        end
         a.public_send(name) { |v, *| v }
         left_running = 3.times.any? do
+          slow.call if queued == :before
           a.public_send(name) do |v, *|
-            stream.use
-            SLOW_FILL.call(x, 10_000_000, y)
-            Stream.null.use
+            slow.call if queued == :in_the_block && v == 1
             v
           end
           running = !stream.done?
           stream.synchronize
           running
         end
-        assert(left_running, "#{name}, null: #{stream.null?}")
+        assert(left_running, "#{name}, queued #{queued}, null: #{stream.null?}")
       end
     end
 
