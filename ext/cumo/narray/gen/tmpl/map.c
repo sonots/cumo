@@ -7,12 +7,9 @@ static void
     ssize_t s1, s2;
     size_t *idx1, *idx2;
     dtype x;
-    // In place, a view that visits an element twice reads what it wrote the
-    // first time, so the copy the elements are read from takes the write too,
-    // after the element read next was copied again.
-    int own = lp->args[0].value == lp->args[1].value;
-    // An array of its own is written in host memory, and copied after the loop.
-    int existing = cumo_na_ndloop_writes_existing(lp);
+    //<% unless is_object %>
+    int inplace = cumo_na_ndloop_writes_existing(lp);
+    //<% end %>
     //<% if with_index %>
     VALUE *a;
     size_t *c;
@@ -46,10 +43,14 @@ static void
         *(dtype*)dst = x;
         //<% else %>
         if (i) cumo_na_ndloop_refresh_next(lp, idx1 ? p1 + *idx1 : p1, sizeof(dtype));
-        if (own) *(dtype*)src = x;
-        if (existing) {
+        if (inplace) {
+            // A view that visits an element twice reads what it wrote the first
+            // time, so the copy takes the write too, once the element read next
+            // was copied again.
+            *(dtype*)src = x;
             cumo_na_ndloop_write_element(lp, dst, &x, sizeof(dtype));
         } else {
+            // Host memory, which is copied after the loop.
             *(dtype*)dst = x;
         }
         //<% end %>

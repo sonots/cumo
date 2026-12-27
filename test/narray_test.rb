@@ -3331,10 +3331,6 @@ class NArrayTest < Test::Unit::TestCase
       }.map { |label, pick| ["#{dtype} #{label}", dtype.new(4, 5).seq(1), pick] }
     end
 
-    def double(view, meth)
-      view.public_send(meth) { |x, *_i| x * 2 }
-    end
-
     [
       Cumo::Int8, Cumo::Int16, Cumo::Int32, Cumo::Int64,
       Cumo::UInt8, Cumo::UInt16, Cumo::UInt32, Cumo::UInt64,
@@ -3348,12 +3344,14 @@ class NArrayTest < Test::Unit::TestCase
             before = a.to_a
             view = pick[a]
             want = (view * 2).to_a
-            got = double(view, meth)
+            yielded = 0
+            got = view.public_send(meth) { |x, *_i| (yielded += 1) && (x * 2) }
             assert_equal([dtype, view.shape, want], [got.class, got.shape, got.to_a], "#{label} #{meth}")
+            assert_equal(view.size, yielded, "#{label} #{meth} yields once per element")
             assert_equal(before, a.to_a, "#{label} #{meth} leaves its source")
             expected = a.dup
             pick[expected].store(want) unless view.empty?
-            double(view.inplace, meth)
+            view.inplace.public_send(meth) { |x, *_i| x * 2 }
             assert_equal(expected.to_a, a.to_a, "#{label} #{meth} in place")
           end
         end
@@ -3373,6 +3371,29 @@ class NArrayTest < Test::Unit::TestCase
       want = (a * 2).to_a
       %i[map map_with_index].each do |meth|
         assert_equal(want, a.public_send(meth) { |x, *_| (a[0, 0] + x).to_a[0] + x }.to_a, meth.to_s)
+      end
+    end
+
+    test "map_with_index yields the subscripts of each element" do
+      views(Cumo::Int32).each do |label, a, pick|
+        view = pick[a.seq(1)]
+        next if view.shape.empty?
+
+        got = []
+        view.map_with_index { |x, *i| (got << i) && x }
+        first, *rest = view.shape.map { |n| Array(0...n) }
+        assert_equal(first.product(*rest), got, label)
+      end
+    end
+
+    test "an element visited twice in place is written twice, whatever the block runs" do
+      %i[map map_with_index].product([[0, 0, 1, 1], [0, 1, 0, 1]], [false, true]).each do |meth, at, kernel|
+        a = Cumo::Int32[1, 2, 3]
+        a[at].inplace.public_send(meth) do |x, *_|
+          a + 1 if kernel
+          x + 10
+        end
+        assert_equal([21, 22, 3], a.to_a, "#{meth} #{at} #{kernel}")
       end
     end
 
@@ -12398,7 +12419,9 @@ class NArrayTest < Test::Unit::TestCase
           got = []
           v.each_with_index { |x, *i| got << [x, i] }
           assert_equal(want, got.map(&:first), "#{label} each_with_index")
-          assert_equal(want.map { |x| x + 1 }, v.map_with_index { |x, *_i| x + 1 }.to_binary.unpack("d*"), "#{label} map_with_index")
+          %i[map map_with_index].each do |meth|
+            assert_equal(want.map { |x| x + 1 }, v.public_send(meth) { |x, *_i| x + 1 }.to_binary.unpack("d*"), "#{label} #{meth}")
+          end
           assert_equal(want.map { |x| format("%d", x) }, v.format_to_a("%d").flatten, "#{label} format_to_a")
           assert_equal(want, Cumo::RObject.cast(v).to_a.flatten, "#{label} RObject")
         end
@@ -12531,6 +12554,26 @@ class NArrayTest < Test::Unit::TestCase
         end
         assert_equal([1.0, 8_997_001.0].product([3002.0, 8_994_002.0]), got)
       end
+    end
+
+    test "an Enumerator left behind does not leak its copy, nor one of a thread that ended" do
+      omit "needs /proc/self/status" unless File.readable?("/proc/self/status")
+      a = Cumo::DFloat.new(1_000_000).seq
+      rss = -> { File.read("/proc/self/status")[/VmRSS:\s+(\d+)/, 1].to_i }
+      %i[each each_with_index map map_with_index].each do |meth|
+        leave = lambda do |times|
+          times.times do
+            2.times { a.inplace.to_enum(meth).next }
+            Thread.new { a.inplace.to_enum(meth).next }.join
+            GC.start
+          end
+        end
+        leave.call(2)
+        before = rss.call
+        leave.call(10)
+        assert_operator(rss.call - before, :<, 80_000, meth.to_s)
+      end
+      assert_equal([0.0, 999_999.0], a.to_a.values_at(0, -1))
     end
 
     test "each reads a row a pinned copy rewrote" do

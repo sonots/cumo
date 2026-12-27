@@ -54,10 +54,11 @@ cumo_cuda_runtime_note_device_write(void)
 typedef struct {
     char  *ptr;
     size_t size;
-    bool   cached;
+    struct cumo_cuda_stage_slot *slot; // the kept one it is, or NULL
 } cumo_cuda_stage_t;
 
 void cumo_cuda_runtime_stage_alloc(cumo_cuda_stage_t *stage, size_t bytes);
+// On any thread, also after the one that asked for it has ended.
 void cumo_cuda_runtime_stage_free(cumo_cuda_stage_t *stage);
 
 // A failure stays as the runtime's last error until something reads it,

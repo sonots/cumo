@@ -167,15 +167,15 @@ cumo_cuda_runtime_check_kernel_launch(void)
     check_status(cudaGetLastError());
 }
 
-typedef struct {
+typedef struct cumo_cuda_stage_slot {
     char  *ptr;
     size_t size;
-    bool   busy;
+    size_t refs; // one for the thread that keeps it, one while it is in use
 } stage_slot_t;
 
 // Slot 0 grows up to CUMO_CUDA_STAGE_CACHE_MAX, slot 1 stays small for a
-// read nested inside another. The thread frees both when it ends.
-static __thread stage_slot_t stage_slots[2];
+// read nested inside another. The thread lets both go when it ends.
+static __thread stage_slot_t *stage_slots[2];
 static pthread_key_t stage_key;
 static pthread_once_t stage_key_once = PTHREAD_ONCE_INIT;
 
@@ -183,12 +183,23 @@ static pthread_once_t stage_key_once = PTHREAD_ONCE_INIT;
 #define STAGE_CHUNK (8u << 20)
 
 static void
+stage_slot_release(stage_slot_t *slot)
+{
+    if (cumo_atomic_size_fetch_add(&slot->refs, (size_t)-1) != 1) { return; }
+    if (slot->ptr) {
+        cudaFreeHost(slot->ptr);
+        cudaGetLastError();
+    }
+    free(slot);
+}
+
+static void
 stage_thread_exit(void *slots)
 {
-    stage_slot_t *s = (stage_slot_t*)slots;
+    stage_slot_t **s = (stage_slot_t**)slots;
     int i;
     for (i=0; i<2; i++) {
-        if (s[i].ptr) { cudaFreeHost(s[i].ptr); s[i].ptr = NULL; }
+        if (s[i]) { stage_slot_release(s[i]); s[i] = NULL; }
     }
 }
 
@@ -196,6 +207,19 @@ static void
 stage_key_make(void)
 {
     pthread_key_create(&stage_key, stage_thread_exit);
+}
+
+static bool
+stage_slot_idle(int i)
+{
+    if (stage_slots[i] == NULL) {
+        stage_slots[i] = calloc(1, sizeof(stage_slot_t));
+        if (stage_slots[i] == NULL) { rb_memerror(); }
+        stage_slots[i]->refs = 1;
+        pthread_once(&stage_key_once, stage_key_make);
+        pthread_setspecific(stage_key, stage_slots);
+    }
+    return cumo_atomic_size_load(&stage_slots[i]->refs) == 1;
 }
 
 static void
@@ -209,8 +233,6 @@ stage_slot_grow(stage_slot_t *slot, size_t bytes)
     }
     check_status(cudaHostAlloc((void**)&slot->ptr, size, cudaHostAllocPortable));
     slot->size = size;
-    pthread_once(&stage_key_once, stage_key_make);
-    pthread_setspecific(stage_key, stage_slots);
 }
 
 void
@@ -220,20 +242,20 @@ cumo_cuda_runtime_stage_alloc(cumo_cuda_stage_t *stage, size_t bytes)
 
     stage->ptr = NULL;
     stage->size = 0;
-    stage->cached = false;
+    stage->slot = NULL;
     if (bytes == 0) { return; }
-    if (!stage_slots[0].busy && bytes <= CUMO_CUDA_STAGE_CACHE_MAX) {
-        slot = &stage_slots[0];
-    } else if (!stage_slots[1].busy && bytes <= STAGE_SMALL) {
-        slot = &stage_slots[1];
+    if (bytes <= CUMO_CUDA_STAGE_CACHE_MAX && stage_slot_idle(0)) {
+        slot = stage_slots[0];
+    } else if (bytes <= STAGE_SMALL && stage_slot_idle(1)) {
+        slot = stage_slots[1];
         bytes = STAGE_SMALL;
     }
     if (slot) {
         if (slot->size < bytes) { stage_slot_grow(slot, bytes); }
-        slot->busy = true;
+        cumo_atomic_size_fetch_add(&slot->refs, 1);
         stage->ptr = slot->ptr;
         stage->size = slot->size;
-        stage->cached = true;
+        stage->slot = slot;
         return;
     }
     check_status(cudaHostAlloc((void**)&stage->ptr, bytes, cudaHostAllocPortable));
@@ -245,17 +267,15 @@ void
 cumo_cuda_runtime_stage_free(cumo_cuda_stage_t *stage)
 {
     if (stage->ptr == NULL) { return; }
-    if (stage->cached) {
-        int i;
-        for (i=0; i<2; i++) {
-            if (stage_slots[i].ptr == stage->ptr) { stage_slots[i].busy = false; }
-        }
+    if (stage->slot) {
+        stage_slot_release(stage->slot);
     } else {
         cudaFreeHost(stage->ptr);
         cudaGetLastError();
     }
     stage->ptr = NULL;
     stage->size = 0;
+    stage->slot = NULL;
 }
 
 cudaError_t
