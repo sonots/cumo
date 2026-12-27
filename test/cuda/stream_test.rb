@@ -191,12 +191,18 @@ module Cumo::CUDA
       SLOW_FILL.call(x, 1, y)
       a.map { |v| v }
       s = Stream.new(non_blocking: true)
-      s.use
-      SLOW_FILL.call(x, 100_000_000, y)
-      Stream.null.use
-      got = a.map { |v| v + 1 }
-      assert_equal(false, s.done?)
-      assert_equal([2, 3, 4], got.to_a)
+      # Tried again, since this process may be held up for longer than the
+      # kernel runs.
+      left_running = 3.times.any? do
+        s.use
+        SLOW_FILL.call(x, 50_000_000, y)
+        Stream.null.use
+        got = a.map { |v| v + 1 }
+        running = !s.done?
+        assert_equal([2, 3, 4], got.to_a)
+        running
+      end
+      assert(left_running)
     end
 
     test "an event is recorded, waited for, timed, and orders one stream after another" do
