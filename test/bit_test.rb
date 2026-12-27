@@ -745,8 +745,6 @@ class BitTest < Test::Unit::TestCase
     end
   end
 
-  # The cursor that orders one loop segment after the next lives on the device,
-  # so a shape that ndloop walks in more than one segment is its own case.
   test "where and mask over a multi-dimensional mask" do
     r, c = 70, 1000
     src = (0...(r * c)).map { |i| (i * 3 + 1) % 5 == 0 ? 1 : 0 }
@@ -774,8 +772,6 @@ class BitTest < Test::Unit::TestCase
     end
   end
 
-  # Short rows keep the host loop, and an index array on the inner axis
-  # reaches it as one, on the mask's side, the values' side or both.
   test "where and mask over short rows indexed on the inner axis" do
     src = (0...64).map { |i| (i * 5 + 3) % 7 < 3 ? 1 : 0 }
     cols = [7, 0, 3, 5]
@@ -792,8 +788,40 @@ class BitTest < Test::Unit::TestCase
     assert_equal(ones.map { |k| vals[k] }, f[Cumo::Bit.cast(want).reshape(8, 4)].to_a)
   end
 
-  # A long row goes to a kernel, which must be given the index array itself and
-  # not the copy a host loop reads, whatever memory the values are in.
+  # The mask and the values each come in any layout. A mask that is contiguous is
+  # read where it lies, which here starts in the middle of a word.
+  test "where, where2 and mask over every pair of layouts" do
+    shape = [4, 3, 67]
+    layouts = {
+      "contiguous" => ->(a) { a[1..2, false] },
+      "transposed" => ->(a) { a.transpose(2, 0, 1)[0...2, 0...3, 0...3] },
+      "reversed" => ->(a) { a.reverse[1..2, false] },
+      "column slice" => ->(a) { a[1..2, true, 2..-2] },
+      "stepped" => ->(a) { a[(0..-1) % 2, true, (0..-1) % 3] },
+      "indexed" => ->(a) { a[[3, 0], true, [66, 1, 40, 2, 33]] },
+      "new axis" => ->(a) { a[1, true, :new, true] }
+    }
+    size = shape.inject(:*)
+    all_bits = Cumo::Bit.cast(bits.call(size)).reshape(*shape)
+    [Cumo::Int32.new(*shape).seq, Cumo::RObject.cast((0...size).to_a).reshape(*shape), ~all_bits].each do |all_values|
+      layouts.each do |at, layout|
+        mask = layout.call(all_bits)
+        flags = mask.to_a.flatten
+        ones, zeros = flags.each_index.partition { |i| flags[i] == 1 }
+        assert_equal(ones, mask.where.to_a, at)
+        assert_equal([ones, zeros], mask.where2.map(&:to_a), at)
+        layouts.each do |of, other|
+          values = other.call(all_values)
+          values = all_values.flatten[0...mask.size].reshape(*mask.shape) unless values.shape == mask.shape
+          want = values.to_a.flatten.values_at(*ones)
+          assert_equal(want, mask.mask(values).to_a, "#{at} mask of #{of} #{values.class}")
+        end
+      end
+    end
+  end
+
+  # The kernel must be given the index array itself and not the copy a host loop
+  # reads, whatever memory the values are in.
   test "mask over a long index view, of values in host and in device memory" do
     n = 20_000
     order = Array.new(n) { |i| ((i * 7) + 1) % n }
@@ -838,7 +866,7 @@ class BitTest < Test::Unit::TestCase
     end
   end
 
-  test "a short where, where2, mask and count along an axis do not synchronize" do
+  test "where, where2, mask and count along an axis do not synchronize" do
     script = <<~'RUBY'
       require "cumo/narray"
       $stderr.sync = true
@@ -847,7 +875,12 @@ class BitTest < Test::Unit::TestCase
       a.where
       a.where2
       x[a]
-      a.reshape(10, 10).count_true_cpu(axis: 0)
+      x = x.reshape(10, 10).transpose
+      a = a.reshape(10, 10).transpose
+      a.where
+      a.where2
+      x[a]
+      a.count_true_cpu(axis: 0)
       print "done"
     RUBY
     out = run_child(script, env: { "RUBYOPT" => nil, "CUMO_SHOW_WARNING" => "1" })
@@ -1198,39 +1231,55 @@ class BitTest < Test::Unit::TestCase
     RUBY
   end
 
-  # This check runs before the walk picks a path. A view would not reach it: a
-  # base that shrinks under a view is refused for that instead.
-  [1024, 16_384].each do |n|
-    test "where refuses a bit array its index array's allocate shrank, #{n} bits" do
-      assert_where_refuses([n], "$mutate = ->(_) { $a.send(:initialize, [4]); $a.fill(1) }\n$a.where")
+  # A view would not reach this check: a base that shrinks under a view is
+  # refused for that instead.
+  test "where refuses a bit array its index array's allocate shrank" do
+    assert_where_refuses([1024], "$mutate = ->(_) { $a.send(:initialize, [4]); $a.fill(1) }\n$a.where")
+  end
+
+  test "where refuses a bit array whose bits its index array's allocate turned on" do
+    assert_where_refuses([16_384], "$mutate = ->(_) { $a.fill(1) }\n$a.where", setup: "$a.fill(0); $a[0] = 1")
+  end
+
+  test "where and where2 refuse a bit array whose bits their index arrays' allocate turned off" do
+    assert_where_refuses([16_384], "$mutate = ->(_) { $a.fill(0) }\n$a.where")
+    assert_where_refuses([16_384], "$mutate = ->(_) { $a.fill(0) }\n$a.where2")
+  end
+
+  test "masked aref refuses a bit array whose bits its index array's allocate turned on" do
+    assert_where_refuses([16_384], "$mutate = ->(_) { $a.fill(1) }\nCumo::DFloat.new(16_384).seq[$a]", setup: "$a.fill(0); $a[0] = 1")
+  end
+
+  # The two would broadcast against each other, which walks past the bits.
+  test "mask refuses values its index array's allocate reshaped" do
+    assert_where_refuses([1, 12], "$v = Cumo::DFloat.new(1, 12).seq\n$mutate = ->(_) { $v.reshape!(12, 1) }\n$a.mask($v)")
+  end
+
+  # Such a mask is copied before the index array is made.
+  test "where, where2 and mask of a transposed bit array read it as it was when they were called" do
+    {
+      "$a.transpose.where" => [0],
+      "$a.transpose.where2.first" => [0],
+      "$a.transpose.mask(Cumo::DFloat.new(32, 32).fill(7))" => [7.0]
+    }.each do |call, want|
+      assert_child_raises("no error", <<~RUBY, prelude: MUTATING_ALLOCATE)
+        $a = Cumo::Bit.new(32, 32).fill(0)
+        $a[0] = 1
+        $mutate = ->(_) { $a.fill(1) }
+        [Cumo::Int32, Cumo::Int64].each { |k| k.prepend(Mutating) }
+        got = #{call}.to_a
+        raise got.inspect unless got == #{want}
+        raise "allocate never ran" unless $fired
+      RUBY
     end
   end
 
-  # A contiguous bit array is one segment however short, so it compacts on the
-  # device. The short columns of a transposed one keep the host loop.
-  { "host loop" => [[32, 32], ".transpose"], "scatter kernel" => [[16_384], ""] }.each do |path, (shape, view)|
-    test "where refuses an index array its own allocate shrank, #{path}" do
+  { "contiguous" => [[16_384], ""], "transposed" => [[32, 32], ".transpose"] }.each do |layout, (shape, view)|
+    test "where refuses an index array its own allocate shrank, #{layout}" do
       assert_where_refuses(shape, "$mutate = ->(idx) { idx.send(:initialize, 1) }\n$a#{view}.where")
     end
 
-    test "where refuses a bit array whose bits its index array's allocate turned on, #{path}" do
-      assert_where_refuses(shape, "$mutate = ->(_) { $a.fill(1) }\n$a#{view}.where", setup: "$a.fill(0); $a[0] = 1")
-    end
-
-    test "where refuses a bit array whose bits its index array's allocate turned off, #{path}" do
-      assert_where_refuses(shape, "$mutate = ->(_) { $a.fill(0) }\n$a#{view}.where")
-    end
-
-    test "where2 refuses a bit array whose bits its index arrays' allocate turned off, #{path}" do
-      assert_where_refuses(shape, "$mutate = ->(_) { $a.fill(0) }\n$a#{view}.where2")
-    end
-
-    test "masked aref refuses a bit array whose bits its index array's allocate turned on, #{path}" do
-      assert_where_refuses(shape, "$mutate = ->(_) { $a.fill(1) }\nCumo::DFloat.new(#{shape.join(', ')}).seq#{view}[$a#{view}]",
-                           setup: "$a.fill(0); $a[0] = 1")
-    end
-
-    test "where still answers when allocate replaced the index array's buffer, #{path}" do
+    test "where still answers when allocate replaced the index array's buffer, #{layout}" do
       assert_child_raises("no error", <<~RUBY, prelude: MUTATING_ALLOCATE)
         a = Cumo::Bit.new(#{shape.join(', ')}).fill(1)#{view}
         $mutate = ->(idx) { idx.send(:initialize, idx.size) }
