@@ -14,6 +14,8 @@ Cumo (pronounced "koomo") is a CUDA-aware, GPU-optimized numerical library that 
 
 ## Preparation
 
+On Windows, Cumo runs through WSL2. See [docs/windows.md](docs/windows.md) for the setup.
+
 Install CUDA and set your environment variables as follows:
 
 ```bash
