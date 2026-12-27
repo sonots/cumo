@@ -109,9 +109,19 @@ cumo_cuda_runtime_streams_idle(void)
     return cumo_cuda_runtime_streams_idle_on(cumo_cuda_stream_no_raise(NULL));
 }
 
+// Set once a stream is made on a device whose managed memory the host must
+// not touch while a kernel runs, whichever stream it runs on.
+extern size_t cumo_cuda_streams_bar_host;
+
 static inline int
 cumo_cuda_runtime_sync_if_busy(void)
 {
+    // Every stream would have to be asked, and one that was destroyed with work
+    // left cannot be. Waiting for an idle device costs about what two queries do.
+    if (cumo_atomic_size_load(&cumo_cuda_streams_bar_host)) {
+        cumo_cuda_runtime_device_synchronize();
+        return 1;
+    }
     cudaStream_t stream = cumo_cuda_stream_no_raise(NULL);
     if (stream != 0) {
         if (cumo_cuda_runtime_streams_idle_on(stream)) {

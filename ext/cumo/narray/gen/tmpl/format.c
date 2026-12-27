@@ -66,6 +66,8 @@ static VALUE
     cumo_ndfunc_t ndf = { <%=c_iter%>, CUMO_FULL_LOOP_NIP|CUMO_NDF_HOST_READ, 2, 1, ain, aout };
 
     rb_scan_args(argc, argv, "01", &fmt);
+    <% unless is_object %>
     CUMO_SHOW_SYNCHRONIZE_WARNING_ONCE("<%=name%>", "<%=type_name%>");
+    <% end %>
     return cumo_na_ndloop(&ndf, 2, self, fmt);
 }

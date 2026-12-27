@@ -21,9 +21,10 @@ static void
         size_t i;
         dtype x;
         <% if name == 'map' %>
-        // RObject data is host memory, which no loop stages.
+        // RObject data is host memory, which no loop stages and no kernel touches.
+        int managed = <%= type_name == 'robject' ? '0' : '1' %>;
         int counts = <%= type_name == 'robject' ? '0' : 'cumo_na_ndloop_writes_existing(lp)' %>;
-        if (cumo_cuda_runtime_sync_if_busy()) { CUMO_SHOW_SYNCHRONIZE_FIXME_WARNING_ONCE("<%=name%>", "<%=type_name%>"); }
+        if (managed && cumo_cuda_runtime_sync_if_busy()) { CUMO_SHOW_SYNCHRONIZE_FIXME_WARNING_ONCE("<%=name%>", "<%=type_name%>"); }
         <% else %>
         CUMO_SHOW_SYNCHRONIZE_FIXME_WARNING_ONCE("<%=name%>", "<%=type_name%>");
         <% end %>
@@ -32,7 +33,7 @@ static void
                 for (i=0; i<n; i++) {
                     CUMO_GET_DATA_INDEX(p1,idx1,dtype,x);
                     x = m_<%=name%>(x);
-                    <% if name == 'map' %>if (cumo_cuda_runtime_sync_if_busy()) { CUMO_SHOW_SYNCHRONIZE_FIXME_WARNING_ONCE("<%=name%>", "<%=type_name%>"); }<% end %>
+                    <% if name == 'map' %>if (managed && cumo_cuda_runtime_sync_if_busy()) { CUMO_SHOW_SYNCHRONIZE_FIXME_WARNING_ONCE("<%=name%>", "<%=type_name%>"); }<% end %>
                     CUMO_SET_DATA_INDEX(p2,idx2,dtype,x);
                     <% if name == 'map' %>if (counts) cumo_na_ndloop_wrote(lp);<% end %>
                 }
@@ -40,7 +41,7 @@ static void
                 for (i=0; i<n; i++) {
                     CUMO_GET_DATA_INDEX(p1,idx1,dtype,x);
                     x = m_<%=name%>(x);
-                    <% if name == 'map' %>if (cumo_cuda_runtime_sync_if_busy()) { CUMO_SHOW_SYNCHRONIZE_FIXME_WARNING_ONCE("<%=name%>", "<%=type_name%>"); }<% end %>
+                    <% if name == 'map' %>if (managed && cumo_cuda_runtime_sync_if_busy()) { CUMO_SHOW_SYNCHRONIZE_FIXME_WARNING_ONCE("<%=name%>", "<%=type_name%>"); }<% end %>
                     CUMO_SET_DATA_STRIDE(p2,s2,dtype,x);
                     <% if name == 'map' %>if (counts) cumo_na_ndloop_wrote(lp);<% end %>
                 }
@@ -50,7 +51,7 @@ static void
                 for (i=0; i<n; i++) {
                     CUMO_GET_DATA_STRIDE(p1,s1,dtype,x);
                     x = m_<%=name%>(x);
-                    <% if name == 'map' %>if (cumo_cuda_runtime_sync_if_busy()) { CUMO_SHOW_SYNCHRONIZE_FIXME_WARNING_ONCE("<%=name%>", "<%=type_name%>"); }<% end %>
+                    <% if name == 'map' %>if (managed && cumo_cuda_runtime_sync_if_busy()) { CUMO_SHOW_SYNCHRONIZE_FIXME_WARNING_ONCE("<%=name%>", "<%=type_name%>"); }<% end %>
                     CUMO_SET_DATA_INDEX(p2,idx2,dtype,x);
                     <% if name == 'map' %>if (counts) cumo_na_ndloop_wrote(lp);<% end %>
                 }
@@ -63,7 +64,7 @@ static void
                         for (i=0; i<n; i++) {
                             <% if name == 'map' %>
                             x = m_<%=name%>(((dtype*)p1)[i]);
-                            if (cumo_cuda_runtime_sync_if_busy()) { CUMO_SHOW_SYNCHRONIZE_FIXME_WARNING_ONCE("<%=name%>", "<%=type_name%>"); }
+                            if (managed && cumo_cuda_runtime_sync_if_busy()) { CUMO_SHOW_SYNCHRONIZE_FIXME_WARNING_ONCE("<%=name%>", "<%=type_name%>"); }
                             ((dtype*)p2)[i] = x;
                             if (counts) cumo_na_ndloop_wrote(lp);
                             <% else %>
@@ -78,7 +79,7 @@ static void
                         for (i=0; i<n; i++) {
                             <% if name == 'map' %>
                             x = m_<%=name%>(*(dtype*)p1);
-                            if (cumo_cuda_runtime_sync_if_busy()) { CUMO_SHOW_SYNCHRONIZE_FIXME_WARNING_ONCE("<%=name%>", "<%=type_name%>"); }
+                            if (managed && cumo_cuda_runtime_sync_if_busy()) { CUMO_SHOW_SYNCHRONIZE_FIXME_WARNING_ONCE("<%=name%>", "<%=type_name%>"); }
                             *(dtype*)p2 = x;
                             if (counts) cumo_na_ndloop_wrote(lp);
                             <% else %>
@@ -94,7 +95,7 @@ static void
                 for (i=0; i<n; i++) {
                     CUMO_GET_DATA_STRIDE(p1,s1,dtype,x);
                     x = m_<%=name%>(x);
-                    <% if name == 'map' %>if (cumo_cuda_runtime_sync_if_busy()) { CUMO_SHOW_SYNCHRONIZE_FIXME_WARNING_ONCE("<%=name%>", "<%=type_name%>"); }<% end %>
+                    <% if name == 'map' %>if (managed && cumo_cuda_runtime_sync_if_busy()) { CUMO_SHOW_SYNCHRONIZE_FIXME_WARNING_ONCE("<%=name%>", "<%=type_name%>"); }<% end %>
                     CUMO_SET_DATA_STRIDE(p2,s2,dtype,x);
                     <% if name == 'map' %>if (counts) cumo_na_ndloop_wrote(lp);<% end %>
                 }

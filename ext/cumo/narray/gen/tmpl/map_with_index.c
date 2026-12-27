@@ -21,6 +21,8 @@ static void
     // after the element read next was copied again.
     int own = lp->args[0].value == lp->args[1].value;
     int counts = cumo_na_ndloop_writes_existing(lp);
+    // RObject data is host memory, which no kernel touches.
+    int managed = <%= type_name == 'robject' ? '0' : '1' %>;
 
     c = (size_t*)(lp->opt_ptr);
     cumo_na_with_index_dims(lp->ndim, &nd, &md);
@@ -31,7 +33,7 @@ static void
     CUMO_INIT_PTR_IDX(lp, 1, p2, s2, idx2);
     idx2 = cumo_na_ndloop_host_index(lp, 1);
 
-    if (cumo_cuda_runtime_sync_if_busy()) { CUMO_SHOW_SYNCHRONIZE_WARNING_ONCE("<%=name%>", "<%=type_name%>"); }
+    if (managed && cumo_cuda_runtime_sync_if_busy()) { CUMO_SHOW_SYNCHRONIZE_WARNING_ONCE("<%=name%>", "<%=type_name%>"); }
 
     c[nd] = 0;
     if (idx1) {
@@ -41,7 +43,7 @@ static void
                 CUMO_GET_DATA_INDEX(p1,idx1,dtype,x);
                 x = yield_map_with_index(x,c,a,nd,md);
                 if (i) cumo_na_ndloop_refresh_next(lp, p1 + *idx1, sizeof(dtype));
-                if (cumo_cuda_runtime_sync_if_busy()) { CUMO_SHOW_SYNCHRONIZE_WARNING_ONCE("<%=name%>", "<%=type_name%>"); }
+                if (managed && cumo_cuda_runtime_sync_if_busy()) { CUMO_SHOW_SYNCHRONIZE_WARNING_ONCE("<%=name%>", "<%=type_name%>"); }
                 if (own) *(dtype*)q = x;
                 CUMO_SET_DATA_INDEX(p2,idx2,dtype,x);
                 if (counts) cumo_na_ndloop_wrote(lp);
@@ -53,7 +55,7 @@ static void
                 CUMO_GET_DATA_INDEX(p1,idx1,dtype,x);
                 x = yield_map_with_index(x,c,a,nd,md);
                 if (i) cumo_na_ndloop_refresh_next(lp, p1 + *idx1, sizeof(dtype));
-                if (cumo_cuda_runtime_sync_if_busy()) { CUMO_SHOW_SYNCHRONIZE_WARNING_ONCE("<%=name%>", "<%=type_name%>"); }
+                if (managed && cumo_cuda_runtime_sync_if_busy()) { CUMO_SHOW_SYNCHRONIZE_WARNING_ONCE("<%=name%>", "<%=type_name%>"); }
                 if (own) *(dtype*)q = x;
                 CUMO_SET_DATA_STRIDE(p2,s2,dtype,x);
                 if (counts) cumo_na_ndloop_wrote(lp);
@@ -67,7 +69,7 @@ static void
                 CUMO_GET_DATA_STRIDE(p1,s1,dtype,x);
                 x = yield_map_with_index(x,c,a,nd,md);
                 if (i) cumo_na_ndloop_refresh_next(lp, p1, sizeof(dtype));
-                if (cumo_cuda_runtime_sync_if_busy()) { CUMO_SHOW_SYNCHRONIZE_WARNING_ONCE("<%=name%>", "<%=type_name%>"); }
+                if (managed && cumo_cuda_runtime_sync_if_busy()) { CUMO_SHOW_SYNCHRONIZE_WARNING_ONCE("<%=name%>", "<%=type_name%>"); }
                 if (own) *(dtype*)q = x;
                 CUMO_SET_DATA_INDEX(p2,idx2,dtype,x);
                 if (counts) cumo_na_ndloop_wrote(lp);
@@ -79,7 +81,7 @@ static void
                 CUMO_GET_DATA_STRIDE(p1,s1,dtype,x);
                 x = yield_map_with_index(x,c,a,nd,md);
                 if (i) cumo_na_ndloop_refresh_next(lp, p1, sizeof(dtype));
-                if (cumo_cuda_runtime_sync_if_busy()) { CUMO_SHOW_SYNCHRONIZE_WARNING_ONCE("<%=name%>", "<%=type_name%>"); }
+                if (managed && cumo_cuda_runtime_sync_if_busy()) { CUMO_SHOW_SYNCHRONIZE_WARNING_ONCE("<%=name%>", "<%=type_name%>"); }
                 if (own) *(dtype*)q = x;
                 CUMO_SET_DATA_STRIDE(p2,s2,dtype,x);
                 if (counts) cumo_na_ndloop_wrote(lp);

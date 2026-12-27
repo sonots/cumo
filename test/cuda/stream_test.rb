@@ -141,6 +141,104 @@ module Cumo::CUDA
       end
     end
 
+    # cudaDevAttrConcurrentManagedAccess
+    def host_may_touch_memory_while_a_kernel_runs?
+      Runtime.cudaDeviceGetAttributes(89, Runtime.cudaGetDevice) == 1
+    end
+
+    def omit_unless_launches_return_early
+      omit "a launch waits for its kernel here" if ENV["CUDA_LAUNCH_BLOCKING"] == "1"
+    end
+
+    test "a host loop waits for every stream where the host may not touch memory while a kernel runs" do
+      omit_unless_launches_return_early
+      omit "the host may touch memory meanwhile here" if host_may_touch_memory_while_a_kernel_runs?
+      x = Cumo::SFloat.new(4096).fill(1)
+      y = Cumo::SFloat.zeros(4096)
+      SLOW_FILL.call(x, 1, y)
+      event = Event.new(timing: false)
+      seen_running = false
+      views = [[], [(0..-1) % 2], [[2, 0]], [true, [1, 0]]]
+      cases = views.product(%i[map map_with_index], [false, true], %i[before in_the_block before_and_destroyed])
+      [Stream.null, Stream.new(non_blocking: true)].product(cases).each do |current, (at, name, inplace, queued)|
+        current.use
+        a = at.size == 2 ? Cumo::Int32[[1, 2], [3, 4]] : Cumo::Int32[1, 2, 3]
+        a = a[*at] unless at.empty?
+        want = (a + 1).to_a
+        other = Runtime.cudaStreamCreateWithFlags(Runtime::CUDA_STREAM_NON_BLOCKING)
+        slow = lambda do
+          on_stream(other) { SLOW_FILL.call(x, 10_000_000, y) }
+          Runtime.cudaEventRecord(event.handle, other)
+          seen_running ||= !event.done?
+        end
+        slow.call unless queued == :in_the_block
+        Runtime.cudaStreamDestroy(other) if queued == :before_and_destroyed
+        got = (inplace ? a.inplace : a).public_send(name) do |v, *|
+          slow.call if queued == :in_the_block
+          v + 1
+        end
+        message = "#{name}, inplace: #{inplace}, at: #{at}, queued #{queued}, null: #{current.null?}"
+        assert(event.done?, message)
+        assert_equal(want, got.to_a, message)
+        Runtime.cudaStreamDestroy(other) unless queued == :before_and_destroyed
+      end
+      assert(seen_running)
+    end
+
+    test "a host loop leaves the other streams running where the host may touch memory meanwhile" do
+      omit_unless_launches_return_early
+      omit "the host has to wait here" unless host_may_touch_memory_while_a_kernel_runs?
+      x = Cumo::SFloat.new(4096).fill(1)
+      y = Cumo::SFloat.zeros(4096)
+      a = Cumo::Int32[1, 2, 3]
+      SLOW_FILL.call(x, 1, y)
+      a.map { |v| v }
+      s = Stream.new(non_blocking: true)
+      # Tried again, since this process may be held up for longer than the
+      # kernel runs.
+      left_running = 3.times.any? do
+        s.use
+        SLOW_FILL.call(x, 50_000_000, y)
+        Stream.null.use
+        got = a.map { |v| v + 1 }
+        running = !s.done?
+        s.synchronize
+        assert_equal([2, 3, 4], got.to_a)
+        running
+      end
+      assert(left_running)
+    end
+
+    # An RObject array is host memory, so a kernel queued before the loop or by
+    # its block can go on while the elements are read.
+    test "a host loop over RObject does not wait for the device" do
+      omit_unless_launches_return_early
+      x = Cumo::SFloat.new(4096).fill(1)
+      y = Cumo::SFloat.zeros(4096)
+      a = Cumo::RObject[1, 2, 3]
+      SLOW_FILL.call(x, 1, y)
+      streams = [Stream.null, Stream.new(non_blocking: true)]
+      streams.product(%i[each each_with_index map map_with_index], %i[before in_the_block]).each do |stream, name, queued|
+        slow = lambda do
+          stream.use
+          SLOW_FILL.call(x, 10_000_000, y)
+          Stream.null.use
+        end
+        a.public_send(name) { |v, *| v }
+        left_running = 3.times.any? do
+          slow.call if queued == :before
+          a.public_send(name) do |v, *|
+            slow.call if queued == :in_the_block && v == 1
+            v
+          end
+          running = !stream.done?
+          stream.synchronize
+          running
+        end
+        assert(left_running, "#{name}, queued #{queued}, null: #{stream.null?}")
+      end
+    end
+
     test "an event is recorded, waited for, timed, and orders one stream after another" do
       start = Event.new
       assert_same(start, start.record)
