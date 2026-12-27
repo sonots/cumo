@@ -21,6 +21,6 @@ static VALUE
     if (cumo_atomic_size_load(&cumo_cuda_streams_made)) {
         cumo_cuda_runtime_device_synchronize();
     }
-    v = <%=c_func(-1).sub(/_cpu\z/, "_as")%>(cumo_cInt64, argc, argv, self);
+    v = <%=find_tmpl(name.delete_suffix("_cpu")).c_func%>_as(cumo_cInt64, argc, argv, self);
     return rb_funcall(v,rb_intern("extract_cpu"),0);
 }

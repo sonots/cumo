@@ -831,12 +831,14 @@ class BitTest < Test::Unit::TestCase
           got = view.public_send(name, axis: axis)
           assert_equal([Cumo::Int64, lines.map { |line| line.count(bit) }], [got.class, got.to_a], "#{name}, #{at}, axis #{axis}")
         end
-        assert_equal([[total]], view.public_send(name, keepdims: true).to_a, "#{name}, #{at}, keepdims")
+        assert_equal(total, view.public_send(name, axis: [0, 1]), "#{name}, #{at}, both axes")
+        kept = view.public_send(name, keepdims: true)
+        assert_equal([Cumo::Int64, [[total]]], [kept.class, kept.to_a], "#{name}, #{at}, keepdims")
       end
     end
   end
 
-  test "a short where, where2 and mask do not synchronize" do
+  test "a short where, where2, mask and count along an axis do not synchronize" do
     script = <<~'RUBY'
       require "cumo/narray"
       $stderr.sync = true
@@ -845,6 +847,7 @@ class BitTest < Test::Unit::TestCase
       a.where
       a.where2
       x[a]
+      a.reshape(10, 10).count_true_cpu(axis: 0)
       print "done"
     RUBY
     out = run_child(script, env: { "RUBYOPT" => nil, "CUMO_SHOW_WARNING" => "1" })
