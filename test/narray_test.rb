@@ -12299,7 +12299,7 @@ class NArrayTest < Test::Unit::TestCase
           "rows apart" => @a[(0..2999).step(7), 0..99],
           "index columns" => @a[(0..2999).step(7), [5, 2, 99]],
           "column" => @a[true, 0],
-          "reversed" => @a[(2999..0).step(-601), (2999..0).step(-7)],
+          "reversed" => @a[(2999..0).step(-599), (2999..0).step(-7)],
           "transposed" => @a.transpose[[0, 2999, 5], (0..2999).step(11)],
           "both ends" => @a[[2999, 0, 2999], [2999, 0]],
           "last" => @a[2999, 2999]
@@ -12342,6 +12342,7 @@ class NArrayTest < Test::Unit::TestCase
           @a.seq(from)
           want = (0...30).map { |i| from + (300_000 * i) + 5 }
           assert_equal(want.map(&:to_s), v.format_to_a("%d"))
+          assert_equal([from + 8_999_999, from].map(&:to_s), @a.flatten[[8_999_999, 0]].format_to_a("%d"))
           @a.seq(from + 2)
           got = []
           v.each { |x| got << x }
@@ -12361,6 +12362,7 @@ class NArrayTest < Test::Unit::TestCase
         got = []
         v.each_with_index { |x, i, j| got << i * j if x == 1 }
         assert_equal((0..17).step(2).flat_map { |i| (0..19).step(2).map { |j| i * j } }, got)
+        assert_equal([[1, 0, 0], [0, 0, 0]], b[[8000, 8999], 57_600..57_602].format("%d").to_a.map { |row| row.map(&:to_i) })
       end
 
       test "each sees what the block wrote ahead of it" do

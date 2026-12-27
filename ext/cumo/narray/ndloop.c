@@ -2434,9 +2434,11 @@ cumo_na_ndloop_refresh_next(cumo_na_loop_t *user, const void *next, size_t bytes
     if (hs == NULL) return;
     if (hs->blocks) {
         for (j=0; j<hs->narg; j++) {
-            size_t min = (const char*)next - LARG(lp,j).ptr;
+            size_t min;
 
-            if (hs->ptr[j] == NULL || min - hs->min[j] >= hs->len[j]) continue;
+            if (hs->ptr[j] == NULL) continue;
+            min = (const char*)next - LARG(lp,j).ptr;
+            if (min - hs->min[j] >= hs->len[j]) continue;
             ndloop_stage_blocks(lp, j, min, bytes, ndloop_stage_was_written(hs));
             return;
         }
