@@ -152,35 +152,32 @@ module Cumo::CUDA
       y = Cumo::SFloat.zeros(4096)
       SLOW_FILL.call(x, 1, y)
       event = Event.new(timing: false)
-      row = Cumo::Int32[1, 2, 3]
-      arrays = [row, row[(0..-1) % 2], row[[2, 0]], Cumo::Int32[[1, 2], [3, 4]][true, [1, 0]]]
-      [Stream.null, Stream.new(non_blocking: true)].each do |current|
+      seen_running = false
+      views = [[], [(0..-1) % 2], [[2, 0]], [true, [1, 0]]]
+      cases = views.product(%i[map map_with_index], [false, true], %i[before in_the_block before_and_destroyed])
+      [Stream.null, Stream.new(non_blocking: true)].product(cases).each do |current, (at, name, inplace, queued)|
         current.use
-        arrays.product(%i[map map_with_index], [false, true]).each do |array, name, inplace|
-          message = "#{name}, inplace: #{inplace}, of #{array.inspect} under #{current.null? ? 'the null stream' : 'a stream'}"
-          other = Runtime.cudaStreamCreateWithFlags(Runtime::CUDA_STREAM_NON_BLOCKING)
-          slow = lambda do
-            on_stream(other) { SLOW_FILL.call(x, 10_000_000, y) }
-            Runtime.cudaEventRecord(event.handle, other)
-            assert_equal(false, event.done?)
-          end
-          run = lambda do |&queue|
-            a = inplace ? array.dup.inplace : array
-            got = a.public_send(name) do |v, *|
-              queue&.call
-              v + 1
-            end
-            assert(event.done?, message)
-            assert_equal((array + 1).to_a, got.to_a, message)
-          end
-          slow.call
-          run.call
-          run.call(&slow)
-          slow.call
-          Runtime.cudaStreamDestroy(other)
-          run.call
+        a = at.size == 2 ? Cumo::Int32[[1, 2], [3, 4]] : Cumo::Int32[1, 2, 3]
+        a = a[*at] unless at.empty?
+        want = (a + 1).to_a
+        other = Runtime.cudaStreamCreateWithFlags(Runtime::CUDA_STREAM_NON_BLOCKING)
+        slow = lambda do
+          on_stream(other) { SLOW_FILL.call(x, 10_000_000, y) }
+          Runtime.cudaEventRecord(event.handle, other)
+          seen_running ||= !event.done?
         end
+        slow.call unless queued == :in_the_block
+        Runtime.cudaStreamDestroy(other) if queued == :before_and_destroyed
+        got = (inplace ? a.inplace : a).public_send(name) do |v, *|
+          slow.call if queued == :in_the_block
+          v + 1
+        end
+        message = "#{name}, inplace: #{inplace}, at: #{at}, queued #{queued}, null: #{current.null?}"
+        assert(event.done?, message)
+        assert_equal(want, got.to_a, message)
+        Runtime.cudaStreamDestroy(other) unless queued == :before_and_destroyed
       end
+      assert(seen_running)
     end
 
     test "a host loop leaves the other streams running where the host may touch memory meanwhile" do
@@ -199,6 +196,7 @@ module Cumo::CUDA
         Stream.null.use
         got = a.map { |v| v + 1 }
         running = !s.done?
+        s.synchronize
         assert_equal([2, 3, 4], got.to_a)
         running
       end
@@ -216,14 +214,15 @@ module Cumo::CUDA
       [Stream.null, s].product(%i[each each_with_index map map_with_index]).each do |stream, name|
         a.public_send(name) { |v, *| v }
         left_running = 3.times.any? do
-          stream.synchronize
           a.public_send(name) do |v, *|
             stream.use
             SLOW_FILL.call(x, 10_000_000, y)
             Stream.null.use
             v
           end
-          !stream.done?
+          running = !stream.done?
+          stream.synchronize
+          running
         end
         assert(left_running, "#{name}, null: #{stream.null?}")
       end

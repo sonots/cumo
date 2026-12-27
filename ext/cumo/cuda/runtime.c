@@ -529,11 +529,13 @@ static VALUE
 rb_cudaStreamCreateWithFlags(VALUE self, VALUE flags)
 {
     cudaStream_t stream;
+    // Converted first: to_int is Ruby, and Ruby can change the device.
+    unsigned int _flags = NUM2UINT(flags);
     int concurrent;
 
     check_status(cudaDeviceGetAttribute(&concurrent, cudaDevAttrConcurrentManagedAccess,
                                         cumo_cuda_runtime_get_device()));
-    check_status(cudaStreamCreateWithFlags(&stream, NUM2UINT(flags)));
+    check_status(cudaStreamCreateWithFlags(&stream, _flags));
     cumo_cuda_handle_set_add(&streams, (size_t)stream);
     if (!concurrent) {
         cumo_atomic_size_fetch_add(&cumo_cuda_streams_bar_host, 1);
