@@ -2268,6 +2268,20 @@ ndloop_stage_host_reads(cumo_na_md_loop_t *lp)
     hs->seen_epoch = hs->epoch;
 }
 
+int
+cumo_na_ndloop_stages_rows(VALUE dst, VALUE src)
+{
+    size_t size = CUMO_RNARRAY_SIZE(src);
+    size_t bytes = rb_obj_is_kind_of(src, cumo_cBit) ? size / 8 : size * cumo_na_element_stride(src);
+    int nd = CUMO_RNARRAY_NDIM(src);
+
+    if (bytes <= CUMO_CUDA_STAGE_CACHE_MAX) return 0;
+    // Two contiguous arrays of one shape are walked as a single row.
+    return CUMO_RNARRAY_NDIM(dst) != nd ||
+        memcmp(CUMO_RNARRAY_SHAPE(dst), CUMO_RNARRAY_SHAPE(src), sizeof(size_t) * nd) != 0 ||
+        cumo_na_check_contiguous(dst) != Qtrue;
+}
+
 // Before each row: a row that is only copied as reached, or one that
 // device memory was written since the copy. Once the rows copied since a
 // write have cost as much as the whole range, and nothing was written while

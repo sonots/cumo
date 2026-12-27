@@ -284,6 +284,11 @@ class Store < DefMethod
     name == "robject" && !is_object
   end
 
+  # Only the host can make a Ruby object, and another RObject is there already.
+  def stages_source?
+    is_object && name != "robject"
+  end
+
   def condition(klass)
     "#{klass}==#{type_var}"
   end

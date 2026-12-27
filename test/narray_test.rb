@@ -12167,6 +12167,78 @@ class NArrayTest < Test::Unit::TestCase
       assert_equal(want[2][35..69], base[2, 35..69].to_a)
     end
 
+    def bit_layouts
+      base = (Cumo::Int32.new(6, 70).seq % 3).eq(0)
+      {
+        "whole" => base,
+        "rows from the middle of a word" => base[1..4, true],
+        "part of a row" => base[2, 35..69],
+        "0-dim" => base[4, 68],
+        "column" => base[true, 40],
+        "column step" => base[true, (1..69).step(7)],
+        "transposed" => base.transpose,
+        "reversed both" => base[(5..0).step(-1), (69..0).step(-1)],
+        "index rows" => base[[5, 0, 3, 3], 3..66],
+        "index both" => base[[4, 1], [67, 0, 32]]
+      }
+    end
+
+    # A view is brought together on the device before it is staged. The rows of
+    # an Array become RObject on their own, and are read where they are.
+    [
+      Cumo::Int8, Cumo::Int16, Cumo::Int32, Cumo::Int64,
+      Cumo::UInt8, Cumo::UInt16, Cumo::UInt32, Cumo::UInt64,
+      Cumo::HFloat, Cumo::BFloat, Cumo::SFloat, Cumo::DFloat,
+      Cumo::SComplex, Cumo::DComplex, Cumo::Bit, Cumo::RObject
+    ].each do |dtype|
+      test "RObject takes the elements of #{dtype} over every layout" do
+        (dtype == Cumo::Bit ? bit_layouts : layouts(dtype)).each do |label, view|
+          want = view.to_a
+          assert_equal(want, Cumo::RObject.cast(view).to_a, "#{label} cast")
+          wide = Cumo::RObject.new(2, *view.shape).fill(nil).store(view)
+          assert_equal(view.ndim == 0 ? want * 2 : [want, want], wide.to_a, "#{label} broadcast")
+          next if view.ndim == 0
+
+          turned = Cumo::RObject.new(*view.shape.reverse).fill(nil)
+          turned.transpose.store(view)
+          assert_equal(want, turned.transpose.to_a, "#{label} into a transposed view")
+          gaps = Cumo::RObject.new(*view.shape.map { |n| n * 2 }).fill(nil)
+          gaps[*view.shape.map { |n| (0...n).map { |i| (2 * i) + 1 } }] = view
+          assert_equal(want.flatten, gaps.to_a.flatten.compact, "#{label} into an index view")
+          rows = Cumo::RObject.new(2, *view.shape).store([view, view])
+          assert_equal([want, want], rows.to_a, "#{label} as rows")
+        end
+      end
+    end
+
+    test "RObject takes what a redefined allocate of its own wrote to the source" do
+      [Cumo::Int32, Cumo::Bit].each do |dtype|
+        { "row" => [0, true], "column" => [true, 0] }.each do |label, at|
+          source = dtype.new(2, 2).fill(0)[*at]
+          a = Cumo::RObject.new(2)
+          a.define_singleton_method(:allocate) do
+            super()
+            source.fill(1)
+            self
+          end
+          assert_equal([1, 1], a.store(source).to_a, "#{dtype} #{label}")
+        end
+      end
+    end
+
+    # Past what is staged at once ndloop copies a row at a time, which an RObject
+    # laid out differently would have it do for every two elements.
+    test "RObject takes a large array of short rows into a slice" do
+      n = 4_200_000
+      source = Cumo::DFloat.new(n, 2).seq
+      a = Cumo::RObject.new(n, 3).fill(nil)
+      a[true, 0..1] = source
+      assert_equal([[0.0, 1.0, nil], [2.0, 3.0, nil]], a[0..1, true].to_a)
+      assert_equal([(2 * n) - 2.0, (2 * n) - 1.0, nil], a[-1, true].to_a)
+      assert_equal((0...n).step(99_991).map { |i| (2 * i) + 1.0 }, a[(0...n).step(99_991), 1].to_a)
+      assert_equal((0...n).step(99_991).map { |i| 2.0 * i }, Cumo::RObject.cast(source[true, 0])[(0...n).step(99_991)].to_a)
+    end
+
     test "RObject reads its objects back" do
       a = Cumo::RObject.new(2, 3).store([[1, "b", :c], [4.5, nil, { k: 6 }]])
       assert_equal([[1, "b", :c], [4.5, nil, { k: 6 }]], a.to_a)
