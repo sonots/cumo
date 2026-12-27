@@ -3317,6 +3317,88 @@ class NArrayTest < Test::Unit::TestCase
     assert { Cumo::DFloat[1, 2].map { nil }.to_a.all? { |x| x.nan? } }
   end
 
+  sub_test_case "map and map_with_index" do
+    def views(dtype)
+      {
+        "whole" => ->(a) { a },
+        "slice" => ->(a) { a[1..2, 1..3] },
+        "transposed" => ->(a) { a.transpose },
+        "reversed" => ->(a) { a[(3..0).step(-1), (4..0).step(-2)] },
+        "index" => ->(a) { a[[3, 0], [4, 1, 2]] },
+        "column" => ->(a) { a[true, 2] },
+        "0-dim" => ->(a) { a[1, 2] },
+        "empty" => ->(a) { a[0...0, true] }
+      }.map { |label, pick| ["#{dtype} #{label}", dtype.new(4, 5).seq(1), pick] }
+    end
+
+    def double(view, meth)
+      view.public_send(meth) { |x, *_i| x * 2 }
+    end
+
+    [
+      Cumo::Int8, Cumo::Int16, Cumo::Int32, Cumo::Int64,
+      Cumo::UInt8, Cumo::UInt16, Cumo::UInt32, Cumo::UInt64,
+      Cumo::HFloat, Cumo::BFloat, Cumo::SFloat, Cumo::DFloat,
+      Cumo::SComplex, Cumo::DComplex, Cumo::RObject
+    ].each do |dtype|
+      test "#{dtype} answers a new array, or writes in place" do
+        views(dtype).each do |label, a, pick|
+          %i[map map_with_index].each do |meth|
+            a.seq(1)
+            before = a.to_a
+            view = pick[a]
+            want = (view * 2).to_a
+            got = double(view, meth)
+            assert_equal([dtype, view.shape, want], [got.class, got.shape, got.to_a], "#{label} #{meth}")
+            assert_equal(before, a.to_a, "#{label} #{meth} leaves its source")
+            expected = a.dup
+            pick[expected].store(want) unless view.empty?
+            double(view.inplace, meth)
+            assert_equal(expected.to_a, a.to_a, "#{label} #{meth} in place")
+          end
+        end
+      end
+    end
+
+    test "the result is ready for the kernel after it" do
+      a = Cumo::DFloat.new(300, 300).seq
+      3.times do |i|
+        assert_equal((2 * a.sum) + (90_000 * i), (a.map { |x| x + i } + a).sum)
+        assert_equal((2 * a.sum) + (90_000 * i), (a.map_with_index { |x, *_| x + i } + a).sum)
+      end
+    end
+
+    test "a block that runs a kernel writes the elements around it" do
+      a = Cumo::DFloat.new(4, 5).seq
+      want = (a * 2).to_a
+      %i[map map_with_index].each do |meth|
+        assert_equal(want, a.public_send(meth) { |x, *_| (a[0, 0] + x).to_a[0] + x }.to_a, meth.to_s)
+      end
+    end
+
+    test "a block sees the elements already written in place" do
+      %i[map map_with_index].each do |meth|
+        a = Cumo::Int32.new(4).fill(1)
+        sums = []
+        a.inplace.public_send(meth) do |x, *_|
+          sums << Integer(a.sum)
+          x + 1
+        end
+        assert_equal([4, 5, 6, 7], sums, meth.to_s)
+      end
+    end
+
+    test "leaving early keeps what was written in place" do
+      %i[map map_with_index].each do |meth|
+        a = Cumo::Int32.new(5).seq
+        assert_equal(:left, a.public_send(meth) { |x, *_| x == 3 ? (break :left) : x + 10 })
+        assert_equal([0, 1, 2, 3, 4], a.to_a)
+        assert_raise(IndexError) { a.inplace.public_send(meth) { |x, *_| x == 3 ? raise(IndexError) : x + 10 } }
+        assert_equal([10, 11, 12, 3, 4], a.to_a, meth.to_s)
+      end
+    end
+  end
+
   test "Cumo::RObject#rand stays within range" do
     # m_rand multiplied by the raw VALUE instead of NUM2DBL(max),
     # so the generated values fell outside the requested interval.

@@ -278,6 +278,16 @@ cumo_cuda_runtime_memcpy_to_host(void *dst, const void *src, size_t bytes)
     return status;
 }
 
+int
+cumo_cuda_runtime_host_shares_memory(void)
+{
+    int concurrent;
+
+    check_status(cudaDeviceGetAttribute(&concurrent, cudaDevAttrConcurrentManagedAccess,
+                                        cumo_cuda_runtime_get_device()));
+    return concurrent;
+}
+
 void
 cumo_cuda_runtime_memcpy_from_host(void *dst, const void *src, size_t bytes)
 {
@@ -549,10 +559,8 @@ rb_cudaStreamCreateWithFlags(VALUE self, VALUE flags)
     cudaStream_t stream;
     // Converted first: to_int is Ruby, and Ruby can change the device.
     unsigned int _flags = NUM2UINT(flags);
-    int concurrent;
+    int concurrent = cumo_cuda_runtime_host_shares_memory();
 
-    check_status(cudaDeviceGetAttribute(&concurrent, cudaDevAttrConcurrentManagedAccess,
-                                        cumo_cuda_runtime_get_device()));
     check_status(cudaStreamCreateWithFlags(&stream, _flags));
     cumo_cuda_handle_set_add(&streams, (size_t)stream);
     cumo_atomic_size_fetch_add(&cumo_cuda_streams_made, 1);

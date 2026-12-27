@@ -172,6 +172,9 @@ cudaError_t cumo_cuda_runtime_memcpy_to_host(void *dst, const void *src, size_t 
 // It raises what fails.
 void cumo_cuda_runtime_memcpy_from_host(void *dst, const void *src, size_t bytes);
 
+// Whether the host may write managed memory of the device while a kernel runs.
+int cumo_cuda_runtime_host_shares_memory(void);
+
 typedef struct {
     pthread_key_t key;
     size_t entry_size;

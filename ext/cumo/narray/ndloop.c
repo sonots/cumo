@@ -69,6 +69,7 @@ typedef struct CUMO_NA_MD_LOOP {
     VALUE  host_result;       // object that frees what a CUMO_NDF_HOST_WRITE function writes, or nil
     cudaStream_t host_stream; // the stream that was current when host_result was allocated
     VALUE  host_blocks;       // object that frees what hs->blocks points to, or nil
+    int    host_shares;       // for cumo_na_ndloop_write_element: whether the host may write device memory itself
     VALUE  vargs;
     VALUE  reduce;            // dimension indicies to reduce in reduction kernel (in bits), e.g., for an array of shape:
                               // [2,3,4], 111b for sum(), 010b for sum(axis: 1), 110b for sum(axis: [1,2])
@@ -431,6 +432,7 @@ ndloop_alloc(cumo_na_md_loop_t *lp, cumo_ndfunc_t *nf, VALUE args,
     lp->robject_bufs = Qnil;
     lp->host_result = Qnil;
     lp->host_blocks = Qnil;
+    lp->host_shares = 0;
 
     ndloop_find_max_dimension(lp, nf, args);
     narg = lp->nin + nf->nout;
@@ -1134,6 +1136,12 @@ ndloop_alloc_host_result(cumo_na_md_loop_t *lp)
 
     // What a store does not reach has to stay.
     if (ndloop_is_empty(lp)) return;
+    // The function writes an array that was there before itself, since Ruby can
+    // read it while the loop runs.
+    if (lp->nin <= j && ndloop_writes_existing(lp)) {
+        lp->host_shares = cumo_cuda_runtime_host_shares_memory();
+        return;
+    }
     if (lp->xargs[j].view) {
         rb_bug("a host loop writes a view, whose gaps would be overwritten");
     }
@@ -2477,12 +2485,19 @@ cumo_na_ndloop_writes_existing(cumo_na_loop_t *user)
 }
 
 void
-cumo_na_ndloop_wrote(cumo_na_loop_t *user)
+cumo_na_ndloop_write_element(cumo_na_loop_t *user, void *dst, const void *src, size_t bytes)
 {
     cumo_na_md_loop_t *lp = ndloop_of_user(user);
     cumo_na_host_stage_t *hs = lp->hs;
-    size_t before = cumo_cuda_runtime_note_device_write();
+    size_t before = cumo_cuda_launch_epoch_now();
 
+    if (lp->host_shares) {
+        cumo_cuda_runtime_sync_if_busy();
+        memcpy(dst, src, bytes);
+        cumo_cuda_runtime_note_device_write();
+    } else {
+        cumo_cuda_runtime_memcpy_from_host(dst, src, bytes);
+    }
     if (hs == NULL) return;
     // The copy holds the element, so the count it adds leaves it current.
     if (hs->seen_epoch == before) hs->seen_epoch = before + 1;

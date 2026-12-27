@@ -68,7 +68,8 @@ typedef struct {
 #define CUMO_NDF_HOST_READ           (1<<13)
 // Cumo custom. The user function writes its result on the host and may call
 // Ruby, which can launch a kernel while it does. The result is gathered in host
-// memory and copied once the loop is over. It is one array, and not a view.
+// memory and copied once the loop is over. It is one array, and not a view. A
+// result that is written in place, inplace, is left to the function.
 #define CUMO_NDF_HOST_WRITE          (1<<14)
 // Cumo custom, with CUMO_NDF_HOST_READ. The user function calls
 // cumo_na_ndloop_refresh_next before it reads any element but the first of a
@@ -113,11 +114,11 @@ typedef struct {
 void cumo_na_ndloop_refresh_next(cumo_na_loop_t *lp, const void *next, size_t bytes);
 
 // For a function that yields to Ruby and writes an array that was there
-// before it, which cumo_na_ndloop_writes_existing answers: counts the element
-// it just wrote, so that a loop it yields to before it ends reads it. A staged
-// copy of its own has to hold the element already.
+// before it, which cumo_na_ndloop_writes_existing answers: writes one element
+// where the block reads it next. A staged copy of its own has to hold the
+// element already.
 int cumo_na_ndloop_writes_existing(cumo_na_loop_t *lp);
-void cumo_na_ndloop_wrote(cumo_na_loop_t *lp);
+void cumo_na_ndloop_write_element(cumo_na_loop_t *lp, void *dst, const void *src, size_t bytes);
 
 // For a function that walks argument j on the host: the host's copy of the
 // index array iter[0] holds, or NULL if it holds none. The array itself is in
