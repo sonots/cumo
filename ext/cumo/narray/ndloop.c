@@ -46,6 +46,8 @@ typedef struct CUMO_NA_LOOP_XARGS {
     cumo_narray_view_t *view;  // the arg, whose index arrays its iterators
                            // walk, or NULL if it is no view. A struct for the
                            // reason above.
+    bool is_bit;           // Asked of the arg once, for the reason above too.
+    bool is_object;
 } cumo_na_loop_xargs_t;
 
 typedef struct CUMO_NA_MD_LOOP {
@@ -465,6 +467,8 @@ ndloop_alloc(cumo_na_md_loop_t *lp, cumo_ndfunc_t *nf, VALUE args,
         lp->xargs[j].free_user_iter = 0;
         lp->xargs[j].lock = NULL;
         lp->xargs[j].view = NULL;
+        lp->xargs[j].is_bit = false;
+        lp->xargs[j].is_object = false;
     }
 
     for (i=0; i<=max_nd; i++) {
@@ -747,6 +751,8 @@ ndloop_set_stepidx(cumo_na_md_loop_t *lp, int j, VALUE vna, int *dim_map, int rw
     cumo_narray_t *na;
 
     LARG(lp,j).value = vna;
+    lp->xargs[j].is_bit = RTEST(rb_obj_is_kind_of(vna, cumo_cBit));
+    lp->xargs[j].is_object = RTEST(rb_obj_is_kind_of(vna, cumo_cRObject));
     ndloop_lock_arg(lp, j, vna);
     LARG(lp,j).elmsz = cumo_na_element_stride(vna);
     if (rwflag == CUMO_NDL_READ) {
@@ -1528,7 +1534,7 @@ cumo_ndfunc_set_bufcp(cumo_ndfunc_t *nf, cumo_na_md_loop_t *lp)
             // buf_ptr below raises.
             LBUFCP(lp,j) = ZALLOC(cumo_na_buffer_copy_t);
             LBUFCP(lp,j)->buf_on_device = cumo_cuda_runtime_is_device_memory(LARG(lp,j).ptr);
-            LBUFCP(lp,j)->buf_is_robject = RTEST(rb_obj_is_kind_of(LARG(lp,j).value, cumo_cRObject));
+            LBUFCP(lp,j)->buf_is_robject = lp->xargs[j].is_object;
             if (LBUFCP(lp,j)->buf_on_device) {
                 // The copy below runs one thread per element, so a contracted
                 // element leaves a whole row to a single thread.
@@ -2130,7 +2136,7 @@ ndloop_stage_extent(cumo_na_md_loop_t *lp, int j, int from, int to, ssize_t base
 static void
 ndloop_stage_bytes(cumo_na_md_loop_t *lp, int j, ssize_t lo, ssize_t hi, size_t *min, size_t *len)
 {
-    if (rb_obj_is_kind_of(LARG(lp,j).value, cumo_cBit)) {
+    if (lp->xargs[j].is_bit) {
         *min = (size_t)(lo / CUMO_NB) * sizeof(CUMO_BIT_DIGIT);
         *len = (size_t)(hi / CUMO_NB + 1) * sizeof(CUMO_BIT_DIGIT) - *min;
     } else {
@@ -2193,7 +2199,7 @@ ndloop_stage_row_len(cumo_na_md_loop_t *lp, int j)
     ssize_t lo, hi;
 
     ndloop_stage_extent(lp, j, lp->ndim, lp->hs->ndim, 0, &lo, &hi);
-    if (rb_obj_is_kind_of(LARG(lp,j).value, cumo_cBit)) {
+    if (lp->xargs[j].is_bit) {
         return ((size_t)(hi - lo) / CUMO_NB + 2) * sizeof(CUMO_BIT_DIGIT);
     }
     return (size_t)(hi - lo) + LARG(lp,j).elmsz;
@@ -2373,15 +2379,14 @@ ndloop_stage_host_reads(cumo_na_md_loop_t *lp)
     hs->off = ZALLOC_N(size_t, narg);
 
     for (j=0; j<narg; j++) {
-        VALUE v = LARG(lp,j).value;
         ssize_t lo, hi;
 
         if (lp->xargs[j].flag != CUMO_NDL_READ || lp->xargs[j].bufcp) continue;
-        if (!CumoIsNArray(v) || LARG(lp,j).ptr == NULL) continue;
+        if (LARG(lp,j).ptr == NULL) continue;
 
         ndloop_host_index(lp, j, lp->ndim, nd);
         // Its data is host memory already, which no kernel touches.
-        if (rb_obj_is_kind_of(v, cumo_cRObject)) continue;
+        if (lp->xargs[j].is_object) continue;
 
         ndloop_stage_extent(lp, j, 0, nd, LITER(lp,0,j).pos, &lo, &hi);
         ndloop_stage_bytes(lp, j, lo, hi, &hs->min[j], &hs->len[j]);
@@ -2389,7 +2394,10 @@ ndloop_stage_host_reads(cumo_na_md_loop_t *lp)
         total += (hs->len[j] + 7) & ~(size_t)7;
     }
 
-    if (total == 0) return;
+    if (total == 0) {
+        ndloop_unstage_host_reads(lp);
+        return;
+    }
     lp->host_stage = TypedData_Wrap_Struct(0, &ndloop_host_stage_type, hs);
     if (total > CUMO_CUDA_STAGE_CACHE_MAX) {
         ndloop_stage_by_blocks(lp);

@@ -12556,6 +12556,20 @@ class NArrayTest < Test::Unit::TestCase
       end
     end
 
+    test "an Enumerator that is held goes on after the GC" do
+      a = Cumo::DFloat.new(40_000).seq
+      %i[each each_with_index map map_with_index].each do |meth|
+        e = a.to_enum(meth)
+        got = [e.next]
+        3.times do |i|
+          GC.start
+          assert_equal([i, 39_999 + i], (a + i).to_a.values_at(0, -1))
+          got << e.next
+        end
+        assert_equal([0, 1, 2, 3], got.map { |x| Array(x)[0] }, meth.to_s)
+      end
+    end
+
     test "an Enumerator left behind does not leak its copy, nor one of a thread that ended" do
       omit "needs /proc/self/status" unless File.readable?("/proc/self/status")
       a = Cumo::DFloat.new(1_000_000).seq
@@ -12563,15 +12577,16 @@ class NArrayTest < Test::Unit::TestCase
       %i[each each_with_index map map_with_index].each do |meth|
         leave = lambda do |times|
           times.times do
-            2.times { a.inplace.to_enum(meth).next }
-            Thread.new { a.inplace.to_enum(meth).next }.join
+            a.to_enum(meth).next
+            a.inplace.to_enum(meth).next
+            2.times { Thread.new { a.inplace.to_enum(meth).next }.join }
             GC.start
           end
         end
-        leave.call(2)
+        leave.call(3)
         before = rss.call
         leave.call(10)
-        assert_operator(rss.call - before, :<, 80_000, meth.to_s)
+        assert_operator(rss.call - before, :<, 60_000, meth.to_s)
       end
       assert_equal([0.0, 999_999.0], a.to_a.values_at(0, -1))
     end
