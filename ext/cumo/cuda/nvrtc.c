@@ -40,24 +40,20 @@ dl_error(void)
 static void
 load_nvrtc(void)
 {
+    // The name stays the same from 11.2 to the last 11.x, and from 12 on
+    // within a major version.
+    int major = CUDA_VERSION / 1000;
+    int minor = major >= 12 ? 0 : CUDA_VERSION >= 11020 ? 2 : CUDA_VERSION % 1000 / 10;
     char soname[32];
     void *lib;
 
 #ifdef _WIN32
-    if (CUDA_VERSION >= 12000) {
-        snprintf(soname, sizeof(soname), "nvrtc64_%d0_0.dll", CUDA_VERSION / 1000);
-    } else if (CUDA_VERSION >= 11020) {
-        snprintf(soname, sizeof(soname), "nvrtc64_112_0.dll");
-    } else {
-        snprintf(soname, sizeof(soname), "nvrtc64_%d%d_0.dll", CUDA_VERSION / 1000, CUDA_VERSION % 1000 / 10);
-    }
+    snprintf(soname, sizeof(soname), "nvrtc64_%d%d_0.dll", major, minor);
 #else
-    if (CUDA_VERSION >= 12000) {
-        snprintf(soname, sizeof(soname), "libnvrtc.so.%d", CUDA_VERSION / 1000);
-    } else if (CUDA_VERSION >= 11020) {
-        snprintf(soname, sizeof(soname), "libnvrtc.so.11.2");
+    if (major >= 12) {
+        snprintf(soname, sizeof(soname), "libnvrtc.so.%d", major);
     } else {
-        snprintf(soname, sizeof(soname), "libnvrtc.so.%d.%d", CUDA_VERSION / 1000, CUDA_VERSION % 1000 / 10);
+        snprintf(soname, sizeof(soname), "libnvrtc.so.%d.%d", major, minor);
     }
 #endif
     lib = dlopen(soname, RTLD_NOW | RTLD_LOCAL);
