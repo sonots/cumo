@@ -12396,6 +12396,31 @@ class NArrayTest < Test::Unit::TestCase
         assert_equal([8_997_001.0, 8_997_002.0], @a[2999, 0..1].to_a)
       end
 
+      # Far more than the host has memory for, and hardly any of it is touched.
+      test "reads a few elements of an array too large for the host" do
+        n = 1 << 37
+        begin
+          a = Cumo::Int8.new(n).allocate
+        rescue Cumo::CUDA::OutOfMemoryError
+          omit("this device does not allocate more than it has")
+        end
+        a[[0, 1, n - 1]] = [1, 2, 3]
+        got = []
+        a[[0, n - 1]].each { |x| got << x }
+        assert_equal([1, 3], got)
+        assert_equal([1, 2, 3], a[[0, 1, n - 1]].to_a)
+        assert_equal(2, a.each_with_index { |x, i| break x if i == 1 })
+        assert { a.inspect.include?("[1, 2, ") }
+      ensure
+        a&.free
+      end
+
+      test "reads a class that has another meaning for ELEMENT_BYTE_SIZE" do
+        dtype = Class.new(Cumo::DFloat)
+        dtype.const_set(:ELEMENT_BYTE_SIZE, "8 bytes")
+        assert_equal([1.0, 2.0], dtype.new(4).seq[1..2].to_a)
+      end
+
       test "a loop left early or nested reads the right elements" do
         assert_equal(5.0, @a.each { |x| break x if x == 5 })
         assert_raise(IndexError) { @a.each { |x| raise IndexError if x == 5 } }

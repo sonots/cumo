@@ -2225,8 +2225,8 @@ cumo_na_gather_sparse_view(VALUE a)
 
     CumoGetNArray(a, na);
     if (na->type != CUMO_NARRAY_VIEW_T) return a;
-    if (NUM2SIZET(cumo_na_byte_size(CUMO_NA_VIEW_DATA(na))) <= CUMO_CUDA_STAGE_CACHE_MAX) return a;
-    if (NUM2SIZET(cumo_na_byte_size(a)) > CUMO_CUDA_STAGE_CACHE_MAX) return a;
+    if (cumo_na_type_byte_size(CUMO_NA_VIEW_DATA(na)) <= CUMO_CUDA_STAGE_CACHE_MAX) return a;
+    if (cumo_na_type_byte_size(a) > CUMO_CUDA_STAGE_CACHE_MAX) return a;
     return cumo_na_as_contiguous_array(a);
 }
 

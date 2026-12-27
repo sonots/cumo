@@ -1,4 +1,5 @@
 #include <ruby.h>
+#include <sys/mman.h>
 #include "cumo.h"
 #include "cumo/indexer.h"
 #include "cumo/narray.h"
@@ -2261,6 +2262,7 @@ static void
 ndloop_stage_by_blocks(cumo_na_md_loop_t *lp)
 {
     cumo_na_host_stage_t *hs = lp->hs;
+    void *host;
     int j;
 
     hs->host = ZALLOC_N(char*, hs->narg);
@@ -2269,11 +2271,14 @@ ndloop_stage_by_blocks(cumo_na_md_loop_t *lp)
     hs->epoch = cumo_cuda_launch_epoch_now();
     for (j=0; j<hs->narg; j++) {
         if (hs->ptr[j] == NULL) continue;
-        // Not xmalloc, whose count would have the GC run for memory that is
-        // mostly not touched. The system hands it out a page at a time.
-        hs->host[j] = malloc(hs->len[j]);
         hs->made[j] = calloc((hs->len[j] - 1) / CUMO_NA_STAGE_BLOCK + 1, sizeof(size_t));
-        if (hs->host[j] == NULL || hs->made[j] == NULL) rb_memerror();
+        if (hs->made[j] == NULL) rb_memerror();
+        // Not malloc, which fails for a range larger than the host has memory
+        // for, however little of it the loop reads.
+        host = mmap(NULL, hs->len[j], PROT_READ|PROT_WRITE,
+                    MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE, -1, 0);
+        if (host == MAP_FAILED) rb_memerror();
+        hs->host[j] = host;
     }
     for (j=0; j<hs->narg; j++) {
         if (hs->ptr[j]) LARG(lp,j).ptr = hs->host[j] - hs->min[j];
@@ -2455,7 +2460,7 @@ ndloop_unstage_host_reads(cumo_na_md_loop_t *lp)
     }
     cumo_cuda_runtime_stage_free(&hs->stage);
     for (j=0; j<hs->narg; j++) {
-        if (hs->host) free(hs->host[j]);
+        if (hs->host && hs->host[j]) munmap(hs->host[j], hs->len[j]);
         if (hs->made) free(hs->made[j]);
     }
     xfree(hs->host);
