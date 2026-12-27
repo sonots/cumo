@@ -143,23 +143,24 @@ module Cumo::CUDA
 
     # The bits are counted by a kernel, which on its own is ordered after the
     # work of its own stream only.
-    test "count_true_cpu under a stream of the caller's waits for the other streams" do
-      s = Stream.new(non_blocking: true)
+    test "count_true_cpu waits for what every stream writes" do
       x = Cumo::SFloat.new(4096).fill(1)
-      count = lambda do |writer, spins|
+      count = lambda do |writer, reader, spins|
         y = Cumo::SFloat.zeros(4096)
         bits = Cumo::Bit.zeros(4096)
         Runtime.cudaDeviceSynchronize
         writer.use
         SLOW_FILL.call(x, spins, y)
         bits.store(y.gt(0))
-        s.use
+        reader.use
         bits.count_true_cpu
       end
+      streams = [Stream.null, Stream.new(non_blocking: true), Stream.new(non_blocking: true)]
       # The first use of a kernel can make the device wait, so one round goes first.
-      count.call(Stream.null, 1)
-      assert_equal(4096, count.call(Stream.null, 20_000_000))
-      assert_equal(4096, count.call(Stream.new(non_blocking: true), 20_000_000))
+      count.call(streams[0], streams[1], 1)
+      streams.permutation(2) do |writer, reader|
+        assert_equal(4096, count.call(writer, reader, 20_000_000), "#{writer.ptr} to #{reader.ptr}")
+      end
     end
 
     # cudaDevAttrConcurrentManagedAccess

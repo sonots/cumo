@@ -16,9 +16,9 @@ static VALUE
     if (CUMO_NA_SIZE(na)==0) {
         return INT2FIX(0);
     }
-    // A host read waits for the whole device under a stream of the caller's,
-    // where another stream may still be writing the bits.
-    if (cumo_cuda_stream_no_raise(NULL) != 0) {
+    // The kernel is ordered after the work of its own stream only, and another
+    // one may still be writing the bits.
+    if (cumo_atomic_size_load(&cumo_cuda_streams_made)) {
         cumo_cuda_runtime_device_synchronize();
     }
     v = <%=c_func(-1).sub(/_cpu\z/, "_as")%>(cumo_cInt64, argc, argv, self);
