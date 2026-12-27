@@ -4701,6 +4701,77 @@ class NArrayTest < Test::Unit::TestCase
       end
     end
 
+    test "storing RObject into an array its elements freeze" do
+      [Cumo::Int32, Cumo::Bit].each do |dtype|
+        [nil, 0..1, [1, 0]].each do |at|
+          a = dtype.zeros(2)
+          element = Object.new
+          freeze = lambda do
+            a.freeze
+            1
+          end
+          element.define_singleton_method(:to_int) { freeze.call }
+          element.define_singleton_method(:==) { |x| freeze.call == x }
+          dst = at ? a[at] : a
+          assert_raise(RuntimeError, "#{dtype} #{at}") { dst.store(Cumo::RObject[element, 1]) }
+          assert_equal([0, 0], a.to_a, "#{dtype} #{at}")
+        end
+      end
+    end
+
+    # The result is allocated on one stream and copied on another, which does
+    # not wait for the kernels that still write a recycled chunk.
+    test "results of RObject whose elements switch the stream" do
+      null = Cumo::CUDA::Stream.null
+      other = Cumo::CUDA::Stream.new(non_blocking: true)
+      slow = Cumo::SFloat.new(3000, 3000).seq
+      slow.dot(slow).free
+      element = Object.new
+      switch = lambda do
+        other.use
+        7
+      end
+      element.define_singleton_method(:to_int) { switch.call }
+      element.define_singleton_method(:nan?) { switch.call == 7 }
+      a = Cumo::RObject.cast([element] * 32)
+      { Cumo::Bit => [:isnan, 1], Cumo::Int32 => [:itself, 7] }.each do |dtype, (name, expected)|
+        3.times do
+          stale = dtype.zeros(32)
+          Cumo::CUDA::Runtime.cudaDeviceSynchronize
+          8.times { slow.dot(slow).free }
+          stale.fill(0).free
+          result = dtype.cast(a.public_send(name))
+          Cumo::CUDA::Runtime.cudaDeviceSynchronize
+          assert_equal([expected] * 32, result.to_a, dtype.name)
+          null.use
+        end
+      end
+    ensure
+      null.use
+      other&.destroy
+    end
+
+    test "storing RObject in a Fiber left behind does not leak" do
+      omit "needs /proc/self/status" unless File.readable?("/proc/self/status")
+      n = 1 << 20
+      pause = Object.new
+      pause.define_singleton_method(:to_f) { Fiber.yield.to_f }
+      source = Cumo::RObject.new(n).fill(1.0)
+      source[-1] = pause
+      dst = Cumo::DFloat.zeros(n)
+      rss = -> { File.read("/proc/self/status")[/VmRSS:\s+(\d+)/, 1].to_i }
+      leave = lambda do |times|
+        times.times do
+          Fiber.new { dst.store(source) }.resume
+          GC.start
+        end
+      end
+      leave.call(3)
+      before = rss.call
+      leave.call(10)
+      assert_operator(rss.call - before, :<, 40_000)
+    end
+
     # A value is asked for at every place it goes to, whatever the destination.
     test "storing RObject that is broadcast converts at every place" do
       whole = ->(dtype, shape) { dtype.zeros(*shape) }

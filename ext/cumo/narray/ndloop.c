@@ -45,9 +45,6 @@ typedef struct CUMO_NA_LOOP_XARGS {
     cumo_narray_view_t *view;  // the arg, whose index arrays its iterators
                            // walk, or NULL if it is no view. A struct for the
                            // reason above.
-    char *host_result;     // what a CUMO_NDF_HOST_WRITE function writes, or NULL
-    char *result_ptr;      // the data of the array host_result is copied to
-    size_t result_bytes;
 } cumo_na_loop_xargs_t;
 
 typedef struct CUMO_NA_MD_LOOP {
@@ -68,6 +65,8 @@ typedef struct CUMO_NA_MD_LOOP {
     size_t sub_narray_len;    // elements the sub-narray of the current row reaches with, for loop_store_subnarray
     VALUE  sub_narray;        // keeps the row's sub-narray, which may be a cast copy, visible to the GC until ndloop_release
     VALUE  robject_bufs;      // object that marks and frees the work buffers holding Ruby objects, or nil
+    VALUE  host_result;       // object that frees what a CUMO_NDF_HOST_WRITE function writes, or nil
+    cudaStream_t host_stream; // the stream that was current when host_result was allocated
     VALUE  vargs;
     VALUE  reduce;            // dimension indicies to reduce in reduction kernel (in bits), e.g., for an array of shape:
                               // [2,3,4], 111b for sum(), 010b for sum(axis: 1), 110b for sum(axis: [1,2])
@@ -415,6 +414,7 @@ ndloop_alloc(cumo_na_md_loop_t *lp, cumo_ndfunc_t *nf, VALUE args,
     lp->hs = NULL;
     lp->sub_narray = Qnil;
     lp->robject_bufs = Qnil;
+    lp->host_result = Qnil;
 
     ndloop_find_max_dimension(lp, nf, args);
     narg = lp->nin + nf->nout;
@@ -447,7 +447,6 @@ ndloop_alloc(cumo_na_md_loop_t *lp, cumo_ndfunc_t *nf, VALUE args,
         lp->xargs[j].free_user_iter = 0;
         lp->xargs[j].lock = NULL;
         lp->xargs[j].view = NULL;
-        lp->xargs[j].host_result = NULL;
     }
 
     for (i=0; i<=max_nd; i++) {
@@ -650,12 +649,15 @@ ndloop_release(VALUE vlp)
                 xfree(LARG(lp,j).iter);
             }
         }
-        free(lp->xargs[j].host_result);
     }
     if (!NIL_P(lp->robject_bufs)) {
         void *bufs = RTYPEDDATA_DATA(lp->robject_bufs);
         RTYPEDDATA_DATA(lp->robject_bufs) = NULL;
         ndloop_robject_buffer_free(bufs);
+    }
+    if (!NIL_P(lp->host_result)) {
+        free(RTYPEDDATA_DATA(lp->host_result));
+        RTYPEDDATA_DATA(lp->host_result) = NULL;
     }
     xfree(lp->ptr);
     return Qnil;
@@ -1088,45 +1090,65 @@ ndloop_is_empty(cumo_na_md_loop_t *lp)
 }
 
 
-static void
-ndloop_alloc_host_results(cumo_na_md_loop_t *lp)
+// Not xmalloc: the loop frees this itself, so it is no reason to run the GC.
+// The object is for a loop that never ends, as in a Fiber left behind.
+static const rb_data_type_t ndloop_host_result_type = {
+    "Cumo/ndloop_host_result",
+    {0, free, 0,},
+    0, 0, RUBY_TYPED_FREE_IMMEDIATELY,
+};
+
+static int
+ndloop_written_arg(cumo_na_md_loop_t *lp)
 {
     int j;
 
-    // What a store does not reach has to stay.
-    if (ndloop_is_empty(lp)) return;
-
     for (j=0; j<lp->narg; j++) {
-        size_t bytes;
-        if (!(lp->xargs[j].flag & CUMO_NDL_WRITE)) continue;
-        if (lp->xargs[j].view) {
-            rb_bug("a host loop writes a view, whose gaps would be overwritten");
-        }
-        bytes = cumo_na_data_byte_size(LARG(lp,j).value);
-        // Not xcalloc: the loop frees this itself, so it is no reason to run
-        // the GC.
-        lp->xargs[j].host_result = calloc(bytes, 1);
-        if (lp->xargs[j].host_result == NULL) rb_memerror();
-        lp->xargs[j].result_bytes = bytes;
-        lp->xargs[j].result_ptr = LARG(lp,j).ptr;
-        LARG(lp,j).ptr = lp->xargs[j].host_result;
+        if (lp->xargs[j].flag & CUMO_NDL_WRITE) return j;
     }
+    rb_bug("a host loop writes nothing");
 }
 
 static void
-ndloop_copy_host_results(cumo_na_md_loop_t *lp)
+ndloop_alloc_host_result(cumo_na_md_loop_t *lp)
 {
-    int j;
+    int j = ndloop_written_arg(lp);
+    void *ptr;
 
-    for (j=0; j<lp->narg; j++) {
-        cumo_na_loop_xargs_t *x = &lp->xargs[j];
-        if (x->host_result == NULL) continue;
-        // host_result is pageable, so it has been read when this returns.
-        cumo_cuda_runtime_check_status(
-            cudaMemcpyAsync(x->result_ptr, x->host_result, x->result_bytes,
-                            cudaMemcpyHostToDevice, cumo_cuda_stream()));
-        cumo_cuda_runtime_note_device_write();
+    // What a store does not reach has to stay.
+    if (ndloop_is_empty(lp)) return;
+    if (lp->xargs[j].view) {
+        rb_bug("a host loop writes a view, whose gaps would be overwritten");
     }
+    lp->host_stream = cumo_cuda_stream();
+    lp->host_result = TypedData_Wrap_Struct(0, &ndloop_host_result_type, NULL);
+    ptr = calloc(cumo_na_data_byte_size(LARG(lp,j).value), 1);
+    if (ptr == NULL) rb_memerror();
+    RTYPEDDATA_DATA(lp->host_result) = ptr;
+    LARG(lp,j).ptr = ptr;
+}
+
+static void
+ndloop_copy_host_result(cumo_na_md_loop_t *lp, VALUE args, VALUE results)
+{
+    int j = ndloop_written_arg(lp);
+    VALUE v;
+    char *dst;
+
+    if (NIL_P(lp->host_result)) return;
+    // Not LARG(lp,j).value, which a compacting GC in the loop leaves behind.
+    v = j < lp->nin ? RARRAY_AREF(args,j) : RARRAY_AREF(results,j-lp->nin);
+    dst = cumo_na_get_pointer_for_write(v);
+    // The pool may have handed out memory that a kernel on the stream of that
+    // time still writes, which only a copy on the same stream comes after.
+    if (cumo_cuda_stream() != lp->host_stream) {
+        cumo_cuda_runtime_device_synchronize();
+    }
+    // The source is pageable, so it has been read when this returns.
+    cumo_cuda_runtime_check_status(
+        cudaMemcpyAsync(dst, RTYPEDDATA_DATA(lp->host_result), cumo_na_data_byte_size(v),
+                        cudaMemcpyHostToDevice, cumo_cuda_stream()));
+    cumo_cuda_runtime_note_device_write();
 }
 
 
@@ -1966,7 +1988,7 @@ ndloop_run(VALUE vlp)
     ndloop_init_args(nf, lp, args);
     results = ndloop_set_output(nf, lp, args);
     if (CUMO_NDF_TEST(nf,CUMO_NDF_HOST_WRITE)) {
-        ndloop_alloc_host_results(lp);
+        ndloop_alloc_host_result(lp);
     }
     //if (cumo_na_debug_flag) {
     //    printf("-- ndloop_set_output --\n");
@@ -2029,7 +2051,7 @@ ndloop_run(VALUE vlp)
     }
 
     if (CUMO_NDF_TEST(nf,CUMO_NDF_HOST_WRITE)) {
-        ndloop_copy_host_results(lp);
+        ndloop_copy_host_result(lp, args, results);
     }
 
     // write-back will be placed here

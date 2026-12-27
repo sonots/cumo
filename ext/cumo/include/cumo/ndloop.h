@@ -66,9 +66,9 @@ typedef struct {
 // Cumo custom. The user function reads its inputs on the host, so ndloop
 // stages them into pinned memory first and points the iterators there.
 #define CUMO_NDF_HOST_READ           (1<<13)
-// Cumo custom. The user function writes its results on the host and may call
-// Ruby, which can launch a kernel while it does. The results are gathered in
-// host memory and copied once the loop is over. None of them may be a view.
+// Cumo custom. The user function writes its result on the host and may call
+// Ruby, which can launch a kernel while it does. The result is gathered in host
+// memory and copied once the loop is over. It is one array, and not a view.
 #define CUMO_NDF_HOST_WRITE          (1<<14)
 
 #define CUMO_FULL_LOOP       (CUMO_NDF_HAS_LOOP|CUMO_NDF_STRIDE_LOOP|CUMO_NDF_INDEX_LOOP|CUMO_NDF_INPLACE)
