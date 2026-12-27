@@ -109,7 +109,7 @@ static VALUE
 {
     cumo_ndfunc_arg_in_t ain[1] = {{Qnil,0}};
     cumo_ndfunc_arg_out_t aout[1] = {{cT,0}};
-    cumo_ndfunc_t ndf = {<%=c_iter%>, CUMO_FULL_LOOP|CUMO_NDF_HOST_READ, 1,1, ain,aout};
+    cumo_ndfunc_t ndf = {<%=c_iter%>, CUMO_FULL_LOOP|CUMO_NDF_HOST_READ|CUMO_NDF_HOST_STEPS, 1,1, ain,aout};
 
     return cumo_na_ndloop_with_index(&ndf, 1, self);
 }

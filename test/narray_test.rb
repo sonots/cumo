@@ -12241,8 +12241,6 @@ class NArrayTest < Test::Unit::TestCase
       end
     end
 
-    # Past what is staged at once ndloop copies a row at a time, which an RObject
-    # laid out differently would have it do for every two elements.
     test "RObject takes a large array of short rows into a slice" do
       n = 4_200_000
       source = Cumo::DFloat.new(n, 2).seq
@@ -12285,20 +12283,172 @@ class NArrayTest < Test::Unit::TestCase
       assert_equal((0..3).map(&:to_f) + [7.0] * 4 + (8..11).map(&:to_f), got)
     end
 
-    # A range that does not fit the staging buffer is read a row at a time,
-    # and a row that does not fit either is read where it is.
-    test "views of a large array read a row at a time" do
-      m = Cumo::DFloat.new(3000, 3000).seq
-      v = m[(0..2999).step(7), 0..99]
-      assert_equal(v.dup.to_binary.unpack("d*"), v.to_a.flatten)
-      got = []
-      v[0..1, 0..3].each { |x| got << x }
-      assert_equal([0.0, 1.0, 2.0, 3.0, 21000.0, 21001.0, 21002.0, 21003.0], got)
-      w = m[(0..2999).step(7), [5, 2, 99]]
-      assert_equal(w.dup.to_binary.unpack("d*"), w.to_a.flatten)
-      assert_equal((0...3000).map { |i| i * 3000.0 }, m[true, 0].to_a)
-      assert_equal(m[2999, 2999].to_a, [8999999.0])
-      assert { m[0..1, 0..2].inspect.include?("3001") }
+    # A range past what is copied at once is copied a block at a time, as far as
+    # the loop gets. to_a has the device gather a view of few elements instead.
+    sub_test_case "over a large array" do
+      setup do
+        @a = Cumo::DFloat.new(3000, 3000).seq
+      end
+
+      teardown do
+        @a.free
+      end
+
+      def large_layouts
+        {
+          "rows apart" => @a[(0..2999).step(7), 0..99],
+          "index columns" => @a[(0..2999).step(7), [5, 2, 99]],
+          "column" => @a[true, 0],
+          "reversed" => @a[(2999..0).step(-599), (2999..0).step(-7)],
+          "transposed" => @a.transpose[[0, 2999, 5], (0..2999).step(11)],
+          "both ends" => @a[[2999, 0, 2999], [2999, 0]],
+          "last" => @a[2999, 2999]
+        }
+      end
+
+      test "reads views" do
+        large_layouts.each do |label, v|
+          want = v.dup.to_binary.unpack("d*")
+          assert_equal(want, v.to_a.flatten, "#{label} to_a")
+          got = []
+          v.each { |x| got << x }
+          assert_equal(want, got, "#{label} each")
+          got = []
+          v.each_with_index { |x, *i| got << [x, i] }
+          assert_equal(want, got.map(&:first), "#{label} each_with_index")
+          assert_equal(want.map { |x| x + 1 }, v.map_with_index { |x, *_i| x + 1 }.to_binary.unpack("d*"), "#{label} map_with_index")
+          assert_equal(want.map { |x| format("%d", x) }, v.format_to_a("%d").flatten, "#{label} format_to_a")
+          assert_equal(want, Cumo::RObject.cast(v).to_a.flatten, "#{label} RObject")
+        end
+        assert { @a[0..1, 0..2].inspect.include?("3001") }
+        assert { @a.inspect.include?("3001") }
+      end
+
+      test "reads every element" do
+        starts = (0...3000).map { |i| 3000.0 * i }
+        rows = @a.to_a
+        assert_equal(starts, rows.map(&:first))
+        assert_equal(starts.map { |x| (3000 * x) + 4_498_500 }, rows.map(&:sum))
+        rows = @a.transpose.to_a
+        assert_equal((0...3000).to_a, rows.map(&:first))
+        assert_equal((0...3000).map { |i| (3000 * i) + 13_495_500_000 }, rows.map(&:sum))
+      end
+
+      # Memory malloc hands out again may hold what an earlier loop copied, so the
+      # values change in between.
+      test "reads elements far apart" do
+        v = @a[(0..2999).step(100), 5]
+        [0, 1].each do |from|
+          @a.seq(from)
+          want = (0...30).map { |i| from + (300_000 * i) + 5 }
+          assert_equal(want.map(&:to_s), v.format_to_a("%d"))
+          assert_equal([from + 8_999_999, from].map(&:to_s), @a.flatten[[8_999_999, 0]].format_to_a("%d"))
+          @a.seq(from + 2)
+          got = []
+          v.each { |x| got << x }
+          assert_equal(want.map { |x| x + 2 }, got)
+        end
+      end
+
+      test "reads Bit" do
+        b = Cumo::Bit.zeros(9000, 64_000)
+        b[(0..8999).step(1000), (0..63_999).step(6400)] = 1
+        v = b[(0..8999).step(500), (0..63_999).step(3200)]
+        want = Array.new(18) { |i| Array.new(20) { |j| i.even? && j.even? ? 1 : 0 } }
+        assert_equal(want, v.to_a)
+        got = []
+        v.each { |x| got << x }
+        assert_equal(want.flatten, got)
+        got = []
+        v.each_with_index { |x, i, j| got << i * j if x == 1 }
+        assert_equal((0..17).step(2).flat_map { |i| (0..19).step(2).map { |j| i * j } }, got)
+        assert_equal([[1, 0, 0], [0, 0, 0]], b[[8000, 8999], 57_600..57_602].format("%d").to_a.map { |row| row.map(&:to_i) })
+      end
+
+      test "each sees what the block wrote ahead of it" do
+        v = @a[(0..2999).step(10), 0..1]
+        [1, 2, 3].each do |period|
+          @a.seq
+          want = v.dup.to_a.flatten
+          got = []
+          k = 0
+          v.each do |x|
+            got << x
+            k += 1
+            next if k == 600 || k % period != 0
+
+            v[k / 2, k % 2] = -k
+            want[k] = -k.to_f
+          end
+          assert_equal(want, got, "every #{period}")
+        end
+        got = []
+        @a.seq.each do |x|
+          @a[0, 5..6] = -x if x == 3
+          got << x
+          break if x == 8
+        end
+        assert_equal([0.0, 1.0, 2.0, 3.0, 4.0, -3.0, -3.0, 7.0, 8.0], got)
+      end
+
+      test "map_with_index in place writes what a later element reads" do
+        v = @a[[0, 0, 2999, 0], 0..1]
+        v.inplace.map_with_index { |x, *_i| x + 1 }
+        assert_equal([3.0, 4.0], @a[0, 0..1].to_a)
+        assert_equal([8_997_001.0, 8_997_002.0], @a[2999, 0..1].to_a)
+      end
+
+      # Far more than the host has memory for, and hardly any of it is touched.
+      test "reads a few elements of an array too large for the host" do
+        n = 1 << 37
+        begin
+          a = Cumo::Int8.new(n).allocate
+        rescue Cumo::CUDA::OutOfMemoryError
+          omit("this device does not allocate more than it has")
+        end
+        a[[0, 1, n - 1]] = [1, 2, 3]
+        got = []
+        a[[0, n - 1]].each { |x| got << x }
+        assert_equal([1, 3], got)
+        assert_equal([1, 2, 3], a[[0, 1, n - 1]].to_a)
+        assert_equal(2, a.each_with_index { |x, i| break x if i == 1 })
+        assert { a.inspect.include?("[1, 2, ") }
+      ensure
+        a&.free
+      end
+
+      test "reads a class that has another meaning for ELEMENT_BYTE_SIZE" do
+        dtype = Class.new(Cumo::DFloat)
+        dtype.const_set(:ELEMENT_BYTE_SIZE, "8 bytes")
+        assert_equal([1.0, 2.0], dtype.new(4).seq[1..2].to_a)
+      end
+
+      test "an Enumerator left behind does not leak" do
+        omit "needs /proc/self/status" unless File.readable?("/proc/self/status")
+        v = @a.flatten[(0...9_000_000).step(8192)]
+        rss = -> { File.read("/proc/self/status")[/VmRSS:\s+(\d+)/, 1].to_i }
+        leave = lambda do |times|
+          times.times do
+            e = v.to_enum(:each)
+            v.size.times { e.next }
+            GC.start
+          end
+        end
+        leave.call(3)
+        before = rss.call
+        leave.call(10)
+        assert_operator(rss.call - before, :<, 280_000)
+      end
+
+      test "a loop left early or nested reads the right elements" do
+        assert_equal(5.0, @a.each { |x| break x if x == 5 })
+        assert_raise(IndexError) { @a.each { |x| raise IndexError if x == 5 } }
+        got = []
+        @a[[0, 2999], 1].each do |x|
+          @a[[1, 2998], 2].each { |y| got << [x, y] }
+        end
+        assert_equal([1.0, 8_997_001.0].product([3002.0, 8_994_002.0]), got)
+      end
     end
 
     test "each reads a row a pinned copy rewrote" do

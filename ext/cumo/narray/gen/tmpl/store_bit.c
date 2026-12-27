@@ -45,10 +45,6 @@ static void
     //<% end %>
 }
 
-//<% if c_iter.include? 'robject' %>
-static VALUE <%=c_func_of_own_type%>(VALUE self, VALUE obj);
-
-//<% end %>
 static VALUE
 <%=c_func(:nodef)%>(VALUE self, VALUE obj)
 {
@@ -67,9 +63,6 @@ static VALUE
     }
     // HOST_READ copies the whole range a view spans, gaps and all.
     obj = cumo_na_as_contiguous_array(obj);
-    if (cumo_na_ndloop_stages_rows(self, obj)) {
-        return <%=c_func_of_own_type%>(self, cumo_na_dtype_cast(cT, obj));
-    }
     <% else %>
     // Without INDEXER_LOOP ndloop walks the outer dimensions itself and the
     // kernel runs once per row. INDEX_LOOP has to stay on: ndloop cannot stage

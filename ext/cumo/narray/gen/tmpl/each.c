@@ -42,7 +42,7 @@ static VALUE
 <%=c_func(0)%>(VALUE self)
 {
     cumo_ndfunc_arg_in_t ain[1] = {{Qnil,0}};
-    cumo_ndfunc_t ndf = {<%=c_iter%>, CUMO_FULL_LOOP_NIP|CUMO_NDF_HOST_READ, 1,0, ain,0};
+    cumo_ndfunc_t ndf = {<%=c_iter%>, CUMO_FULL_LOOP_NIP|CUMO_NDF_HOST_READ|CUMO_NDF_HOST_STEPS, 1,0, ain,0};
     <% unless is_object %>
     CUMO_SHOW_SYNCHRONIZE_WARNING_ONCE("<%=name%>", "<%=type_name%>");
     <% end %>

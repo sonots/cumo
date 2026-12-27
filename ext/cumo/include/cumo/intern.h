@@ -54,6 +54,7 @@ void cumo_na_set_newaxis_strides(cumo_narray_view_t *na2, const int *newaxis, in
 VALUE cumo_na_check_contiguous(VALUE self);
 void cumo_na_check_dup_class(VALUE a, VALUE b);
 VALUE cumo_na_as_contiguous_array(VALUE a);
+VALUE cumo_na_gather_sparse_view(VALUE a);
 
 VALUE cumo_na_flatten_dim(VALUE self, int sd);
 
