@@ -45,6 +45,15 @@ bit_where_check(size_t a, size_t b)
     }
 }
 
+static void
+bit_where_check_shape(VALUE mask, VALUE val)
+{
+    if (CUMO_RNARRAY_NDIM(mask) != CUMO_RNARRAY_NDIM(val) ||
+        memcmp(CUMO_RNARRAY_SHAPE(mask), CUMO_RNARRAY_SHAPE(val), CUMO_RNARRAY_NDIM(mask) * sizeof(size_t)) != 0) {
+        rb_raise(cumo_na_eShapeError, "mask and masked arrays must have the same shape");
+    }
+}
+
 // The word the bits of arg start in, the bit of it they start at, and how many
 // there are. Ruby may have run since they were packed, so how they lie is asked
 // again.
@@ -74,7 +83,6 @@ typedef struct {
     uint64_t       total[2];
     cudaError_t    st;
     VALUE          out[2];
-    int            sized;
 } where_run_t;
 
 // Taking the pointers and ndloop can raise with the scratch held, and rb_raise
@@ -93,10 +101,9 @@ bit_where_run(VALUE arg)
     if (r->nout == 2) {
         bit_where_take(r->out[1], &g->idx0, &g->cap0);
     }
-    if (r->sized) {
-        bit_where_check(CUMO_RNARRAY_SIZE(r->args[0]), g->size);
-    }
+    bit_where_check(CUMO_RNARRAY_SIZE(r->args[0]), g->size);
     if (r->nargs == 2) {
+        bit_where_check_shape(r->args[0], r->args[1]);
         cumo_na_ndloop3(r->ndf, r->g, 2, r->args[0], r->args[1]);
     } else {
         cumo_na_ndloop3(r->ndf, r->g, 1, r->args[0]);
@@ -165,8 +172,8 @@ static VALUE
     cumo_ndfunc_arg_in_t ain[1] = {{cT,0}};
     cumo_ndfunc_t ndf = { <%=c_iter%>, CUMO_FULL_LOOP|CUMO_NDF_INDEXER_LOOP, 1, 0, ain, 0 };
 
+    n_1 = bit_where_count_true(self);
     bits = bit_where_pack(self);
-    n_1 = bit_where_count_true(bits);
     size = CUMO_RNARRAY_SIZE(bits);
     g = ALLOCA_N(where_opt_t,1);
     if (cumo_na_positions_need_int64(size)) {
@@ -188,7 +195,6 @@ static VALUE
     r.nout = 1;
     r.st = cudaSuccess;
     r.out[0] = idx_1;
-    r.sized = 1;
     if (size > 0) {
         g->scratch = cumo_bit_where_scratch_new();
     }

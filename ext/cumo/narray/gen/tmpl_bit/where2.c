@@ -29,8 +29,8 @@ static VALUE
     cumo_ndfunc_arg_in_t ain[1] = {{cT,0}};
     cumo_ndfunc_t ndf = { <%=c_iter%>, CUMO_FULL_LOOP|CUMO_NDF_INDEXER_LOOP, 1, 0, ain, 0 };
 
+    n_1 = bit_where_count_true(self);
     bits = bit_where_pack(self);
-    n_1 = bit_where_count_true(bits);
     size = CUMO_RNARRAY_SIZE(bits);
     n_0 = size - n_1;
     g = ALLOCA_N(where_opt_t,1);
@@ -54,7 +54,6 @@ static VALUE
     r.st = cudaSuccess;
     r.out[0] = idx_1;
     r.out[1] = idx_0;
-    r.sized = 1;
     if (size > 0) {
         g->scratch = cumo_bit_where_scratch_new();
     }

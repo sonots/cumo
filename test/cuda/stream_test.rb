@@ -163,6 +163,38 @@ module Cumo::CUDA
       end
     end
 
+    # Counting waits for every stream there. The copy a transposed mask is read
+    # from must not be taken before that.
+    test "where, where2 and mask in compatible mode read what every stream writes" do
+      original = Cumo.compatible_mode_enabled?
+      Cumo.enable_compatible_mode
+      x = Cumo::SFloat.new(32, 32).fill(1)
+      values = Cumo::Int32.new(32, 32).seq
+      run = lambda do |writer, reader, spins, call|
+        y = Cumo::SFloat.zeros(32, 32)
+        bits = Cumo::Bit.zeros(32, 32)
+        Runtime.cudaDeviceSynchronize
+        writer.use
+        SLOW_FILL.call(x, spins, y)
+        bits.store(y.gt(0))
+        reader.use
+        call.call(bits.transpose)
+      end
+      writer = Stream.new(non_blocking: true)
+      reader = Stream.new(non_blocking: true)
+      {
+        where: ->(bits) { [bits.where.size] },
+        where2: ->(bits) { bits.where2.map(&:size) },
+        mask: ->(bits) { [bits.mask(values).size] }
+      }.each do |name, call|
+        # The first use of a kernel can make the device wait, so one round goes first.
+        run.call(writer, reader, 1, call)
+        assert_equal(1024, run.call(writer, reader, 20_000_000, call).first, name.to_s)
+      end
+    ensure
+      original ? Cumo.enable_compatible_mode : Cumo.disable_compatible_mode
+    end
+
     # cudaDevAttrConcurrentManagedAccess
     def host_may_touch_memory_while_a_kernel_runs?
       Runtime.cudaDeviceGetAttributes(89, Runtime.cudaGetDevice) == 1

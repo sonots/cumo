@@ -21,10 +21,6 @@ static void
 #define cIndex cumo_cInt32
 #endif
 
-static void shape_error(void) {
-    rb_raise(cumo_na_eShapeError,"mask and masked arrays must have the same shape");
-}
-
 /*
   Return subarray of argument masked with self bit array.
   @overload <%=op_map%>(array)
@@ -34,12 +30,11 @@ static void shape_error(void) {
 static VALUE
 <%=c_func(1)%>(VALUE mask, VALUE val)
 {
-    int i;
     volatile VALUE bits;
     VALUE idx_1, view;
     cumo_narray_data_t *nidx;
     cumo_narray_view_t *nv, *nv_val;
-    cumo_narray_t      *na, *na_mask;
+    cumo_narray_t      *na;
     size_t n_1;
     where_opt_t g;
     where_run_t r;
@@ -55,18 +50,10 @@ static VALUE
     cumo_na_get_pointer_for_read(val);
     // shapes of mask and val must be same
     CumoGetNArray(val, na);
-    CumoGetNArray(mask, na_mask);
-    if (na_mask->ndim != na->ndim) {
-        shape_error();
-    }
-    for (i=0; i<na->ndim; i++) {
-        if (na_mask->shape[i] != na->shape[i]) {
-            shape_error();
-        }
-    }
+    bit_where_check_shape(mask, val);
 
+    n_1 = bit_where_count_true(mask);
     bits = bit_where_pack(mask);
-    n_1 = bit_where_count_true(bits);
     idx_1 = cumo_na_new(cIndex, 1, &n_1);
     g.elmsz = SIZEOF_VOIDP;
     g.idx0 = NULL;
@@ -82,7 +69,6 @@ static VALUE
     r.nout = 1;
     r.st = cudaSuccess;
     r.out[0] = idx_1;
-    r.sized = 0;
     if (g.size > 0) {
         g.scratch = cumo_bit_where_scratch_new();
     }

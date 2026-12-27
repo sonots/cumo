@@ -788,35 +788,59 @@ class BitTest < Test::Unit::TestCase
     assert_equal(ones.map { |k| vals[k] }, f[Cumo::Bit.cast(want).reshape(8, 4)].to_a)
   end
 
-  # The mask and the values each come in any layout. A mask that is contiguous is
-  # read where it lies, which here starts in the middle of a word.
+  # The mask and the values each come in any layout. A contiguous mask is read
+  # where it lies, which here starts in the middle of a word.
   test "where, where2 and mask over every pair of layouts" do
-    shape = [4, 3, 67]
     layouts = {
-      "contiguous" => ->(a) { a[1..2, false] },
-      "transposed" => ->(a) { a.transpose(2, 0, 1)[0...2, 0...3, 0...3] },
-      "reversed" => ->(a) { a.reverse[1..2, false] },
-      "column slice" => ->(a) { a[1..2, true, 2..-2] },
-      "stepped" => ->(a) { a[(0..-1) % 2, true, (0..-1) % 3] },
-      "indexed" => ->(a) { a[[3, 0], true, [66, 1, 40, 2, 33]] },
-      "new axis" => ->(a) { a[1, true, :new, true] }
+      "contiguous" => [[4, 5, 300], ->(a) { a[1..3, false] }],
+      "transposed" => [[300, 3, 5], ->(a) { a.transpose(1, 2, 0) }],
+      "reversed" => [[3, 5, 300], lambda(&:reverse)],
+      "column slice" => [[3, 5, 333], ->(a) { a[true, true, 30..-4] }],
+      "stepped" => [[5, 5, 899], ->(a) { a[(0..-1) % 2, true, (0..-1) % 3] }],
+      "indexed" => [[4, 5, 301], ->(a) { a[[3, 0, 2], true, (0...300).map { |i| (i * 7 + 2) % 301 }] }]
     }
-    size = shape.inject(:*)
-    all_bits = Cumo::Bit.cast(bits.call(size)).reshape(*shape)
-    [Cumo::Int32.new(*shape).seq, Cumo::RObject.cast((0...size).to_a).reshape(*shape), ~all_bits].each do |all_values|
-      layouts.each do |at, layout|
-        mask = layout.call(all_bits)
-        flags = mask.to_a.flatten
-        ones, zeros = flags.each_index.partition { |i| flags[i] == 1 }
-        assert_equal(ones, mask.where.to_a, at)
-        assert_equal([ones, zeros], mask.where2.map(&:to_a), at)
-        layouts.each do |of, other|
-          values = other.call(all_values)
-          values = all_values.flatten[0...mask.size].reshape(*mask.shape) unless values.shape == mask.shape
-          want = values.to_a.flatten.values_at(*ones)
-          assert_equal(want, mask.mask(values).to_a, "#{at} mask of #{of} #{values.class}")
-        end
+    from = ->(type, base) { type.cast((0...base.inject(:*)).to_a).reshape(*base) }
+    values = layouts.flat_map do |of, (base, view)|
+      [from[Cumo::Int32, base], from[Cumo::RObject, base], (from[Cumo::Int32, base] % 3).eq(0)].map do |a|
+        v = view.call(a)
+        ["#{of} #{a.class}", v, v.to_a.flatten]
       end
+    end
+    layouts.each do |at, (base, view)|
+      mask = view.call(Cumo::Bit.cast(bits.call(base.inject(:*))).reshape(*base))
+      flags = mask.to_a.flatten
+      ones, zeros = flags.each_index.partition { |i| flags[i] == 1 }
+      assert_equal(ones, mask.where.to_a, at)
+      assert_equal([ones, zeros], mask.where2.map(&:to_a), at)
+      values.each do |of, v, elements|
+        assert_equal(elements.values_at(*ones), mask.mask(v).to_a, "#{at} mask of #{of}")
+      end
+    end
+  end
+
+  # The kernels are written out up to 8 dimensions, and take the rest in a loop.
+  test "where and mask over ten dimensions that do not fold into fewer" do
+    src = bits.call(1024)
+    a = Cumo::Bit.cast(src).reshape(*[2] * 10)
+    v = Cumo::Int32.new(*[2] * 10).seq
+    order = (0...1024).map { |i| format("%010b", i).reverse.to_i(2) }
+    ones = src.each_index.select { |i| src[i] == 1 }
+    turned = order.each_index.select { |i| src[order[i]] == 1 }
+    assert_equal(turned, a.transpose.where.to_a)
+    assert_equal(ones.map { |i| order[i] }, v.transpose[a].to_a)
+    assert_equal(turned, v[a.transpose].to_a)
+    assert_equal(turned.map { |i| order[i] }, v.transpose[a.transpose].to_a)
+  end
+
+  test "where, where2 and mask over one bit from the middle of a word" do
+    omit "compatible mode answers with an Integer" if Cumo.compatible_mode_enabled?
+
+    a = Cumo::Bit.cast(bits.call(70))
+    v = Cumo::Int32.new(70).seq
+    { 36 => [[0], []], 37 => [[], [0]] }.each do |i, (ones, zeros)|
+      assert_equal(ones, a[i].where.to_a)
+      assert_equal([ones, zeros], a[i].where2.map(&:to_a))
+      assert_equal(ones.map { i }, a[i].mask(v[i]).to_a)
     end
   end
 
@@ -1250,9 +1274,20 @@ class BitTest < Test::Unit::TestCase
     assert_where_refuses([16_384], "$mutate = ->(_) { $a.fill(1) }\nCumo::DFloat.new(16_384).seq[$a]", setup: "$a.fill(0); $a[0] = 1")
   end
 
-  # The two would broadcast against each other, which walks past the bits.
-  test "mask refuses values its index array's allocate reshaped" do
-    assert_where_refuses([1, 12], "$v = Cumo::DFloat.new(1, 12).seq\n$mutate = ->(_) { $v.reshape!(12, 1) }\n$a.mask($v)")
+  # The two would broadcast against each other. A mask that is not contiguous
+  # is copied, which allocates a Bit before the index array.
+  test "mask refuses values an allocate reshaped" do
+    { "$a" => "Cumo::Int64", "$a.transpose(0, 2, 1)" => "Cumo::Bit" }.each do |mask, allocated|
+      ["$v.reshape!(12, 1, 1)", "$v.send(:initialize, [1, 1, 1]); $v.fill(9)"].each do |change|
+        assert_child_raises("mask and masked arrays must have the same shape", <<~RUBY, prelude: MUTATING_ALLOCATE)
+          $a = Cumo::Bit.new(1, 3, 4).fill(1)
+          $v = Cumo::DFloat.new(*#{mask}.shape).seq
+          $mutate = ->(_) { #{change} }
+          #{allocated}.prepend(Mutating)
+          #{mask}.mask($v)
+        RUBY
+      end
+    end
   end
 
   # Such a mask is copied before the index array is made.
