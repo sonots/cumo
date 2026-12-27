@@ -211,7 +211,7 @@ module Cumo::CUDA
       streams = [Stream.null, Stream.new(non_blocking: true), Stream.new(non_blocking: true)]
       # The first use of a kernel can make the device wait, so one round goes first.
       run.call(*streams, 1)
-      streams.permutation do |order|
+      [*streams.permutation, [streams[1]] * 3].each do |order|
         assert_equal([[7.0], [8.0]], run.call(*order, 20_000_000), order.map(&:ptr).join(" to "))
       end
     end

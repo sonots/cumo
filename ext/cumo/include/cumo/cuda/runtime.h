@@ -169,7 +169,8 @@ cudaError_t cumo_cuda_runtime_memcpy_to_host(void *dst, const void *src, size_t 
 
 // The other way, from memory the caller may write or free as soon as this
 // returns. It comes after the work of every stream, and before any later work.
-cudaError_t cumo_cuda_runtime_memcpy_from_host(void *dst, const void *src, size_t bytes);
+// It raises what fails.
+void cumo_cuda_runtime_memcpy_from_host(void *dst, const void *src, size_t bytes);
 
 typedef struct {
     pthread_key_t key;
