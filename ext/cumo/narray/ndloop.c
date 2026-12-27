@@ -1075,10 +1075,26 @@ ndloop_set_output(cumo_ndfunc_t *nf, cumo_na_md_loop_t *lp, VALUE args)
 }
 
 
+// A zero in any dimension, not only the first, leaves nothing to visit.
+static int
+ndloop_is_empty(cumo_na_md_loop_t *lp)
+{
+    int i, n = lp->ndim + lp->user.ndim;
+
+    for (i=0; i<n; i++) {
+        if (lp->n[i] == 0) return 1;
+    }
+    return 0;
+}
+
+
 static void
 ndloop_alloc_host_results(cumo_na_md_loop_t *lp)
 {
     int j;
+
+    // What a store does not reach has to stay.
+    if (ndloop_is_empty(lp)) return;
 
     for (j=0; j<lp->narg; j++) {
         size_t bytes;
@@ -1087,7 +1103,6 @@ ndloop_alloc_host_results(cumo_na_md_loop_t *lp)
             rb_bug("a host loop writes a view, whose gaps would be overwritten");
         }
         bytes = cumo_na_data_byte_size(LARG(lp,j).value);
-        if (bytes == 0) continue;
         // Not xcalloc: the loop frees this itself, so it is no reason to run
         // the GC.
         lp->xargs[j].host_result = calloc(bytes, 1);
@@ -2026,19 +2041,6 @@ ndloop_run(VALUE vlp)
 
 
 // ---------------------------------------------------------------------------
-
-// A zero in any dimension, not only the first, leaves nothing to visit.
-static int
-ndloop_is_empty(cumo_na_md_loop_t *lp)
-{
-    int i, n = lp->ndim + lp->user.ndim;
-
-    for (i=0; i<n; i++) {
-        if (lp->n[i] == 0) return 1;
-    }
-    return 0;
-}
-
 
 // The lowest and highest position an argument's dimensions from..to reach,
 // relative to base, from their steps and, for an index dimension, its indices.

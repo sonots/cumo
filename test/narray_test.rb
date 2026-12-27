@@ -4685,6 +4685,18 @@ class NArrayTest < Test::Unit::TestCase
       assert_equal(0, asked)
     end
 
+    test "storing RObject where nothing is stored" do
+      [Cumo::Int32, Cumo::DFloat, Cumo::Bit].each do |dtype|
+        empty = Cumo::RObject.new(0, 3)
+        assert_equal([[1, 1, 1]], dtype.ones(1, 3).store(empty).to_a)
+        assert_equal([[1, 1, 1]], dtype.ones(2, 3)[0..0, true].store(empty).to_a)
+        assert_equal(1, dtype.cast(1).store(Cumo::RObject.new(0)).to_i)
+        a = dtype.ones(2, 3)
+        a[[], true] = Cumo::RObject[Object.new, 1, 1]
+        assert_equal([[1, 1, 1]] * 2, a.to_a)
+      end
+    end
+
     test "RObject elements that launch kernels while a result is made" do
       element = Class.new do
         include Comparable

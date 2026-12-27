@@ -49,6 +49,7 @@ static VALUE
         return self;
     }
     cumo_na_ndloop_check_store(self, obj);
+    if (CUMO_NA_SIZE(na) == 0) return self;
     CumoGetNArray(obj, na);
     v = cumo_na_new(cT, CUMO_NA_NDIM(na), CUMO_NA_SHAPE(na));
     cumo_na_ndloop(&ndf, 2, v, obj);
