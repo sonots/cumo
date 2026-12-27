@@ -4,11 +4,13 @@
 #include <algorithm>
 #include <cassert>
 #include <limits>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include <cuda_runtime.h>
@@ -44,6 +46,12 @@ public:
 };
 
 void CheckStatus(cudaError_t status);
+
+// Whether arrays on the device go in memory the host cannot touch, out of the
+// pool CUDA keeps, rather than in managed memory. That is a device whose
+// managed memory the host may not touch while a kernel runs, as on Windows and
+// WSL2: waiting for the GPU there takes longer the more of it a process holds.
+bool UsesDriverPool(int device_id);
 
 // Memory allocation on a CUDA device.
 //
@@ -164,6 +172,44 @@ using FreeList = std::vector<std::shared_ptr<Chunk>>;  // list of free chunk
 using Arena = std::vector<FreeList>;  // free_list w.r.t arena index
 using ArenaIndexMap = std::vector<size_t>;  // arena index <=> bin size index
 
+// What MemoryPool asks of the pool of one device.
+class DevicePool {
+public:
+    virtual ~DevicePool() {}
+
+    // may_spill is what a caller passes that has collected the garbage already,
+    // see DriverMemoryPool.
+    virtual intptr_t Malloc(size_t size, cudaStream_t stream_ptr, bool may_spill) = 0;
+
+    // Returns false if this pool did not allocate the pointer, in which case
+    // nothing was freed.
+    //
+    // There is no stream parameter: the pool records the stream it was
+    // allocated on, until that stream is destroyed. writes is the count of
+    // writes queued so far, or 0 while no stream has ever been made and the
+    // null stream is the only one that can be writing. It is not defaulted: the
+    // value that would read as safe is the one that is never right.
+    virtual bool Free(intptr_t ptr, size_t writes) = 0;
+
+    virtual void FreeAllBlocks() = 0;
+
+    virtual void FreeAllBlocks(cudaStream_t stream_ptr) = 0;
+
+    virtual void RetireStream(cudaStream_t stream_ptr, size_t writes) = 0;
+
+    virtual void DeviceWaited(size_t writes) = 0;
+
+    virtual void FreeRetiredBlocks() = 0;
+
+    virtual size_t GetNumFreeBlocks() = 0;
+
+    virtual size_t GetUsedBytes() = 0;
+
+    virtual size_t GetFreeBytes() = 0;
+
+    virtual size_t GetTotalBytes() = 0;
+};
+
 // Memory pool implementation for single device.
 // - The allocator attempts to find the smallest cached block that will fit
 //   the requested size. If the block is larger than the requested size,
@@ -171,7 +217,7 @@ using ArenaIndexMap = std::vector<size_t>;  // arena index <=> bin size index
 //   cudaMalloc.
 // - If the cudaMalloc fails, the allocator will free all cached blocks that
 //   are not split and retry the allocation.
-class SingleDeviceMemoryPool {
+class SingleDeviceMemoryPool : public DevicePool {
 private:
     int device_id_;
     std::unordered_map<intptr_t, std::shared_ptr<Chunk>> in_use_; // ptr => Chunk
@@ -186,23 +232,17 @@ public:
         CheckStatus(cudaGetDevice(&device_id_));
     }
 
-    intptr_t Malloc(size_t size, cudaStream_t stream_ptr = 0);
+    intptr_t Malloc(size_t size, cudaStream_t stream_ptr = 0, bool may_spill = false) override;
 
-    // Returns false if this pool did not allocate the pointer, in which case
-    // nothing was freed.
-    //
-    // There is no stream parameter: the chunk records the arena it goes back
-    // to, which is the stream it was allocated on until that stream is
-    // destroyed. writes is the count of writes queued so far, which only a
-    // chunk of a destroyed stream keeps, and which is not defaulted: the value
-    // that would read as safe is the one that is never right.
-    bool Free(intptr_t ptr, size_t writes);
+    // The chunk goes back to the arena it records. Only a chunk of a destroyed
+    // stream keeps writes.
+    bool Free(intptr_t ptr, size_t writes) override;
 
     // Free all **non-split** chunks in all arenas
-    void FreeAllBlocks();
+    void FreeAllBlocks() override;
 
     // Free all **non-split** chunks in specified arena
-    void FreeAllBlocks(cudaStream_t stream_ptr);
+    void FreeAllBlocks(cudaStream_t stream_ptr) override;
 
     // Takes what the pool holds for a stream out of the arena of its handle,
     // for a stream that is about to be destroyed.
@@ -216,24 +256,24 @@ public:
     // on. They go to whichever stream asks next, once nothing can be using
     // them. Does nothing for a pool which holds nothing for the stream.
     //
-    void RetireStream(cudaStream_t stream_ptr, size_t writes);
+    void RetireStream(cudaStream_t stream_ptr, size_t writes) override;
 
     // Says that a wait for the whole device which began when `writes` writes
     // had been queued has come back, so everything queued before then has
     // finished. A chunk let go no later than that may go to another stream.
-    void DeviceWaited(size_t writes);
+    void DeviceWaited(size_t writes) override;
 
     // Frees what the pool keeps for the streams that have been destroyed, bar
     // the chunks that are part of a buffer still in use.
-    void FreeRetiredBlocks();
+    void FreeRetiredBlocks() override;
 
-    size_t GetNumFreeBlocks();
+    size_t GetNumFreeBlocks() override;
 
-    size_t GetUsedBytes();
+    size_t GetUsedBytes() override;
 
-    size_t GetFreeBytes();
+    size_t GetFreeBytes() override;
 
-    size_t GetTotalBytes() {
+    size_t GetTotalBytes() override {
         return GetUsedBytes() + GetFreeBytes();
     }
 
@@ -357,6 +397,119 @@ public:
     std::shared_ptr<Chunk> TakeRetired(size_t size, cudaStream_t stream_ptr);
 };
 
+#if CUDART_VERSION >= 11030
+// The pool CUDA keeps, behind the same calls. It holds memory the host cannot
+// touch, which never leaves the device to make room for something else, so what
+// the pool above keeps for later would be out of reach of everything else in
+// the process. CUDA hands the unused part of its own pool to whatever asks for
+// memory, be it another allocation, a library or a module.
+//
+// CUDA orders whoever gets a chunk next after the free, and not after a write
+// that a third stream still has queued. So once a program has made a stream, a
+// freed chunk is kept here until a wait for the whole device has come back.
+// Until then only the stream it was allocated on can have it again, as in the
+// arenas of the pool above.
+//
+// Windows does not refuse an allocation the GPU has no room for. It puts it in
+// the memory of the host, where the GPU is several times slower. So such an
+// allocation is taken for a failed one, for the caller to collect the garbage,
+// and let through only if there is still no room after that.
+class DriverMemoryPool : public DevicePool {
+private:
+    struct Block {
+        size_t size;
+        cudaStream_t stream_ptr;
+        bool stream_destroyed;
+    };
+
+    struct Kept {
+        intptr_t ptr;
+        size_t size;
+        size_t writes; // as given to Free
+    };
+
+    // A program that works on the null stream alone never waits for the device,
+    // and arrays of ever new sizes never find what is kept. Above this, and
+    // above what is in use, an allocation waits.
+    static constexpr size_t kKeptBytes = size_t{256} << 20;
+
+    int device_id_;
+    std::unordered_map<intptr_t, Block> in_use_;
+    size_t used_bytes_ = 0;
+    std::multimap<std::pair<cudaStream_t, size_t>, Kept> kept_; // by stream and size
+    std::vector<Kept> retired_; // kept, of streams that were destroyed
+    size_t kept_bytes_ = 0; // of both
+    size_t spilled_bytes_ = 0; // in use when a spill was let through, or 0
+    size_t spill_limit_ = 0; // the total up to which one goes on being let through
+    std::mutex mutex_;
+    // Of what looks at the room there is and goes by it. Taken ahead of mutex_,
+    // and held over calls that can wait for the device.
+    std::mutex room_mutex_;
+
+    // Null if there is no room. With room_mutex_ held.
+    void* TryMalloc(size_t size, cudaStream_t stream_ptr, bool may_spill);
+
+    // Hands over what is kept and was freed when no more than `writes` writes
+    // had been queued.
+    std::vector<intptr_t> TakeKept(size_t writes);
+
+    // For chunks nothing can be writing.
+    void GiveBack(const std::vector<intptr_t>& ptrs);
+
+    // The same, and waits for the null stream: CUDA lets others have only what
+    // it has seen the end of the free of.
+    void GiveBackForGood(const std::vector<intptr_t>& ptrs);
+
+    // With room_mutex_ held, for no other thread to trim the pool while it waits.
+    void GiveBackAfterWait();
+
+    // Gives all that is free back to the device. A spill is over with it if
+    // little is in use, together with the bytes that come next. With
+    // room_mutex_ held.
+    void Trim(size_t coming);
+
+protected:
+    cudaMemPool_t pool_ = nullptr;
+
+    size_t GetAttribute(cudaMemPoolAttr attr);
+
+    // What is left for all that takes memory of the device, by the OS.
+    virtual size_t DeviceFreeBytes();
+
+public:
+    explicit DriverMemoryPool(int device_id);
+
+    ~DriverMemoryPool() override;
+
+    DriverMemoryPool(const DriverMemoryPool&) = delete;
+    DriverMemoryPool& operator=(const DriverMemoryPool&) = delete;
+
+    intptr_t Malloc(size_t size, cudaStream_t stream_ptr = 0, bool may_spill = false) override;
+
+    bool Free(intptr_t ptr, size_t writes) override;
+
+    void FreeAllBlocks() override;
+
+    // CUDA keeps no memory apart for a stream, so this is all of it.
+    void FreeAllBlocks(cudaStream_t) override { FreeAllBlocks(); }
+
+    void RetireStream(cudaStream_t stream_ptr, size_t writes) override;
+
+    void DeviceWaited(size_t writes) override;
+
+    void FreeRetiredBlocks() override;
+
+    // CUDA does not say how many there are, so this only tells some from none.
+    size_t GetNumFreeBlocks() override { return GetFreeBytes() > 0 ? 1 : 0; }
+
+    size_t GetUsedBytes() override;
+
+    size_t GetFreeBytes() override;
+
+    size_t GetTotalBytes() override;
+};
+#endif
+
 // Memory pool for all GPU devices on the host.
 //
 // A memory pool preserves any allocations even if they are freed by the user.
@@ -381,7 +534,7 @@ private:
         return device_id;
     }
 
-    std::unordered_map<int, SingleDeviceMemoryPool> pools_;
+    std::unordered_map<int, std::unique_ptr<DevicePool>> pools_;
     std::mutex pools_mutex_;
 
     // Returns the pool of the current device, creating it on first use.
@@ -391,20 +544,36 @@ private:
     // valid across a rehash, so the returned reference outlives the lock.
     // Without it, the insert operator[] performs on first use could rehash the
     // map underneath another thread walking it.
-    SingleDeviceMemoryPool& GetPool() {
+    DevicePool& GetPool() {
         int id = device_id();  // a CUDA call, so keep it out of the lock
         std::lock_guard<std::mutex> lock{pools_mutex_};
-        return pools_[id];  // find or create
+        std::unique_ptr<DevicePool>& pool = pools_[id];  // find or create
+        if (pool == nullptr) {
+            pool = MakePool(id);
+        }
+        return *pool;
+    }
+
+    static std::unique_ptr<DevicePool> MakePool(int device_id);
+
+    // The pool of the current device, or null: without one it holds nothing.
+    DevicePool* FindPool() {
+        int id = device_id();
+        std::lock_guard<std::mutex> lock{pools_mutex_};
+        auto it = pools_.find(id);
+        return it == pools_.end() ? nullptr : it->second.get();
     }
 
     // Every pool there is. An element of pools_ stays put once inserted, so
     // the pointers outlive the lock.
-    std::vector<SingleDeviceMemoryPool*> Pools() {
-        std::vector<SingleDeviceMemoryPool*> pools;
+    std::vector<DevicePool*> Pools() {
+        std::vector<DevicePool*> pools;
 
         std::lock_guard<std::mutex> lock{pools_mutex_};
         for (auto& entry : pools_) {
-            pools.emplace_back(&entry.second);
+            if (entry.second != nullptr) {
+                pools.emplace_back(entry.second.get());
+            }
         }
         return pools;
     }
@@ -421,8 +590,8 @@ public:
     //     stream_ptr (cudaStream_t): Get the memory from the arena of given stream
     // Returns:
     //     intptr_t: Pointer address to the allocated buffer.
-    intptr_t Malloc(size_t size, cudaStream_t stream_ptr = 0) {
-        return GetPool().Malloc(size, stream_ptr);
+    intptr_t Malloc(size_t size, cudaStream_t stream_ptr = 0, bool may_spill = false) {
+        return GetPool().Malloc(size, stream_ptr, may_spill);
     }
 
     // Frees the memory, to the pool
@@ -444,15 +613,18 @@ public:
         // valid, and this keeps a Free of one device's pool from blocking a
         // Malloc on another. `others` does not allocate in the usual
         // single-device case, where it stays empty.
-        SingleDeviceMemoryPool* current = nullptr;
-        std::vector<SingleDeviceMemoryPool*> others;
+        DevicePool* current = nullptr;
+        std::vector<DevicePool*> others;
         {
             std::lock_guard<std::mutex> lock{pools_mutex_};
             for (auto& entry : pools_) {
+                if (entry.second == nullptr) {
+                    continue;
+                }
                 if (entry.first == current_device_id) {
-                    current = &entry.second;
+                    current = entry.second.get();
                 } else {
-                    others.emplace_back(&entry.second);
+                    others.emplace_back(entry.second.get());
                 }
             }
         }
@@ -461,9 +633,9 @@ public:
             return true;
         }
         // The current device may have been switched since the allocation.
-        // cudaMallocManaged hands out addresses which are unique across the
-        // host and every device, so the pointer identifies its pool on its own.
-        for (SingleDeviceMemoryPool* mp : others) {
+        // CUDA hands out addresses which are unique across the host and every
+        // device, so the pointer identifies its pool on its own.
+        for (DevicePool* mp : others) {
             if (mp->Free(ptr, writes)) {
                 return true;
             }
@@ -473,7 +645,9 @@ public:
 
     // Free all **non-split** chunks in all arenas
     void FreeAllBlocks() {
-        return GetPool().FreeAllBlocks();
+        if (DevicePool* mp = FindPool()) {
+            mp->FreeAllBlocks();
+        }
     }
 
     // Free all **non-split** chunks in specified arena
@@ -481,7 +655,9 @@ public:
     // Args:
     //     stream_ptr (cudaStream_t): Release free blocks in the arena of given stream
     void FreeAllBlocks(cudaStream_t stream_ptr) {
-        return GetPool().FreeAllBlocks(stream_ptr);
+        if (DevicePool* mp = FindPool()) {
+            mp->FreeAllBlocks(stream_ptr);
+        }
     }
 
     // See SingleDeviceMemoryPool::RetireStream. Every pool is asked, rather
@@ -490,21 +666,16 @@ public:
     // pointers are taken under the lock and the lock let go before the pools
     // are asked, as Free does, so that one device does not wait on another.
     void RetireStream(cudaStream_t stream_ptr, size_t writes) {
-        for (SingleDeviceMemoryPool* mp : Pools()) {
+        for (DevicePool* mp : Pools()) {
             mp->RetireStream(stream_ptr, writes);
         }
     }
 
     // See SingleDeviceMemoryPool::DeviceWaited. Only the pool of the device
-    // waited for is told, and no pool is made here: a device without one holds
-    // nothing.
+    // waited for is told.
     void DeviceWaited(size_t writes) {
-        int id = device_id();
-
-        std::lock_guard<std::mutex> lock{pools_mutex_};
-        auto it = pools_.find(id);
-        if (it != pools_.end()) {
-            it->second.DeviceWaited(writes);
+        if (DevicePool* mp = FindPool()) {
+            mp->DeviceWaited(writes);
         }
     }
 
@@ -512,7 +683,7 @@ public:
     // RetireStream, every pool is asked: the stream may have been created
     // while another device was the current one.
     void FreeRetiredBlocks() {
-        for (SingleDeviceMemoryPool* mp : Pools()) {
+        for (DevicePool* mp : Pools()) {
             mp->FreeRetiredBlocks();
         }
     }

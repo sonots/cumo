@@ -83,7 +83,11 @@ cumo_cuda_cudnn_handle()
     if (*handle == 0) {
         // A discarded status leaves the handle NULL, and cuDNN reports that as
         // CUDNN_STATUS_NOT_INITIALIZED at the next call instead of the reason.
-        cumo_cuda_cudnn_check_status(cudnnCreate(handle));
+        if (cudnnCreate(handle) != CUDNN_STATUS_SUCCESS) {
+            // This runs Ruby, which can take the handle of this thread too.
+            cumo_cuda_memory_pool_make_room();
+            if (*handle == 0) { cumo_cuda_cudnn_check_status(cudnnCreate(handle)); }
+        }
     }
     cumo_cuda_cudnn_check_status(cudnnSetStream(*handle, cumo_cuda_stream()));
     return *handle;

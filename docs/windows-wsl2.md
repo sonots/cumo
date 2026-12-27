@@ -91,4 +91,5 @@ Cumo::SFloat#shape=[3,3]
 
 ## Known limitations
 
-- Waiting for the GPU gets slower as the program holds more managed memory. One wait took about 4 ms with 1 GiB and about 32 ms with 8 GiB, even if that memory was not used.
+- Arrays that need more memory than the GPU has do not raise an `OutOfMemoryError`. Windows puts the rest in the memory of the PC, and the GPU works several times slower there. cumo frees what is no longer used before it lets that happen.
+- An array can be used only on the GPU it was made on.

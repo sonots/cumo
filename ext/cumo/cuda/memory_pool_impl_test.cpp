@@ -5,6 +5,8 @@
 #include <cstring>
 #include <memory>
 #include <iostream>
+#include <random>
+#include <chrono>
 #include <thread>
 #include <vector>
 
@@ -799,6 +801,10 @@ public:
     }
 
     void Run() {
+        if (UsesDriverPool(0)) {
+            std::cerr << "(MemoryPool is a DriverMemoryPool on this device)" << std::endl;
+            return;
+        }
         TearDown(); SetUp(); TestMalloc();
         TearDown(); SetUp(); TestFree();
         TearDown(); SetUp(); TestFreeAllBlocks();
@@ -844,6 +850,554 @@ public:
         assert(0 == pool_->GetTotalBytes());
     }
 };
+
+#if CUDART_VERSION >= 11030
+// Few devices let an allocation spill. This one has room for as much as it is
+// told, and lets the rest through.
+class CrowdedPool : public DriverMemoryPool {
+public:
+    size_t room = static_cast<size_t>(1) << 30;
+
+    CrowdedPool() : DriverMemoryPool(0) {}
+
+    size_t GetMostBytes() { return GetAttribute(cudaMemPoolAttrReservedMemHigh); }
+
+    void Shrink() {
+        CheckStatus(cudaDeviceSynchronize());
+        CheckStatus(cudaMemPoolTrimTo(pool_, 0));
+    }
+
+protected:
+    size_t DeviceFreeBytes() override {
+        size_t total = GetTotalBytes();
+        return room > total ? room - total : 0;
+    }
+};
+
+// A device can have this pool whichever kind of memory MemoryPool picks for it.
+class TestDriverMemoryPool {
+private:
+    std::shared_ptr<DriverMemoryPool> pool_;
+    std::shared_ptr<CrowdedPool> crowded_;
+
+    static size_t DeviceFree() {
+        size_t free_bytes, total_bytes;
+        CheckStatus(cudaMemGetInfo(&free_bytes, &total_bytes));
+        return free_bytes;
+    }
+
+    static cudaStream_t NewStream() {
+        cudaStream_t stream;
+        CheckStatus(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
+        return stream;
+    }
+
+    static void QueueWrites(intptr_t p, size_t size, int times, cudaStream_t stream) {
+        for (int i = 0; i < times; ++i) {
+            CheckStatus(cudaMemsetAsync(reinterpret_cast<void*>(p), i, size, stream));
+        }
+    }
+
+public:
+    void SetUp() { pool_ = std::make_shared<DriverMemoryPool>(0); }
+
+    void SetUpCrowded() {
+        crowded_ = std::make_shared<CrowdedPool>();
+        pool_ = crowded_;
+    }
+
+    // What a test leaves kept would stay taken after the pool is gone.
+    void TearDown() {
+        pool_->FreeAllBlocks();
+        crowded_.reset();
+        pool_.reset();
+    }
+
+    void Run() {
+        int supported;
+        CheckStatus(cudaDeviceGetAttribute(&supported, cudaDevAttrMemoryPoolsSupported, 0));
+        if (!supported) {
+            std::cerr << "(no memory pool on this device)" << std::endl;
+            return;
+        }
+        SetUp(); TestMallocIsOutOfReachOfTheHost(); TearDown();
+        SetUp(); TestFreeReportsOwnership(); TearDown();
+        SetUp(); TestOutOfMemory(); TearDown();
+        SetUp(); TestOutOfMemoryIsTriedAgain(); TearDown();
+        SetUp(); TestBytes(); TearDown();
+        SetUp(); TestFreeAllBlocks(); TearDown();
+        SetUp(); TestRetireStream(); TearDown();
+        SetUp(); TestFreedChunkIsNotHandedOutAheadOfItsLastWrite(); TearDown();
+        SetUp(); TestWhatIsKeptIsBounded(); TearDown();
+        SetUp(); TestFreeRetiredBlocksWaits(); TearDown();
+        SetUp(); TestKeptUntilTheDeviceWasWaitedFor(); TearDown();
+        SetUp(); TestFreeOnAnotherThread(); TearDown();
+        SetUp(); TestOtherAllocationTakesWhatIsFree(); TearDown();
+        SetUpCrowded(); TestSpillIsTheLastResort(); TearDown();
+        SetUpCrowded(); TestSpillIsOverOnceAllIsFree(); TearDown();
+        SetUpCrowded(); TestWhatIsFreeGoesAheadOfASpill(); TearDown();
+        SetUpCrowded(); TestNothingSpillsUnasked(); TearDown();
+        SetUpCrowded(); TestSpillIsToldAheadOfTheAllocation(); TearDown();
+        SetUpCrowded(); TestRoomComesAndGoes(); TearDown();
+        SetUpCrowded(); TestLargeArraysOfNewSizes(); TearDown();
+        SetUpCrowded(); TestSpillIsRememberedThroughRoom(); TearDown();
+        SetUpCrowded(); TestPoolThatDoesNotGrowSpillsNothing(); TearDown();
+        SetUpCrowded(); TestPoolGrowsByMoreThanAskedFor(); TearDown();
+        SetUpCrowded(); TestThreadsShareTheRoom(); TearDown();
+        SetUpCrowded(); TestSpillIsOverThoughAnotherThreadFrees(); TearDown();
+        SetUpCrowded(); TestSpillIsNotOverWhileItIsKept(); TearDown();
+        SetUpCrowded(); TestRoomIsLookedAtAgainAfterAnotherTookIt(); TearDown();
+    }
+
+    void TestMallocIsOutOfReachOfTheHost() {
+        assert(pool_->Malloc(0) == 0);
+        intptr_t p = pool_->Malloc(1);
+        assert(p != 0 && p % kRoundSize == 0);
+
+        cudaPointerAttributes attrs;
+        CheckStatus(cudaPointerGetAttributes(&attrs, reinterpret_cast<void*>(p)));
+        assert(attrs.type == cudaMemoryTypeDevice);
+        assert(attrs.hostPointer == nullptr);
+        pool_->Free(p, 0);
+    }
+
+    void TestFreeReportsOwnership() {
+        void* raw;
+        intptr_t p = pool_->Malloc(1);
+
+        CheckStatus(cudaMalloc(&raw, 1));
+        assert(!pool_->Free(reinterpret_cast<intptr_t>(raw), 0));
+        CheckStatus(cudaFree(raw));
+        assert(pool_->Free(p, 0));
+        assert(!pool_->Free(p, 0));
+    }
+
+    void TestOutOfMemory() {
+        for (size_t size : {std::numeric_limits<size_t>::max(), static_cast<size_t>(1) << 60}) {
+            bool raised = false;
+            try {
+                pool_->Malloc(size);
+            } catch (const OutOfMemoryError& e) {
+                raised = true;
+            }
+            assert(raised);
+            assert(cudaPeekAtLastError() == cudaSuccess);
+        }
+        assert(pool_->GetUsedBytes() == 0);
+        assert(pool_->Free(pool_->Malloc(1), 0));
+    }
+
+    // What is kept for a wait is out of reach of CUDA.
+    void TestOutOfMemoryIsTriedAgain() {
+        size_t size = DeviceFree() / 10 * 4;
+        cudaStream_t stream = NewStream();
+
+        intptr_t in_use = pool_->Malloc(size);
+        pool_->Free(pool_->Malloc(size, stream), 1);
+        assert(pool_->Free(pool_->Malloc(size), 1));
+        assert(cudaPeekAtLastError() == cudaSuccess);
+        pool_->Free(in_use, 1);
+        CheckStatus(cudaStreamDestroy(stream));
+    }
+
+    void TestBytes() {
+        assert(pool_->GetTotalBytes() == 0);
+        assert(pool_->GetNumFreeBlocks() == 0);
+
+        intptr_t p = pool_->Malloc(1000);
+        intptr_t q = pool_->Malloc(24);
+        assert(pool_->GetUsedBytes() == 1024 + kRoundSize);
+        assert(pool_->GetTotalBytes() >= 1024 + kRoundSize);
+        assert(pool_->GetTotalBytes() == pool_->GetUsedBytes() + pool_->GetFreeBytes());
+        pool_->Free(p, 0);
+        assert(pool_->GetUsedBytes() == kRoundSize);
+        pool_->Free(q, 0);
+        assert(pool_->GetUsedBytes() == 0);
+        assert(pool_->GetFreeBytes() == pool_->GetTotalBytes());
+        assert(pool_->GetNumFreeBlocks() == 1);
+    }
+
+    // What was freed last has not been waited for.
+    void TestFreeAllBlocks() {
+        intptr_t kept = pool_->Malloc(1);
+        intptr_t p = pool_->Malloc(static_cast<size_t>(1) << 28);
+
+        CheckStatus(cudaMemsetAsync(reinterpret_cast<void*>(p), 1, static_cast<size_t>(1) << 28, 0));
+        pool_->Free(p, 0);
+        assert(pool_->GetTotalBytes() >= static_cast<size_t>(1) << 28);
+        pool_->FreeAllBlocks();
+        assert(pool_->GetTotalBytes() < static_cast<size_t>(1) << 28);
+        pool_->Free(kept, 0);
+        pool_->FreeAllBlocks();
+        assert(pool_->GetTotalBytes() == 0);
+    }
+
+    // A stream made after a destroy can have the same handle. The one here is
+    // not destroyed until the end, to have it for certain.
+    void TestRetireStream() {
+        cudaStream_t stream = NewStream();
+        size_t size = static_cast<size_t>(1) << 26;
+        intptr_t held = pool_->Malloc(size, stream);
+        intptr_t freed = pool_->Malloc(size, stream);
+
+        assert(pool_->Free(freed, 1));
+        pool_->RetireStream(stream, 1);
+        assert(pool_->Free(held, 2));
+        assert(pool_->GetUsedBytes() == 0);
+        intptr_t next = pool_->Malloc(size, stream);
+        assert(next != held && next != freed);
+
+        size_t total = pool_->GetTotalBytes();
+        pool_->FreeRetiredBlocks();
+        intptr_t p = pool_->Malloc(size);
+        intptr_t q = pool_->Malloc(size);
+        assert(pool_->GetTotalBytes() == total);
+        for (intptr_t each : {next, p, q}) pool_->Free(each, 3);
+        CheckStatus(cudaStreamDestroy(stream));
+        pool_->FreeAllBlocks();
+        assert(pool_->GetTotalBytes() == 0);
+    }
+
+    // Whatever the stream that is given a chunk does with it next, a write from
+    // before the free must not come after.
+    void TestFreedChunkIsNotHandedOutAheadOfItsLastWrite() {
+        size_t size = DeviceFree() / 10 * 7;
+        cudaStream_t stream = NewStream();
+        intptr_t p = pool_->Malloc(size);
+
+        QueueWrites(p, size, 8, 0);
+        pool_->Free(p, 0);
+        p = pool_->Malloc(size, stream);
+        assert(cudaStreamQuery(0) == cudaSuccess);
+        pool_->Free(p, 0);
+        CheckStatus(cudaStreamDestroy(stream));
+    }
+
+    void TestWhatIsKeptIsBounded() {
+        size_t step = static_cast<size_t>(1) << 25;
+
+        for (int i = 1; i <= 64; ++i) {
+            pool_->Free(pool_->Malloc(step + i * kRoundSize), 1);
+        }
+        assert(pool_->GetTotalBytes() <= 16 * step);
+
+        cudaStream_t writer = NewStream();
+        pool_->FreeAllBlocks();
+        intptr_t p = pool_->Malloc(4 * step);
+        CheckStatus(cudaStreamSynchronize(0));
+        QueueWrites(p, 4 * step, 32, writer);
+        pool_->Free(pool_->Malloc(1), 2);
+        intptr_t q = pool_->Malloc(step);
+        assert(cudaStreamQuery(writer) == cudaErrorNotReady);
+        pool_->Free(p, 3);
+        pool_->Free(q, 3);
+        CheckStatus(cudaStreamDestroy(writer));
+    }
+
+    void TestFreeRetiredBlocksWaits() {
+        cudaStream_t own = NewStream(), writer = NewStream();
+        size_t size = static_cast<size_t>(1) << 27;
+        intptr_t p = pool_->Malloc(size, own);
+
+        CheckStatus(cudaStreamSynchronize(own));
+        QueueWrites(p, size, 32, writer);
+        pool_->Free(p, 1);
+        pool_->RetireStream(own, 1);
+        assert(cudaStreamQuery(writer) == cudaErrorNotReady);
+        pool_->FreeRetiredBlocks();
+        assert(cudaStreamQuery(writer) == cudaSuccess);
+        for (cudaStream_t stream : {own, writer}) {
+            CheckStatus(cudaStreamDestroy(stream));
+        }
+    }
+
+    // Neither the stream of the chunk nor CUDA knows of a write that a third
+    // one has queued.
+    void TestKeptUntilTheDeviceWasWaitedFor() {
+        cudaStream_t own = NewStream(), writer = NewStream(), taker = NewStream();
+        size_t size = static_cast<size_t>(1) << 27;
+
+        intptr_t p = pool_->Malloc(size, own);
+        CheckStatus(cudaStreamSynchronize(own));
+        QueueWrites(p, size, 32, writer);
+        pool_->Free(p, 7);
+        pool_->DeviceWaited(6);
+        intptr_t other = pool_->Malloc(size, taker);
+        assert(other != p);
+        assert(cudaStreamQuery(writer) == cudaErrorNotReady);
+        intptr_t same = pool_->Malloc(size - 1, own);
+        assert(same == p);
+        pool_->Free(same, 8);
+        CheckStatus(cudaDeviceSynchronize());
+        pool_->DeviceWaited(8);
+        intptr_t waited = pool_->Malloc(size, taker);
+        assert(waited == p);
+        pool_->Free(waited, 9);
+        pool_->Free(other, 9);
+        pool_->FreeAllBlocks();
+        assert(pool_->GetTotalBytes() == 0);
+        for (cudaStream_t stream : {own, writer, taker}) {
+            CheckStatus(cudaStreamDestroy(stream));
+        }
+    }
+
+    void TestFreeOnAnotherThread() {
+        std::vector<std::thread> threads;
+        std::atomic<int> refused{0};
+
+        for (int t = 0; t < 8; ++t) {
+            threads.emplace_back([this, &refused] {
+                std::vector<intptr_t> ptrs;
+                for (int round = 0; round < 200; ++round) {
+                    for (int k = 0; k < 8; ++k) ptrs.emplace_back(pool_->Malloc(kRoundSize));
+                    for (intptr_t p : ptrs) {
+                        if (!pool_->Free(p, 0)) ++refused;
+                    }
+                    ptrs.clear();
+                }
+            });
+        }
+        for (auto& thread : threads) thread.join();
+        assert(refused == 0);
+        assert(pool_->GetUsedBytes() == 0);
+    }
+
+    // Why this pool is used at all: memory of the other one would stay taken.
+    void TestOtherAllocationTakesWhatIsFree() {
+        size_t size = DeviceFree() / 10 * 7;
+        void* other = nullptr;
+
+        for (size_t writes : {0, 1}) {
+            pool_->Free(pool_->Malloc(size), writes);
+            CheckStatus(cudaDeviceSynchronize());
+            pool_->DeviceWaited(writes);
+            assert(pool_->GetFreeBytes() >= size);
+            CheckStatus(cudaMalloc(&other, size));
+            CheckStatus(cudaFree(other));
+        }
+    }
+
+    bool RunsOut(size_t size) {
+        size_t used = pool_->GetUsedBytes();
+        try {
+            pool_->Malloc(size);
+        } catch (const OutOfMemoryError& e) {
+            assert(pool_->GetUsedBytes() == used);
+            return true;
+        }
+        return false;
+    }
+
+    void TestSpillIsTheLastResort() {
+        size_t room = crowded_->room, quarter = room / 4;
+        std::vector<intptr_t> ptrs;
+
+        for (int i = 0; i < 4; ++i) ptrs.push_back(pool_->Malloc(quarter));
+        assert(RunsOut(quarter));
+        assert(pool_->GetTotalBytes() == room);
+        ptrs.push_back(pool_->Malloc(quarter, 0, true));
+        assert(pool_->GetTotalBytes() == room + quarter);
+
+        // Once let through, the next one is let through for a while.
+        pool_->FreeAllBlocks();
+        ptrs.push_back(pool_->Malloc(quarter));
+        assert(RunsOut(quarter));
+
+        // And is over with what it was for, what is kept for a wait included.
+        for (intptr_t ptr : ptrs) pool_->Free(ptr, 1);
+        ptrs.assign(1, pool_->Malloc(quarter));
+        assert(pool_->GetTotalBytes() == quarter);
+        for (int i = 0; i < 3; ++i) ptrs.push_back(pool_->Malloc(quarter));
+        assert(RunsOut(quarter));
+        for (intptr_t ptr : ptrs) pool_->Free(ptr, 0);
+    }
+
+    void TestSpillIsOverOnceAllIsFree() {
+        size_t room = crowded_->room, quarter = room / 4;
+        intptr_t p = pool_->Malloc(room + quarter, 0, true);
+
+        pool_->Free(p, 0);
+        pool_->FreeAllBlocks();
+        p = pool_->Malloc(room);
+        assert(RunsOut(quarter));
+        pool_->Free(p, 0);
+    }
+
+    void TestWhatIsFreeGoesAheadOfASpill() {
+        size_t room = crowded_->room, half = room / 2;
+
+        // Kept for a wait, and so out of reach of CUDA.
+        intptr_t p = pool_->Malloc(half);
+        intptr_t q = pool_->Malloc(half);
+        pool_->Free(q, 1);
+        q = pool_->Malloc(half - kRoundSize);
+        assert(pool_->GetTotalBytes() <= room);
+        pool_->Free(p, 1);
+        pool_->Free(q, 1);
+    }
+
+    // The pool grows as well where what is free in it is in pieces.
+    void TestNothingSpillsUnasked() {
+        std::mt19937 random(1);
+        std::vector<intptr_t> live;
+
+        int ran_out = 0;
+
+        for (int i = 0; i < 1000; ++i) {
+            size_t size = (random() % (1 << 16) + 1) << 10;
+            while (pool_->GetUsedBytes() + size > crowded_->room / 4 * 3) {
+                std::swap(live[random() % live.size()], live.back());
+                pool_->Free(live.back(), 0);
+                live.pop_back();
+            }
+            try {
+                live.push_back(pool_->Malloc(size));
+            } catch (const OutOfMemoryError& e) {
+                ++ran_out;
+            }
+            assert(pool_->GetTotalBytes() <= crowded_->room);
+        }
+        assert(ran_out < 100);
+        for (intptr_t ptr : live) pool_->Free(ptr, 0);
+    }
+
+    void TestSpillIsToldAheadOfTheAllocation() {
+        size_t room = crowded_->room;
+        intptr_t p = pool_->Malloc(room / 2);
+
+        assert(RunsOut(room));
+        assert(crowded_->GetMostBytes() <= room);
+        pool_->Free(p, 0);
+    }
+
+    // Other programs take memory of the device too.
+    void TestRoomComesAndGoes() {
+        size_t room = crowded_->room;
+        intptr_t p = pool_->Malloc(room / 2);
+
+        crowded_->room = room / 2;
+        assert(RunsOut(room / 4));
+        crowded_->room = room * 2;
+        intptr_t q = pool_->Malloc(room);
+        pool_->Free(p, 0);
+        pool_->Free(q, 0);
+    }
+
+    // The garbage is collected for the first of them, and not for each.
+    void TestLargeArraysOfNewSizes() {
+        size_t room = crowded_->room, step = static_cast<size_t>(1) << 21;
+        intptr_t used = pool_->Malloc(room / 8);
+
+        pool_->Free(pool_->Malloc(room, 0, true), 0);
+        for (int i = 1; i < 8; ++i) {
+            pool_->Free(pool_->Malloc(room + i * step), 0);
+        }
+        pool_->Free(used, 0);
+    }
+
+    void TestSpillIsRememberedThroughRoom() {
+        size_t room = crowded_->room;
+        intptr_t p = pool_->Malloc(room / 4 * 5, 0, true);
+
+        crowded_->room = room * 4;
+        intptr_t q = pool_->Malloc(room);
+        crowded_->room = room;
+        pool_->Free(p, 0);
+        pool_->Free(q, 0);
+        p = pool_->Malloc(kRoundSize);
+        assert(pool_->GetTotalBytes() < room / 4);
+        pool_->Free(p, 0);
+    }
+
+    void TestPoolThatDoesNotGrowSpillsNothing() {
+        intptr_t p = pool_->Malloc(kRoundSize);
+
+        pool_->FreeAllBlocks();
+        crowded_->room = 0;
+        intptr_t q = pool_->Malloc(kRoundSize);
+        pool_->Free(p, 0);
+        pool_->Free(q, 0);
+    }
+
+    void TestPoolGrowsByMoreThanAskedFor() {
+        crowded_->room = kRoundSize;
+        assert(RunsOut(kRoundSize));
+    }
+
+    void TestThreadsShareTheRoom() {
+        std::vector<std::thread> threads;
+        std::atomic<int> got{0};
+
+        for (int t = 0; t < 8; ++t) {
+            threads.emplace_back([this, &got] {
+                for (int round = 0; round < 100; ++round) {
+                    try {
+                        intptr_t p = pool_->Malloc(crowded_->room / 4);
+                        ++got;
+                        std::this_thread::yield();
+                        pool_->Free(p, 0);
+                    } catch (const OutOfMemoryError& e) {
+                    }
+                    if (round % 10 == 0) pool_->FreeAllBlocks();
+                }
+            });
+        }
+        for (auto& thread : threads) thread.join();
+        assert(got > 0);
+        assert(crowded_->GetMostBytes() <= crowded_->room);
+    }
+
+    // Frees them while another thread waits for the device to give back all.
+    void FreeAllBlocksAhead(const std::vector<intptr_t>& ptrs, intptr_t busy, size_t size) {
+        QueueWrites(busy, size, 400, 0);
+        std::thread thread([this] { pool_->FreeAllBlocks(); });
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        for (intptr_t p : ptrs) pool_->Free(p, 1);
+        thread.join();
+    }
+
+    std::vector<intptr_t> SpillInQuarters() {
+        std::vector<intptr_t> ptrs;
+
+        for (int i = 0; i < 5; ++i) {
+            ptrs.push_back(pool_->Malloc(crowded_->room / 4, 0, i == 4));
+        }
+        return ptrs;
+    }
+
+    void TestSpillIsOverThoughAnotherThreadFrees() {
+        size_t room = crowded_->room;
+        std::vector<intptr_t> quarters = SpillInQuarters();
+        intptr_t small = pool_->Malloc(kRoundSize);
+
+        for (int i = 1; i < 5; ++i) pool_->Free(quarters[i], 0);
+        FreeAllBlocksAhead({small}, quarters[0], room / 4);
+        assert(RunsOut(room));
+        pool_->Free(quarters[0], 0);
+    }
+
+    void TestSpillIsNotOverWhileItIsKept() {
+        size_t quarter = crowded_->room / 4;
+        std::vector<intptr_t> quarters = SpillInQuarters();
+
+        FreeAllBlocksAhead(quarters, quarters[0], quarter);
+        intptr_t p = pool_->Malloc(quarter);
+        assert(pool_->GetTotalBytes() == quarter);
+        pool_->Free(p, 0);
+    }
+
+    // CUDA hands what is free in the pool to others without a word.
+    void TestRoomIsLookedAtAgainAfterAnotherTookIt() {
+        size_t room = crowded_->room;
+
+        pool_->Free(pool_->Malloc(room / 4 * 3), 0);
+        crowded_->Shrink();
+        assert(pool_->GetTotalBytes() == 0);
+        crowded_->room = room / 4;
+        assert(RunsOut(room / 2));
+    }
+};
+#endif
 
 // The pool is reachable from several threads at once: cumo.c declares the
 // extension Ractor-safe, and a Ractor does not hold the GVL that serializes
@@ -984,6 +1538,9 @@ int main() {
     cumo::internal::TestChunk{}.Run();
     cumo::internal::TestSingleDeviceMemoryPool{}.Run();
     cumo::internal::TestMemoryPool{}.Run();
+#if CUDART_VERSION >= 11030
+    cumo::internal::TestDriverMemoryPool{}.Run();
+#endif
     cumo::internal::TestConcurrency{}.Run();
     cumo::internal::TestMemoryAllocation{}.Run();
     cumo::internal::TestMemoryDestructor{}.Run();

@@ -4,6 +4,8 @@ require_relative "../test_helper"
 
 module Cumo::CUDA
   class PinnedMemoryTest < Test::Unit::TestCase
+    include CumoChildProcess
+
     teardown do
       Stream.null.use
     end
@@ -149,6 +151,50 @@ module Cumo::CUDA
       GC.start
       s.synchronize
       assert_equal(a[100...110].to_a, c[100...110].to_a)
+    end
+
+    test "an array freed while it is copied out is not handed out, also when nothing was ever written" do
+      out = run_child(<<~'RUBY')
+        require "cumo/narray"
+        include Cumo::CUDA
+        bytes = 64 << 20
+        src = PinnedMemory.from_binary("\xAB".b * bytes)
+        dst = PinnedMemory.new(bytes)
+        stream = Stream.new(non_blocking: true)
+        a = Cumo::UInt8.new(bytes)
+        stream.with { a.allocate }
+        64.times { Runtime.memcpy_narray_to_pinned(a, dst.handle, stream.handle) }
+        a.free
+        b = Cumo::UInt8.new(bytes).allocate
+        Runtime.memcpy_pinned_to_narray(src.handle, b, nil)
+        Runtime.cudaDeviceSynchronize
+        print dst.read.include?("\xAB".b * 64)
+      RUBY
+      assert_equal("false", out)
+    end
+
+    # Stream#destroy waits for the device, which the finalizer of one does not.
+    test "a wait from before the copy does not hand out the array of a destroyed stream" do
+      out = run_child(<<~'RUBY')
+        require "cumo/narray"
+        include Cumo::CUDA
+        Stream.new.destroy
+        bytes = 64 << 20
+        src = PinnedMemory.from_binary("\xAB".b * bytes)
+        dst = PinnedMemory.new(bytes)
+        stream = Stream.new(non_blocking: true)
+        a = Cumo::UInt8.new(bytes)
+        stream.with { a.fill(0) }
+        Runtime.cudaDeviceSynchronize
+        64.times { Runtime.memcpy_narray_to_pinned(a, dst.handle, stream.handle) }
+        a.free
+        Runtime.cudaStreamDestroy(stream.handle)
+        b = Cumo::UInt8.new(bytes).allocate
+        Runtime.memcpy_pinned_to_narray(src.handle, b, nil)
+        Runtime.cudaDeviceSynchronize
+        print dst.read.include?("\xAB".b * 64)
+      RUBY
+      assert_equal("false", out)
     end
 
     test "a contiguous view with an offset, a 0-dimensional view, a frozen array and an unallocated one" do

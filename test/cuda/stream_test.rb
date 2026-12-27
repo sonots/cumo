@@ -649,6 +649,7 @@ module Cumo::CUDA
     # Not to the stream that takes its address, which is the whole point, but
     # to whichever one asks next.
     test "a chunk of a destroyed stream goes to the stream that asks next" do
+      omit_unless_total_bytes_counts_arrays
       on_a_fresh_stream do |handle|
         chunk_in_the_arena_of(handle)
         Runtime.cudaStreamDestroy(handle)
@@ -663,6 +664,7 @@ module Cumo::CUDA
     # The stream a chunk was allocated on is not the only one that can be
     # writing it, so a destroy says nothing about what is still to come.
     test "the memory of a destroyed stream is not handed out while a write to it is still queued" do
+      omit_unless_total_bytes_counts_arrays
       on_a_fresh_stream do |handle|
         a = Cumo::SFloat.new(BYTES / 4)
         on_stream(handle) { a.allocate }
@@ -686,6 +688,7 @@ module Cumo::CUDA
     end
 
     test "the destroy keeps the memory of the stream, and free_all_blocks hands it back" do
+      omit_unless_total_bytes_counts_arrays
       on_a_fresh_stream do |handle|
         chunk_in_the_arena_of(handle)
         held = MemoryPool.total_bytes
@@ -703,18 +706,50 @@ module Cumo::CUDA
     # on the same address took over the arena, which is what kept this loop
     # from growing. Keeping them apart has to hand the memory back some other
     # way, or every stream a program destroys costs what it had cached.
+    test "memory let go while one stream still has a write to it queued does not go to another" do
+      pool = MemoryPool.enable
+      n = 1 << 18
+      write_later(Cumo::SFloat.new(n).allocate, 1.0) # compiles the kernel
+      streams = []
+      made = -> { Stream.new(non_blocking: true).tap { |s| streams << s } }
+      null = -> { Stream.null }
+      then_do = {
+        nothing: ->(_) {},
+        wait_for_its_own: :synchronize.to_proc,
+        destroy_its_own: ->(s) { Runtime.cudaStreamDestroy(streams.delete(s).handle) unless s.null? }
+      }
+      [[null, made], [made, null], [made, made]].product(then_do.to_a).each do |(from, by), (name, call)|
+        Runtime.cudaDeviceSynchronize
+        MemoryPool.free_all_blocks
+        own = from.call
+        a = Cumo::SFloat.new(n)
+        on_stream(own.handle) { a.allocate }
+        on_stream(by.call.handle) { write_later(a, 7.0) }
+        a.free
+        call.call(own)
+        b = Cumo::SFloat.new(n)
+        on_stream(made.call.handle) { b.fill(1) }
+        Runtime.cudaDeviceSynchronize
+        assert_equal(0, b.ne(1).count_true.to_i, name.to_s)
+      end
+    ensure
+      MemoryPool.disable unless pool
+      streams&.each(&:destroy)
+    end
+
     test "a loop of streams that are used and destroyed does not grow the pool" do
       pool = MemoryPool.enable
       GC.start
       MemoryPool.free_all_blocks
       base = MemoryPool.total_bytes
+      bytes = 1 << 24
       16.times do
         stream = Stream.new(non_blocking: true)
-        stream.with { Cumo::SFloat.new(BYTES / 4).seq.sum }
+        stream.with { Cumo::SFloat.new(bytes / 4).seq.sum }
         stream.destroy
         GC.start # so that the arrays of this round are free for the next one
       end
-      assert_operator(MemoryPool.total_bytes - base, :<, BYTES * 4)
+      assert_operator(MemoryPool.total_bytes - base, :<, bytes * 8)
     ensure
       MemoryPool.disable unless pool
     end

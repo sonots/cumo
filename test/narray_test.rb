@@ -6799,6 +6799,7 @@ class NArrayTest < Test::Unit::TestCase
   # and three times the time, and no answer moved.
   test "a scan over a strided view reserves nothing beyond its answer" do
     omit("needs the memory pool to count with") unless Cumo::CUDA::MemoryPool.enabled?
+    omit_unless_total_bytes_counts_arrays
     n = 20_000
     a = Cumo::SFloat.new(n).seq(1, 1)
     grew = lambda do |work|
@@ -9470,6 +9471,7 @@ class NArrayTest < Test::Unit::TestCase
   end
 
   test "an arithmetic operator with a numeric operand allocates only its result" do
+    omit_unless_total_bytes_counts_arrays
     # A numeric operand used to be cast to a 0-dimensional array, which took a
     # whole kernel launch to fill. Measured in a child, or blocks another test
     # left in the pool serve the allocation and total_bytes does not move.
@@ -9503,6 +9505,7 @@ class NArrayTest < Test::Unit::TestCase
   end
 
   test "clip with numeric bounds allocates only its result" do
+    omit_unless_total_bytes_counts_arrays
     # Each numeric bound used to be cast to a 0-dimensional array, and reading
     # the flag that reported min > max synchronized with the device on top of
     # that. Measured in a child, or blocks another test left in the pool serve
@@ -9537,6 +9540,7 @@ class NArrayTest < Test::Unit::TestCase
   end
 
   test "a numeric exponent allocates only its result" do
+    omit_unless_total_bytes_counts_arrays
     # The exponent used to be cast to a 0-dimensional array, an Int32 one for
     # an Integer. Measured in a child, or blocks another test left in the pool
     # serve the allocation and total_bytes does not move.
@@ -9617,6 +9621,7 @@ class NArrayTest < Test::Unit::TestCase
   end
 
   test "a numeric operand compared against allocates only its result" do
+    omit_unless_total_bytes_counts_arrays
     # The operand used to be cast to a 0-dimensional array, which took a whole
     # kernel launch to fill. Measured in a child, or blocks another test left
     # in the pool serve the allocation and total_bytes does not move.
@@ -9687,6 +9692,7 @@ class NArrayTest < Test::Unit::TestCase
   end
 
   test "a numeric NMath operand allocates only its result" do
+    omit_unless_total_bytes_counts_arrays
     # The operand used to be cast to a 0-dimensional array, which took a whole
     # kernel launch to fill. Measured in a child, or blocks another test left
     # in the pool serve the allocation and total_bytes does not move.
@@ -10117,6 +10123,7 @@ class NArrayTest < Test::Unit::TestCase
   end
 
   test "a numeric on the left of an operator allocates only its result" do
+    omit_unless_total_bytes_counts_arrays
     # coerce cast the numeric to a 0-dimensional array, which took a whole
     # kernel launch to fill. Measured in a child, or blocks another test left
     # in the pool serve the allocation and total_bytes does not move.
@@ -10246,6 +10253,7 @@ class NArrayTest < Test::Unit::TestCase
   end
 
   test "a reduction over a strided view does not copy the operand" do
+    omit_unless_total_bytes_counts_arrays
     # In a child, or blocks another test left in the pool serve the copy and it
     # does not show up in total_bytes.
     script = <<~'RUBY'
@@ -10383,6 +10391,7 @@ class NArrayTest < Test::Unit::TestCase
   end
 
   test "a length-1 axis leaves flatten on the stride path" do
+    omit_unless_total_bytes_counts_arrays
     script = <<~'RUBY'
       require "cumo/narray"
       pool = Cumo::CUDA::MemoryPool
@@ -12509,7 +12518,7 @@ class NArrayTest < Test::Unit::TestCase
         begin
           a = Cumo::Int8.new(n).allocate
         rescue Cumo::CUDA::OutOfMemoryError
-          omit("this device does not allocate more than it has")
+          omit("this device does not allocate that much")
         end
         a[[0, 1, n - 1]] = [1, 2, 3]
         got = []
@@ -12661,6 +12670,7 @@ class NArrayTest < Test::Unit::TestCase
   sub_test_case "a scalar stored into an array" do
     test "reserves nothing from the pool" do
       omit("needs the memory pool to count with") unless Cumo::CUDA::MemoryPool.enabled?
+      omit_unless_total_bytes_counts_arrays
       grew = lambda do |work|
         GC.start
         Cumo::CUDA::MemoryPool.free_all_blocks
@@ -12753,6 +12763,7 @@ class NArrayTest < Test::Unit::TestCase
 
     test "rand, rand_norm, seq, real= and imag= write an index view where it is" do
       omit("needs the memory pool to count with") unless Cumo::CUDA::MemoryPool.enabled?
+      omit_unless_total_bytes_counts_arrays
       grew = lambda do |work|
         GC.start
         Cumo::CUDA::MemoryPool.free_all_blocks
@@ -12923,6 +12934,7 @@ class NArrayTest < Test::Unit::TestCase
     end
 
     test "copies the source only when it shares an element with the destination" do
+      omit_unless_total_bytes_counts_arrays
       # Measured in a child, or blocks another test left in the pool serve the
       # copy and total_bytes does not move.
       script = <<~'RUBY'

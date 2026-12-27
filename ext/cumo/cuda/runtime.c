@@ -11,7 +11,8 @@
 
 VALUE cumo_cuda_eRuntimeError;
 VALUE cumo_cuda_mRuntime;
-size_t cumo_cuda_launch_epoch = 0;
+// Not from 0, which is what the pool is told on a free while no stream was made.
+size_t cumo_cuda_launch_epoch = 1;
 size_t cumo_cuda_streams_made = 0;
 size_t cumo_cuda_streams_bar_host = 0;
 
@@ -1115,6 +1116,9 @@ rb_memcpy_narray_to_pinned(VALUE self, VALUE narray, VALUE buffer, VALUE stream)
     src = pinned_narray_pointer_now(narray, size, 0);
     dst = pinned_lookup_same(handle, serial);
     cumo_cuda_runtime_check_status(cudaMemcpyAsync(dst, src, size, cudaMemcpyDeviceToHost, s));
+    // Not a write, but the array can be freed ahead of the end of this copy,
+    // and the pool goes by the count to tell which wait answers for it.
+    cumo_cuda_runtime_note_device_write();
     return Qnil;
 }
 

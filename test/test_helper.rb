@@ -35,6 +35,9 @@ module CumoChildProcess
 
   def run_child(script, timeout: 120, env: {})
     lib = File.expand_path("../lib", __dir__)
+    # Where the pool cannot spill to the host, what this process keeps is
+    # missing in the other one.
+    Cumo::CUDA::MemoryPool.free_all_blocks if cuda_keeps_the_pool?
     out = nil
     IO.popen([env, RbConfig.ruby, "-I#{lib}", "-e", script], err: [:child, :out]) do |io|
       begin
@@ -63,11 +66,36 @@ module CumoChildProcess
   end
 end
 
+module CumoDeviceMemory
+  # Whether the pool is the one CUDA keeps, as on Windows and WSL2, which takes
+  # memory in larger steps than one array: its total_bytes says nothing about
+  # what a single call allocated.
+  def cuda_keeps_the_pool?
+    runtime = Cumo::CUDA::Runtime
+    device = runtime.cudaGetDevice
+    runtime.cudaDeviceGetAttributes(89, device).zero? && # cudaDevAttrConcurrentManagedAccess
+      !runtime.cudaDeviceGetAttributes(115, device).zero? # cudaDevAttrMemoryPoolsSupported
+  end
+
+  def omit_unless_total_bytes_counts_arrays
+    omit "total_bytes does not count single arrays here" if cuda_keeps_the_pool?
+  end
+end
+
+Test::Unit::TestCase.include(CumoDeviceMemory)
+
 # A test that reaches past a 2**31 or 2**32 boundary has to allocate that far.
 # Managed memory spills to the host once the device is full, so what has to be
 # free is host memory, whatever the card holds.
 module CumoBigAllocation
   def omit_unless_room(gb)
+    if cuda_keeps_the_pool?
+      begin
+        return Cumo::Int8.new(gb << 30).allocate.free
+      rescue Cumo::CUDA::OutOfMemoryError, Cumo::CUDA::RuntimeError
+        omit "needs about #{gb} GB of free device memory"
+      end
+    end
     omit "needs /proc/meminfo" unless File.readable?("/proc/meminfo")
     line = File.readlines("/proc/meminfo").find { |l| l.start_with?("MemAvailable:") }
     omit "needs about #{gb} GB of free memory" if line.split[1].to_i / 1_048_576.0 < gb
