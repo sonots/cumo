@@ -20,8 +20,6 @@ static void
         CUMO_INIT_PTR_IDX(lp, 0, p1, s1, idx1);
         idx1 = cumo_na_ndloop_host_index(lp, 0);
         CUMO_INIT_PTR_BIT(lp, 1, a2, p2, s2);
-        CUMO_SHOW_SYNCHRONIZE_FIXME_WARNING_ONCE("<%=name%>", "<%=type_name%>");
-        cumo_cuda_runtime_device_synchronize();
         if (idx1) {
             for (i=0; i<n; i++) {
                 CUMO_GET_DATA_INDEX(p1,idx1,dtype,x);
@@ -60,7 +58,7 @@ static VALUE
     cumo_ndfunc_arg_in_t ain[1] = {{cT,0}};
     cumo_ndfunc_arg_out_t aout[1] = {{cumo_cBit,0}};
     <% if type_name == 'robject' %>
-    cumo_ndfunc_t ndf = { <%=c_iter%>, CUMO_FULL_LOOP, 1, 1, ain, aout };
+    cumo_ndfunc_t ndf = { <%=c_iter%>, CUMO_FULL_LOOP|CUMO_NDF_HOST_WRITE, 1, 1, ain, aout };
     <% else %>
     cumo_ndfunc_t ndf = { <%=c_iter%>, CUMO_STRIDE_LOOP|CUMO_NDF_INDEXER_LOOP|CUMO_NDF_ANY_ORDER, 1, 1, ain, aout };
     <% end %>

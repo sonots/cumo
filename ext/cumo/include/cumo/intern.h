@@ -24,6 +24,7 @@ size_t cumo_na_dtype_element_stride(VALUE klass);
 
 char *cumo_na_get_pointer(VALUE);
 int cumo_na_has_pending_scalar(VALUE);
+size_t cumo_na_data_byte_size(VALUE self);
 char *cumo_na_get_pointer_for_write(VALUE);
 char *cumo_na_get_pointer_for_write_now(VALUE);
 // What a call to the device does with an argument. See cumo_na_arg_ready.

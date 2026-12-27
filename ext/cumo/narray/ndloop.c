@@ -45,6 +45,9 @@ typedef struct CUMO_NA_LOOP_XARGS {
     cumo_narray_view_t *view;  // the arg, whose index arrays its iterators
                            // walk, or NULL if it is no view. A struct for the
                            // reason above.
+    char *host_result;     // what a CUMO_NDF_HOST_WRITE function writes, or NULL
+    char *result_ptr;      // the data of the array host_result is copied to
+    size_t result_bytes;
 } cumo_na_loop_xargs_t;
 
 typedef struct CUMO_NA_MD_LOOP {
@@ -444,6 +447,7 @@ ndloop_alloc(cumo_na_md_loop_t *lp, cumo_ndfunc_t *nf, VALUE args,
         lp->xargs[j].free_user_iter = 0;
         lp->xargs[j].lock = NULL;
         lp->xargs[j].view = NULL;
+        lp->xargs[j].host_result = NULL;
     }
 
     for (i=0; i<=max_nd; i++) {
@@ -646,6 +650,7 @@ ndloop_release(VALUE vlp)
                 xfree(LARG(lp,j).iter);
             }
         }
+        free(lp->xargs[j].host_result);
     }
     if (!NIL_P(lp->robject_bufs)) {
         void *bufs = RTYPEDDATA_DATA(lp->robject_bufs);
@@ -1067,6 +1072,46 @@ ndloop_set_output(cumo_ndfunc_t *nf, cumo_na_md_loop_t *lp, VALUE args)
     }
 
     return results;
+}
+
+
+static void
+ndloop_alloc_host_results(cumo_na_md_loop_t *lp)
+{
+    int j;
+
+    for (j=0; j<lp->narg; j++) {
+        size_t bytes;
+        if (!(lp->xargs[j].flag & CUMO_NDL_WRITE)) continue;
+        if (lp->xargs[j].view) {
+            rb_bug("a host loop writes a view, whose gaps would be overwritten");
+        }
+        bytes = cumo_na_data_byte_size(LARG(lp,j).value);
+        if (bytes == 0) continue;
+        // Not xcalloc: the loop frees this itself, so it is no reason to run
+        // the GC.
+        lp->xargs[j].host_result = calloc(bytes, 1);
+        if (lp->xargs[j].host_result == NULL) rb_memerror();
+        lp->xargs[j].result_bytes = bytes;
+        lp->xargs[j].result_ptr = LARG(lp,j).ptr;
+        LARG(lp,j).ptr = lp->xargs[j].host_result;
+    }
+}
+
+static void
+ndloop_copy_host_results(cumo_na_md_loop_t *lp)
+{
+    int j;
+
+    for (j=0; j<lp->narg; j++) {
+        cumo_na_loop_xargs_t *x = &lp->xargs[j];
+        if (x->host_result == NULL) continue;
+        // host_result is pageable, so it has been read when this returns.
+        cumo_cuda_runtime_check_status(
+            cudaMemcpyAsync(x->result_ptr, x->host_result, x->result_bytes,
+                            cudaMemcpyHostToDevice, cumo_cuda_stream()));
+        cumo_cuda_runtime_note_device_write();
+    }
 }
 
 
@@ -1905,6 +1950,9 @@ ndloop_run(VALUE vlp)
     // setup ndloop iterator with arguments
     ndloop_init_args(nf, lp, args);
     results = ndloop_set_output(nf, lp, args);
+    if (CUMO_NDF_TEST(nf,CUMO_NDF_HOST_WRITE)) {
+        ndloop_alloc_host_results(lp);
+    }
     //if (cumo_na_debug_flag) {
     //    printf("-- ndloop_set_output --\n");
     //    print_ndloop(lp);
@@ -1963,6 +2011,10 @@ ndloop_run(VALUE vlp)
 
     if (RTEST(lp->user.err_type)) {
         rb_raise(lp->user.err_type, "error in NArray operation");
+    }
+
+    if (CUMO_NDF_TEST(nf,CUMO_NDF_HOST_WRITE)) {
+        ndloop_copy_host_results(lp);
     }
 
     // write-back will be placed here
@@ -2425,6 +2477,21 @@ cumo_na_ndloop(nf, argc, va_alist)
     args = rb_ary_new4(argc, argv);
 
     return cumo_na_ndloop_main(nf, args, NULL);
+}
+
+
+static void
+iter_check_store(cumo_na_loop_t *const lp)
+{
+}
+
+void
+cumo_na_ndloop_check_store(VALUE self, VALUE obj)
+{
+    cumo_ndfunc_arg_in_t ain[2] = {{CUMO_OVERWRITE,0},{Qnil,0}};
+    cumo_ndfunc_t ndf = { iter_check_store, CUMO_FULL_LOOP|CUMO_NDF_INDEXER_LOOP, 2, 0, ain, 0 };
+
+    cumo_na_ndloop(&ndf, 2, self, obj);
 }
 
 

@@ -19,8 +19,6 @@ static void
         CUMO_INIT_PTR(lp, 0, d_ptr, d_step);
         o_ptr = CUMO_NDL_PTR(lp,1);
 
-        CUMO_SHOW_SYNCHRONIZE_FIXME_WARNING_ONCE("<%=name%><%=nan%>", "<%=type_name%>");
-        cumo_cuda_runtime_device_synchronize();
         idx = f_<%=name[3..5]%>_index<%=nan%>(n,d_ptr,d_step);
         *(idx_t*)o_ptr = (idx_t)idx;
     }
@@ -59,7 +57,7 @@ static VALUE
         VALUE reduce;
         cumo_ndfunc_arg_in_t ain[2] = {{Qnil,0},{cumo_sym_reduce,0}};
         cumo_ndfunc_arg_out_t aout[1] = {{0,0,0}};
-        cumo_ndfunc_t ndf = {0, CUMO_STRIDE_LOOP_NIP|CUMO_NDF_FLAT_REDUCE|CUMO_NDF_EXTRACT, 2,1, ain,aout};
+        cumo_ndfunc_t ndf = {0, CUMO_STRIDE_LOOP_NIP|CUMO_NDF_FLAT_REDUCE|CUMO_NDF_EXTRACT|CUMO_NDF_HOST_WRITE, 2,1, ain,aout};
 
         CumoGetNArray(self,na);
         if (na->ndim==0) {
