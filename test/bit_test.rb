@@ -809,12 +809,31 @@ class BitTest < Test::Unit::TestCase
     end
   end
 
-  test "count_true_cpu over rows indexed on the inner axis" do
-    src = (0...64).map { |i| (i * 5 + 3) % 7 < 3 ? 1 : 0 }
-    cols = [7, 0, 3, 5]
-    want = src.each_slice(8).map { |row| row.values_at(*cols).sum }
-    v = Cumo::Bit.cast(src).reshape(8, 8)[true, cols]
-    assert_equal([want.sum, want], [v.count_true_cpu, v.count_true_cpu(axis: 1).to_a])
+  test "count_true_cpu and count_false_cpu over views, along any axis" do
+    a = Cumo::Bit.cast(bits.call(6 * 70)).reshape(6, 70)
+    cols = [69, 0, 33, 31, 32, 5]
+    views = {
+      "whole" => a,
+      "transposed" => a.transpose,
+      "reversed" => a.reverse,
+      "from the middle of a word" => a[1..-1, 3..-1],
+      "stepped" => a[true, (0..-1) % 3],
+      "indexed" => a[true, cols],
+      "indexed and transposed" => a[[4, 1], cols].transpose
+    }
+    views.each do |at, view|
+      rows = view.to_a
+      { count_true_cpu: 1, count_false_cpu: 0 }.each do |name, bit|
+        total = rows.flatten.count(bit)
+        assert_equal(total, view.public_send(name), "#{name}, #{at}")
+        assert_kind_of(Integer, view.public_send(name))
+        [rows.transpose, rows].each_with_index do |lines, axis|
+          got = view.public_send(name, axis: axis)
+          assert_equal([Cumo::Int64, lines.map { |line| line.count(bit) }], [got.class, got.to_a], "#{name}, #{at}, axis #{axis}")
+        end
+        assert_equal([[total]], view.public_send(name, keepdims: true).to_a, "#{name}, #{at}, keepdims")
+      end
+    end
   end
 
   test "a short where, where2 and mask do not synchronize" do
