@@ -1113,6 +1113,7 @@ static void
 ndloop_alloc_host_result(cumo_na_md_loop_t *lp)
 {
     int j = ndloop_written_arg(lp);
+    size_t bytes;
     void *ptr;
 
     // What a store does not reach has to stay.
@@ -1121,8 +1122,11 @@ ndloop_alloc_host_result(cumo_na_md_loop_t *lp)
         rb_bug("a host loop writes a view, whose gaps would be overwritten");
     }
     lp->host_stream = cumo_cuda_stream();
+    // Asked first, since making an object can run a compacting GC, which moves
+    // the array and leaves LARG(lp,j).value behind.
+    bytes = cumo_na_data_byte_size(LARG(lp,j).value);
     lp->host_result = TypedData_Wrap_Struct(0, &ndloop_host_result_type, NULL);
-    ptr = calloc(cumo_na_data_byte_size(LARG(lp,j).value), 1);
+    ptr = calloc(bytes, 1);
     if (ptr == NULL) rb_memerror();
     RTYPEDDATA_DATA(lp->host_result) = ptr;
     LARG(lp,j).ptr = ptr;
