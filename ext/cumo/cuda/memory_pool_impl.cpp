@@ -544,20 +544,11 @@ intptr_t DriverMemoryPool::Malloc(size_t size, cudaStream_t stream_ptr, bool may
     }
     size = (size + kRoundSize - 1) / kRoundSize * kRoundSize;
 
-    bool spill_is_over;
+    bool spill_is_over, keeps_too_much;
     {
         std::lock_guard<std::mutex> lock{mutex_};
         spill_is_over = used_bytes_ + size < spilled_bytes_ / 4 * 3;
-    }
-    if (spill_is_over) {
-        // What was put in the memory of the host stays there otherwise.
-        FreeAllBlocks();
-    }
-
-    bool keeps_too_much;
-    {
-        std::lock_guard<std::mutex> lock{mutex_};
-        auto it = kept_.find({stream_ptr, size});
+        auto it = spill_is_over ? kept_.end() : kept_.find({stream_ptr, size});
         if (it != kept_.end()) {
             intptr_t kept = it->second.ptr;
             in_use_[kept] = Block{size, stream_ptr, false};
@@ -568,15 +559,22 @@ intptr_t DriverMemoryPool::Malloc(size_t size, cudaStream_t stream_ptr, bool may
         }
         keeps_too_much = kept_bytes_ > std::max(used_bytes_, kKeptBytes);
     }
-    if (keeps_too_much) {
+
+    std::lock_guard<std::mutex> lock{room_mutex_};
+    if (spill_is_over) {
+        // What was put in the memory of the host stays there otherwise.
+        Trim(size);
+    } else if (keeps_too_much) {
         GiveBackAfterWait();
     }
 
     void* ptr = TryMalloc(size, stream_ptr, false);
     if (ptr == nullptr) {
-        FreeAllBlocks();
+        Trim(size);
         ptr = TryMalloc(size, stream_ptr, may_spill);
         if (ptr == nullptr) {
+            // The pool can have grown for what was then turned down.
+            Trim(size);
             throw OutOfMemoryError(size, size + GetTotalBytes());
         }
     }
@@ -584,18 +582,17 @@ intptr_t DriverMemoryPool::Malloc(size_t size, cudaStream_t stream_ptr, bool may
 }
 
 void* DriverMemoryPool::TryMalloc(size_t size, cudaStream_t stream_ptr, bool may_spill) {
-    size_t total = GetTotalBytes(), checked;
-    bool spills = false;
+    size_t before = GetTotalBytes(), room = 0, limit;
     {
         std::lock_guard<std::mutex> lock{mutex_};
-        checked = checked_bytes_;
+        limit = std::max(before, spill_limit_);
     }
     // Ahead of the allocation where the pool cannot but grow: one that spills
     // can push out what is on the device.
-    bool grows = size > total - GetAttribute(cudaMemPoolAttrUsedMemCurrent) && total + size > checked;
+    bool grows = size > before - GetAttribute(cudaMemPoolAttrUsedMemCurrent) && before + size > limit;
     if (grows) {
-        spills = size > DeviceFreeBytes();
-        if (spills && !may_spill) {
+        room = DeviceFreeBytes();
+        if (size > room && !may_spill) {
             return nullptr;
         }
     }
@@ -608,25 +605,24 @@ void* DriverMemoryPool::TryMalloc(size_t size, cudaStream_t stream_ptr, bool may
     }
     CheckStatus(status);
 
-    total = GetTotalBytes();
-    if (!grows && total > checked) {
-        // It grew as what is free in it is in pieces.
-        spills = DeviceFreeBytes() == 0;
-        if (spills && !may_spill) {
-            // On its own stream, for the allocation to come first.
-            CheckStatus(cudaFreeAsync(ptr, stream_ptr));
-            return nullptr;
-        }
+    // It grows by more than was asked for, and also where what is free in it
+    // is in pieces.
+    size_t total = GetTotalBytes();
+    bool spills = total > limit && (grows ? total > before + room : DeviceFreeBytes() == 0);
+    if (spills && !may_spill) {
+        // On its own stream, for the allocation to come first.
+        CheckStatus(cudaFreeAsync(ptr, stream_ptr));
+        return nullptr;
     }
 
     std::lock_guard<std::mutex> lock{mutex_};
     in_use_[reinterpret_cast<intptr_t>(ptr)] = Block{size, stream_ptr, false};
     used_bytes_ += size;
-    if (total > checked_bytes_) {
+    if (spills) {
         // A program that needs more than the GPU has is not to collect its
         // garbage for every array.
-        checked_bytes_ = spills ? total + std::max(total / 8, kKeptBytes) : total;
-        spilled_bytes_ = spills ? used_bytes_ : 0;
+        spill_limit_ = total + std::max(total / 8, kKeptBytes);
+        spilled_bytes_ = used_bytes_;
     }
     return ptr;
 }
@@ -723,17 +719,22 @@ void DriverMemoryPool::GiveBackForGood(const std::vector<intptr_t>& ptrs) {
 }
 
 void DriverMemoryPool::FreeAllBlocks() {
+    std::lock_guard<std::mutex> lock{room_mutex_};
+
+    Trim(0);
+}
+
+void DriverMemoryPool::Trim(size_t coming) {
     OnDevice on(device_id_);
 
     GiveBackAfterWait();
     CheckStatus(cudaMemPoolTrimTo(pool_, 0));
 
     std::lock_guard<std::mutex> lock{mutex_};
-    if (used_bytes_ < spilled_bytes_ / 4 * 3) {
+    // What was freed since is kept, and can be of what spilled.
+    if (kept_bytes_ == 0 && used_bytes_ + coming < spilled_bytes_ / 4 * 3) {
         spilled_bytes_ = 0;
-    }
-    if (spilled_bytes_ == 0) {
-        checked_bytes_ = 0;
+        spill_limit_ = 0;
     }
 }
 

@@ -434,20 +434,20 @@ private:
     static constexpr size_t kKeptBytes = size_t{256} << 20;
 
     int device_id_;
-    cudaMemPool_t pool_ = nullptr;
     std::unordered_map<intptr_t, Block> in_use_;
     size_t used_bytes_ = 0;
     std::multimap<std::pair<cudaStream_t, size_t>, Kept> kept_; // by stream and size
     std::vector<Kept> retired_; // kept, of streams that were destroyed
     size_t kept_bytes_ = 0; // of both
-    size_t checked_bytes_ = 0; // up to this total, no need to look for a spill
     size_t spilled_bytes_ = 0; // in use when a spill was let through, or 0
+    size_t spill_limit_ = 0; // the total up to which one goes on being let through
     std::mutex mutex_;
+    // Of what looks at the room there is and goes by it. Taken ahead of mutex_,
+    // and held over calls that can wait for the device.
+    std::mutex room_mutex_;
 
-    // Null if there is no room.
+    // Null if there is no room. With room_mutex_ held.
     void* TryMalloc(size_t size, cudaStream_t stream_ptr, bool may_spill);
-
-    size_t GetAttribute(cudaMemPoolAttr attr);
 
     // Hands over what is kept and was freed when no more than `writes` writes
     // had been queued.
@@ -462,7 +462,16 @@ private:
 
     void GiveBackAfterWait();
 
+    // Gives all that is free back to the device. A spill is over with it if
+    // little is in use, together with the bytes that come next. With
+    // room_mutex_ held.
+    void Trim(size_t coming);
+
 protected:
+    cudaMemPool_t pool_ = nullptr;
+
+    size_t GetAttribute(cudaMemPoolAttr attr);
+
     // What is left for all that takes memory of the device, by the OS.
     virtual size_t DeviceFreeBytes();
 

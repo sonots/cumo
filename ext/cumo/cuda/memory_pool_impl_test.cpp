@@ -856,14 +856,19 @@ public:
 class CrowdedPool : public DriverMemoryPool {
 public:
     size_t room = static_cast<size_t>(1) << 30;
-    size_t most = 0;
 
     CrowdedPool() : DriverMemoryPool(0) {}
+
+    size_t GetMostBytes() { return GetAttribute(cudaMemPoolAttrReservedMemHigh); }
+
+    void Shrink() {
+        CheckStatus(cudaDeviceSynchronize());
+        CheckStatus(cudaMemPoolTrimTo(pool_, 0));
+    }
 
 protected:
     size_t DeviceFreeBytes() override {
         size_t total = GetTotalBytes();
-        most = std::max(most, total);
         return room > total ? room - total : 0;
     }
 };
@@ -933,6 +938,12 @@ public:
         SetUpCrowded(); TestNothingSpillsUnasked(); TearDown();
         SetUpCrowded(); TestSpillIsToldAheadOfTheAllocation(); TearDown();
         SetUpCrowded(); TestRoomComesAndGoes(); TearDown();
+        SetUpCrowded(); TestLargeArraysOfNewSizes(); TearDown();
+        SetUpCrowded(); TestSpillIsRememberedThroughRoom(); TearDown();
+        SetUpCrowded(); TestPoolThatDoesNotGrowSpillsNothing(); TearDown();
+        SetUpCrowded(); TestPoolGrowsByMoreThanAskedFor(); TearDown();
+        SetUpCrowded(); TestThreadsShareTheRoom(); TearDown();
+        SetUpCrowded(); TestRoomIsLookedAtAgainAfterAnotherTookIt(); TearDown();
     }
 
     void TestMallocIsOutOfReachOfTheHost() {
@@ -1084,6 +1095,7 @@ public:
         size_t size = static_cast<size_t>(1) << 27;
         intptr_t p = pool_->Malloc(size, own);
 
+        CheckStatus(cudaStreamSynchronize(own));
         QueueWrites(p, size, 32, writer);
         pool_->Free(p, 1);
         pool_->RetireStream(own, 1);
@@ -1102,9 +1114,9 @@ public:
         size_t size = static_cast<size_t>(1) << 27;
 
         intptr_t p = pool_->Malloc(size, own);
+        CheckStatus(cudaStreamSynchronize(own));
         QueueWrites(p, size, 32, writer);
         pool_->Free(p, 7);
-        CheckStatus(cudaStreamSynchronize(own));
         pool_->DeviceWaited(6);
         intptr_t other = pool_->Malloc(size, taker);
         assert(other != p);
@@ -1225,6 +1237,8 @@ public:
         std::mt19937 random(1);
         std::vector<intptr_t> live;
 
+        int ran_out = 0;
+
         for (int i = 0; i < 1000; ++i) {
             size_t size = (random() % (1 << 16) + 1) << 10;
             while (pool_->GetUsedBytes() + size > crowded_->room / 4 * 3) {
@@ -1234,10 +1248,12 @@ public:
             }
             try {
                 live.push_back(pool_->Malloc(size));
-                assert(pool_->GetTotalBytes() <= crowded_->room);
             } catch (const OutOfMemoryError& e) {
+                ++ran_out;
             }
+            assert(pool_->GetTotalBytes() <= crowded_->room);
         }
+        assert(ran_out < 100);
         for (intptr_t ptr : live) pool_->Free(ptr, 0);
     }
 
@@ -1246,7 +1262,7 @@ public:
         intptr_t p = pool_->Malloc(room / 2);
 
         assert(RunsOut(room));
-        assert(crowded_->most <= room);
+        assert(crowded_->GetMostBytes() <= room);
         pool_->Free(p, 0);
     }
 
@@ -1261,6 +1277,81 @@ public:
         intptr_t q = pool_->Malloc(room);
         pool_->Free(p, 0);
         pool_->Free(q, 0);
+    }
+
+    // The garbage is collected for the first of them, and not for each.
+    void TestLargeArraysOfNewSizes() {
+        size_t room = crowded_->room, step = static_cast<size_t>(1) << 21;
+        intptr_t used = pool_->Malloc(room / 8);
+
+        pool_->Free(pool_->Malloc(room, 0, true), 0);
+        for (int i = 1; i < 8; ++i) {
+            pool_->Free(pool_->Malloc(room + i * step), 0);
+        }
+        pool_->Free(used, 0);
+    }
+
+    void TestSpillIsRememberedThroughRoom() {
+        size_t room = crowded_->room;
+        intptr_t p = pool_->Malloc(room / 4 * 5, 0, true);
+
+        crowded_->room = room * 4;
+        intptr_t q = pool_->Malloc(room);
+        crowded_->room = room;
+        pool_->Free(p, 0);
+        pool_->Free(q, 0);
+        p = pool_->Malloc(kRoundSize);
+        assert(pool_->GetTotalBytes() < room / 4);
+        pool_->Free(p, 0);
+    }
+
+    void TestPoolThatDoesNotGrowSpillsNothing() {
+        intptr_t p = pool_->Malloc(kRoundSize);
+
+        pool_->FreeAllBlocks();
+        crowded_->room = 0;
+        intptr_t q = pool_->Malloc(kRoundSize);
+        pool_->Free(p, 0);
+        pool_->Free(q, 0);
+    }
+
+    void TestPoolGrowsByMoreThanAskedFor() {
+        crowded_->room = kRoundSize;
+        assert(RunsOut(kRoundSize));
+    }
+
+    void TestThreadsShareTheRoom() {
+        std::vector<std::thread> threads;
+        std::atomic<int> got{0};
+
+        for (int t = 0; t < 8; ++t) {
+            threads.emplace_back([this, &got] {
+                for (int round = 0; round < 100; ++round) {
+                    try {
+                        intptr_t p = pool_->Malloc(crowded_->room / 4);
+                        ++got;
+                        std::this_thread::yield();
+                        pool_->Free(p, 0);
+                    } catch (const OutOfMemoryError& e) {
+                    }
+                    if (round % 10 == 0) pool_->FreeAllBlocks();
+                }
+            });
+        }
+        for (auto& thread : threads) thread.join();
+        assert(got > 0);
+        assert(crowded_->GetMostBytes() <= crowded_->room);
+    }
+
+    // CUDA hands what is free in the pool to others without a word.
+    void TestRoomIsLookedAtAgainAfterAnotherTookIt() {
+        size_t room = crowded_->room;
+
+        pool_->Free(pool_->Malloc(room / 4 * 3), 0);
+        crowded_->Shrink();
+        assert(pool_->GetTotalBytes() == 0);
+        crowded_->room = room / 4;
+        assert(RunsOut(room / 2));
     }
 };
 #endif
