@@ -12167,6 +12167,36 @@ class NArrayTest < Test::Unit::TestCase
       assert_equal(want[2][35..69], base[2, 35..69].to_a)
     end
 
+    # A view is brought together on the device before it is staged. The rows of
+    # an Array become RObject on their own, and are read where they are.
+    [
+      Cumo::Int8, Cumo::Int16, Cumo::Int32, Cumo::Int64,
+      Cumo::UInt8, Cumo::UInt16, Cumo::UInt32, Cumo::UInt64,
+      Cumo::HFloat, Cumo::BFloat, Cumo::SFloat, Cumo::DFloat,
+      Cumo::SComplex, Cumo::DComplex, Cumo::Bit, Cumo::RObject
+    ].each do |dtype|
+      test "RObject takes the elements of #{dtype} over every layout" do
+        views = layouts(dtype == Cumo::Bit ? Cumo::Int32 : dtype)
+        views = views.transform_values { |view| (view % 3).eq(0) } if dtype == Cumo::Bit
+        views["Bit column"] = (Cumo::Int32.new(6, 70).seq % 3).eq(0)[true, 40] if dtype == Cumo::Bit
+        views["Bit rows"] = (Cumo::Int32.new(6, 70).seq % 3).eq(0)[[4, 1], 3..66] if dtype == Cumo::Bit
+        views.each do |label, view|
+          want = [view.to_a].flatten
+          assert_equal(want, [Cumo::RObject.cast(view).to_a].flatten, "#{label} cast")
+          next if view.ndim == 0
+
+          turned = Cumo::RObject.new(*view.shape.reverse).fill(nil)
+          turned.transpose.store(view)
+          assert_equal(want, turned.transpose.to_a.flatten, "#{label} into a transposed view")
+          gaps = Cumo::RObject.new(*view.shape.map { |n| n * 2 }).fill(nil)
+          gaps[*view.shape.map { |n| (0...n).map { |i| (2 * i) + 1 } }] = view
+          assert_equal(want, gaps.to_a.flatten.compact, "#{label} into an index view")
+          rows = Cumo::RObject.new(2, *view.shape).store([view, view])
+          assert_equal(want * 2, rows.to_a.flatten, "#{label} as rows")
+        end
+      end
+    end
+
     test "RObject reads its objects back" do
       a = Cumo::RObject.new(2, 3).store([[1, "b", :c], [4.5, nil, { k: 6 }]])
       assert_equal([[1, "b", :c], [4.5, nil, { k: 6 }]], a.to_a)

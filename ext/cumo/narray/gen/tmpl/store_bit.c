@@ -17,15 +17,9 @@ static void
     CUMO_INIT_PTR_IDX(lp, 0, p1, s1, idx1);
     CUMO_INIT_PTR_BIT_IDX(lp, 1, a2, p2, s2, idx2);
     idx1 = cumo_na_ndloop_host_index(lp, 0);
-    idx2 = cumo_na_ndloop_host_index(lp, 1);
     {
         CUMO_BIT_DIGIT x;
         dtype y;
-        CUMO_SHOW_SYNCHRONIZE_WARNING_ONCE("<%=name%>", "<%=type_name%>");
-        CUMO_SHOW_SYNCHRONIZE_FIXME_WARNING_ONCE("<%=name%>", "<%=type_name%>");
-        // The bits are in device memory, where a kernel may still be writing
-        // them.
-        cumo_cuda_runtime_device_synchronize();
         if (idx2) {
             if (idx1) {
                 for (; i--;) {
@@ -73,7 +67,16 @@ static VALUE
 {
     cumo_ndfunc_arg_in_t ain[2] = {{CUMO_OVERWRITE,0},{Qnil,0}};
     //<% if c_iter.include? 'robject' %>
-    cumo_ndfunc_t ndf = {<%=c_iter%>, CUMO_FULL_LOOP, 2,0, ain,0};
+    cumo_ndfunc_t ndf = {<%=c_iter%>, CUMO_FULL_LOOP|CUMO_NDF_HOST_READ, 2,0, ain,0};
+
+    CUMO_SHOW_SYNCHRONIZE_WARNING_ONCE("<%=name%>", "<%=type_name%>");
+    // The copy is ordered after the work of its own stream only, and another
+    // one may still be writing the bits.
+    if (cumo_atomic_size_load(&cumo_cuda_streams_made)) {
+        cumo_cuda_runtime_device_synchronize();
+    }
+    // HOST_READ copies the whole range a view spans, gaps and all.
+    obj = cumo_na_as_contiguous_array(obj);
     <% else %>
     // Without INDEXER_LOOP ndloop walks the outer dimensions itself and the
     // kernel runs once per row. INDEX_LOOP has to stay on: ndloop cannot stage

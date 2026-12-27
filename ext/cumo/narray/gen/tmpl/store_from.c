@@ -80,11 +80,11 @@ static void
     CUMO_INIT_PTR_IDX(lp, 0, p1, s1, idx1);
     CUMO_INIT_PTR_IDX(lp, 1, p2, s2, idx2);
     idx1 = cumo_na_ndloop_host_index(lp, 0);
+    //<% if stages_source? %>
+    // HOST_READ has staged the source, index arrays and all.
+    //<% else %>
     idx2 = cumo_na_ndloop_host_index(lp, 1);
-    CUMO_SHOW_SYNCHRONIZE_FIXME_WARNING_ONCE("<%=name%>", "<%=type_name%>");
-    // The source is in device memory unless it is a Cumo::RObject too, and a
-    // kernel may still be writing it.
-    cumo_cuda_runtime_device_synchronize();
+    //<% end %>
     {
         <%=dtype%> x;
         dtype y;
@@ -142,7 +142,18 @@ static VALUE
 <%=c_func(:nodef)%>(VALUE self, VALUE obj)
 {
     cumo_ndfunc_arg_in_t ain[2] = {{CUMO_OVERWRITE,0},{Qnil,0}};
-    //<% if c_iter.include? 'robject' %>
+    //<% if stages_source? %>
+    cumo_ndfunc_t ndf = { <%=c_iter%>, CUMO_FULL_LOOP|CUMO_NDF_HOST_READ, 2, 0, ain, 0 };
+
+    CUMO_SHOW_SYNCHRONIZE_WARNING_ONCE("<%=name%>", "<%=type_name%>");
+    // The copy is ordered after the work of its own stream only, and another
+    // one may still be writing the source.
+    if (cumo_atomic_size_load(&cumo_cuda_streams_made)) {
+        cumo_cuda_runtime_device_synchronize();
+    }
+    // HOST_READ copies the whole range a view spans, gaps and all.
+    obj = cumo_na_as_contiguous_array(obj);
+    //<% elsif c_iter.include? 'robject' %>
     cumo_ndfunc_t ndf = { <%=c_iter%>, CUMO_FULL_LOOP, 2, 0, ain, 0 };
     <% else %>
     // Without INDEXER_LOOP ndloop walks the outer dimensions itself and the

@@ -163,6 +163,30 @@ module Cumo::CUDA
       end
     end
 
+    # So is the copy an RObject is made from.
+    test "an RObject takes what every stream writes" do
+      x = Cumo::SFloat.new(4096).fill(1)
+      cast = lambda do |writer, reader, spins, type|
+        y = Cumo::SFloat.zeros(4096)
+        source = type.zeros(4096)
+        Runtime.cudaDeviceSynchronize
+        writer.use
+        SLOW_FILL.call(x, spins, y)
+        source.store(type == Cumo::Bit ? y.gt(0) : y)
+        reader.use
+        Cumo::RObject.cast(source).to_a.uniq
+      end
+      streams = [Stream.null, Stream.new(non_blocking: true), Stream.new(non_blocking: true)]
+      [Cumo::SFloat, Cumo::Bit].each do |type|
+        # The first use of a kernel can make the device wait, so one round goes first.
+        cast.call(streams[0], streams[1], 1, type)
+        written = type == Cumo::Bit ? [1] : [42.0]
+        streams.permutation(2) do |writer, reader|
+          assert_equal(written, cast.call(writer, reader, 20_000_000, type), "#{type}, #{writer.ptr} to #{reader.ptr}")
+        end
+      end
+    end
+
     # Counting waits for every stream there. The copy a transposed mask is read
     # from must not be taken before that.
     test "where, where2 and mask in compatible mode read what every stream writes" do
