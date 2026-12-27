@@ -460,6 +460,7 @@ private:
     // it has seen the end of the free of.
     void GiveBackForGood(const std::vector<intptr_t>& ptrs);
 
+    // With room_mutex_ held, for no other thread to trim the pool while it waits.
     void GiveBackAfterWait();
 
     // Gives all that is free back to the device. A spill is over with it if

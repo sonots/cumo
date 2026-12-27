@@ -764,6 +764,7 @@ void DriverMemoryPool::FreeRetiredBlocks() {
         std::lock_guard<std::mutex> lock{mutex_};
         if (retired_.empty()) return;
     }
+    std::lock_guard<std::mutex> lock{room_mutex_};
     GiveBackAfterWait();
 }
 
