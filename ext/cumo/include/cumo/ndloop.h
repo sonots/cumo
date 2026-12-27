@@ -121,6 +121,10 @@ void cumo_na_ndloop_wrote(cumo_na_loop_t *lp);
 // CUMO_NDF_HOST_READ stages holds the copy already.
 size_t *cumo_na_ndloop_host_index(cumo_na_loop_t *lp, int j);
 
+// Whether a CUMO_NDF_HOST_READ store of src, a contiguous array, into dst
+// copies src over a row at a time, each with a wait of its own.
+int cumo_na_ndloop_stages_rows(VALUE dst, VALUE src);
+
 // spec of user function
 typedef struct {
     cumo_na_iter_func_t func;    // user function

@@ -163,26 +163,28 @@ module Cumo::CUDA
       end
     end
 
-    # So is the copy an RObject is made from.
+    # So are the copies an RObject is made from, the one that brings a view
+    # together too.
     test "an RObject takes what every stream writes" do
-      x = Cumo::SFloat.new(4096).fill(1)
-      cast = lambda do |writer, reader, spins, type|
-        y = Cumo::SFloat.zeros(4096)
-        source = type.zeros(4096)
+      x = Cumo::SFloat.new(64, 64).fill(1)
+      cast = lambda do |writer, reader, spins, type, view|
+        y = Cumo::SFloat.zeros(64, 64)
+        source = type.zeros(64, 64)
         Runtime.cudaDeviceSynchronize
         writer.use
         SLOW_FILL.call(x, spins, y)
         source.store(type == Cumo::Bit ? y.gt(0) : y)
         reader.use
-        Cumo::RObject.cast(source).to_a.uniq
+        Cumo::RObject.cast(source.public_send(view)).to_a.flatten.uniq
       end
       streams = [Stream.null, Stream.new(non_blocking: true), Stream.new(non_blocking: true)]
-      [Cumo::SFloat, Cumo::Bit].each do |type|
-        # The first use of a kernel can make the device wait, so one round goes first.
-        cast.call(streams[0], streams[1], 1, type)
-        written = type == Cumo::Bit ? [1] : [42.0]
-        streams.permutation(2) do |writer, reader|
-          assert_equal(written, cast.call(writer, reader, 20_000_000, type), "#{type}, #{writer.ptr} to #{reader.ptr}")
+      { Cumo::SFloat => [42.0], Cumo::Bit => [1] }.each do |type, written|
+        %i[itself transpose].each do |view|
+          # The first use of a kernel can make the device wait, so one round goes first.
+          cast.call(streams[0], streams[1], 1, type, view)
+          streams.permutation(2) do |writer, reader|
+            assert_equal(written, cast.call(writer, reader, 20_000_000, type, view), "#{type} #{view}, #{writer.ptr} to #{reader.ptr}")
+          end
         end
       end
     end

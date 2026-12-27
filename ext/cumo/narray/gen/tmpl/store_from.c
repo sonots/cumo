@@ -137,7 +137,10 @@ static void
     //<% end %>
 }
 
+//<% if stages_source? %>
+static VALUE <%=c_func_of_own_type%>(VALUE self, VALUE obj);
 
+//<% end %>
 static VALUE
 <%=c_func(:nodef)%>(VALUE self, VALUE obj)
 {
@@ -146,6 +149,9 @@ static VALUE
     cumo_ndfunc_t ndf = { <%=c_iter%>, CUMO_FULL_LOOP|CUMO_NDF_HOST_READ, 2, 0, ain, 0 };
 
     CUMO_SHOW_SYNCHRONIZE_WARNING_ONCE("<%=name%>", "<%=type_name%>");
+    // Taking the pointer can run a redefined allocate, which may write the
+    // source, so it goes before the wait and the copies.
+    cumo_na_get_pointer_for_write(self);
     // The copy is ordered after the work of its own stream only, and another
     // one may still be writing the source.
     if (cumo_atomic_size_load(&cumo_cuda_streams_made)) {
@@ -153,6 +159,9 @@ static VALUE
     }
     // HOST_READ copies the whole range a view spans, gaps and all.
     obj = cumo_na_as_contiguous_array(obj);
+    if (cumo_na_ndloop_stages_rows(self, obj)) {
+        return <%=c_func_of_own_type%>(self, cumo_na_dtype_cast(cT, obj));
+    }
     //<% elsif c_iter.include? 'robject' %>
     cumo_ndfunc_t ndf = { <%=c_iter%>, CUMO_FULL_LOOP, 2, 0, ain, 0 };
     <% else %>

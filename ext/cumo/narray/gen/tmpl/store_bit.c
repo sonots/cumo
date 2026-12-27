@@ -10,43 +10,27 @@ static void
     char      *p1;
     size_t     p2;
     ssize_t    s1, s2;
-    size_t    *idx1, *idx2;
+    size_t    *idx1;
     CUMO_BIT_DIGIT *a2;
 
     CUMO_INIT_COUNTER(lp, i);
     CUMO_INIT_PTR_IDX(lp, 0, p1, s1, idx1);
-    CUMO_INIT_PTR_BIT_IDX(lp, 1, a2, p2, s2, idx2);
+    CUMO_INIT_PTR_BIT(lp, 1, a2, p2, s2);
     idx1 = cumo_na_ndloop_host_index(lp, 0);
     {
         CUMO_BIT_DIGIT x;
         dtype y;
-        if (idx2) {
-            if (idx1) {
-                for (; i--;) {
-                    CUMO_LOAD_BIT(a2, p2+*idx2, x); idx2++;
-                    y = m_from_sint(x);
-                    CUMO_SET_DATA_INDEX(p1,idx1,dtype,y);
-                }
-            } else {
-                for (; i--;) {
-                    CUMO_LOAD_BIT(a2, p2+*idx2, x); idx2++;
-                    y = m_from_sint(x);
-                    CUMO_SET_DATA_STRIDE(p1,s1,dtype,y);
-                }
+        if (idx1) {
+            for (; i--;) {
+                CUMO_LOAD_BIT(a2, p2, x); p2 += s2;
+                y = m_from_sint(x);
+                CUMO_SET_DATA_INDEX(p1,idx1,dtype,y);
             }
         } else {
-            if (idx1) {
-                for (; i--;) {
-                    CUMO_LOAD_BIT(a2, p2, x); p2 += s2;
-                    y = m_from_sint(x);
-                    CUMO_SET_DATA_INDEX(p1,idx1,dtype,y);
-                }
-            } else {
-                for (; i--;) {
-                    CUMO_LOAD_BIT(a2, p2, x); p2 += s2;
-                    y = m_from_sint(x);
-                    CUMO_SET_DATA_STRIDE(p1,s1,dtype,y);
-                }
+            for (; i--;) {
+                CUMO_LOAD_BIT(a2, p2, x); p2 += s2;
+                y = m_from_sint(x);
+                CUMO_SET_DATA_STRIDE(p1,s1,dtype,y);
             }
         }
     }
@@ -61,7 +45,10 @@ static void
     //<% end %>
 }
 
+//<% if c_iter.include? 'robject' %>
+static VALUE <%=c_func_of_own_type%>(VALUE self, VALUE obj);
 
+//<% end %>
 static VALUE
 <%=c_func(:nodef)%>(VALUE self, VALUE obj)
 {
@@ -70,6 +57,9 @@ static VALUE
     cumo_ndfunc_t ndf = {<%=c_iter%>, CUMO_FULL_LOOP|CUMO_NDF_HOST_READ, 2,0, ain,0};
 
     CUMO_SHOW_SYNCHRONIZE_WARNING_ONCE("<%=name%>", "<%=type_name%>");
+    // Taking the pointer can run a redefined allocate, which may write the
+    // bits, so it goes before the wait and the copies.
+    cumo_na_get_pointer_for_write(self);
     // The copy is ordered after the work of its own stream only, and another
     // one may still be writing the bits.
     if (cumo_atomic_size_load(&cumo_cuda_streams_made)) {
@@ -77,6 +67,9 @@ static VALUE
     }
     // HOST_READ copies the whole range a view spans, gaps and all.
     obj = cumo_na_as_contiguous_array(obj);
+    if (cumo_na_ndloop_stages_rows(self, obj)) {
+        return <%=c_func_of_own_type%>(self, cumo_na_dtype_cast(cT, obj));
+    }
     <% else %>
     // Without INDEXER_LOOP ndloop walks the outer dimensions itself and the
     // kernel runs once per row. INDEX_LOOP has to stay on: ndloop cannot stage
