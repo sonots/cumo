@@ -24,6 +24,7 @@ size_t cumo_na_dtype_element_stride(VALUE klass);
 
 char *cumo_na_get_pointer(VALUE);
 int cumo_na_has_pending_scalar(VALUE);
+size_t cumo_na_data_byte_size(VALUE self);
 char *cumo_na_get_pointer_for_write(VALUE);
 char *cumo_na_get_pointer_for_write_now(VALUE);
 // What a call to the device does with an argument. See cumo_na_arg_ready.
@@ -126,6 +127,7 @@ void cumo_na_parse_enumerator_step(VALUE enum_obj, VALUE *pstep);
 int cumo_na_get_result_dimension(VALUE self, int argc, VALUE *argv, ssize_t stride, size_t *pos_idx);
 void cumo_na_index_check_stray(cumo_narray_view_t *nv);
 size_t *cumo_na_index_host(cumo_narray_view_t *nv, size_t *idx);
+VALUE cumo_na_last_of_repeated(VALUE self, VALUE values);
 size_t cumo_na_index_host_at(cumo_narray_view_t *nv, size_t *idx, size_t k);
 void cumo_na_index_host_free(cumo_narray_view_t *nv);
 size_t cumo_na_index_host_memsize(const cumo_narray_view_t *nv);

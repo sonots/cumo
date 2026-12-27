@@ -276,6 +276,14 @@ class Store < DefMethod
     "#{parent.parent.name}_store_#{name}"
   end
 
+  def c_func_of_own_type
+    "#{parent.parent.name}_store_#{parent.parent.name}"
+  end
+
+  def from_robject?
+    name == "robject" && !is_object
+  end
+
   def condition(klass)
     "#{klass}==#{type_var}"
   end

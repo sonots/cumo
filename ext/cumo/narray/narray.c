@@ -16,7 +16,6 @@ VALUE cumo_na_eOperationError;
 VALUE cumo_na_eDimensionError;
 VALUE cumo_na_eValueError;
 
-size_t cumo_na_data_byte_size(VALUE self);
 static void cumo_na_free_data_ptr(VALUE self, void *ptr, size_t byte_size);
 
 static ID cumo_id_contiguous_stride;
