@@ -43,6 +43,15 @@ load_nvrtc(void)
     char soname[32];
     void *lib;
 
+#ifdef _WIN32
+    if (CUDA_VERSION >= 12000) {
+        snprintf(soname, sizeof(soname), "nvrtc64_%d0_0.dll", CUDA_VERSION / 1000);
+    } else if (CUDA_VERSION >= 11020) {
+        snprintf(soname, sizeof(soname), "nvrtc64_112_0.dll");
+    } else {
+        snprintf(soname, sizeof(soname), "nvrtc64_%d%d_0.dll", CUDA_VERSION / 1000, CUDA_VERSION % 1000 / 10);
+    }
+#else
     if (CUDA_VERSION >= 12000) {
         snprintf(soname, sizeof(soname), "libnvrtc.so.%d", CUDA_VERSION / 1000);
     } else if (CUDA_VERSION >= 11020) {
@@ -50,6 +59,7 @@ load_nvrtc(void)
     } else {
         snprintf(soname, sizeof(soname), "libnvrtc.so.%d.%d", CUDA_VERSION / 1000, CUDA_VERSION % 1000 / 10);
     }
+#endif
     lib = dlopen(soname, RTLD_NOW | RTLD_LOCAL);
     if (lib == NULL) {
         snprintf(nvrtc_error, sizeof(nvrtc_error), "cannot load %s: %s", soname, dl_error());

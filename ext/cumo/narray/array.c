@@ -52,8 +52,8 @@ static VALUE
         return type;
     case T_BIGNUM:
         if (type<CUMO_NA_INT64) {
-            if (RTEST(rb_funcall(v,cumo_id_le,1,int32_max)) &&
-                RTEST(rb_funcall(v,cumo_id_ge,1,int32_min))) {
+            if (RTEST(rb_funcall(v,cumo_id_le,1,cumo_int32_max)) &&
+                RTEST(rb_funcall(v,cumo_id_ge,1,cumo_int32_min))) {
                 if (type<CUMO_NA_INT32)
                     return CUMO_NA_INT32;
             } else {
