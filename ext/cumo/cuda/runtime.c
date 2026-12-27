@@ -12,6 +12,7 @@
 VALUE cumo_cuda_eRuntimeError;
 VALUE cumo_cuda_mRuntime;
 size_t cumo_cuda_launch_epoch = 0;
+size_t cumo_cuda_streams_bar_host = 0;
 
 // The two ivars a thread's current stream is: the handle, and the number the
 // live set gave it. Both are interned at init, since two Ractors reaching a
@@ -528,15 +529,16 @@ static VALUE
 rb_cudaStreamCreateWithFlags(VALUE self, VALUE flags)
 {
     cudaStream_t stream;
-    cumo_cuda_runtime_check_status(cudaStreamCreateWithFlags(&stream, NUM2UINT(flags)));
-    cumo_cuda_handle_set_add(&streams, (size_t)stream);
-    return SIZET2NUM((size_t)stream);
-}
+    int concurrent;
 
-int
-cumo_cuda_stream_made_p(void)
-{
-    return cumo_atomic_size_load(&streams.serials) != 0;
+    check_status(cudaDeviceGetAttribute(&concurrent, cudaDevAttrConcurrentManagedAccess,
+                                        cumo_cuda_runtime_get_device()));
+    check_status(cudaStreamCreateWithFlags(&stream, NUM2UINT(flags)));
+    cumo_cuda_handle_set_add(&streams, (size_t)stream);
+    if (!concurrent) {
+        cumo_atomic_size_fetch_add(&cumo_cuda_streams_bar_host, 1);
+    }
+    return SIZET2NUM((size_t)stream);
 }
 
 /*
