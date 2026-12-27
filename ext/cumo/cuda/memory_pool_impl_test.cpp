@@ -845,6 +845,212 @@ public:
     }
 };
 
+#if CUDART_VERSION >= 11020
+// A device can have this pool whichever kind of memory MemoryPool picks for it.
+class TestDriverMemoryPool {
+private:
+    std::shared_ptr<DriverMemoryPool> pool_;
+
+    static size_t DeviceFree() {
+        size_t free_bytes, total_bytes;
+        CheckStatus(cudaMemGetInfo(&free_bytes, &total_bytes));
+        return free_bytes;
+    }
+
+public:
+    void SetUp() { pool_ = std::make_shared<DriverMemoryPool>(0); }
+
+    void TearDown() { pool_.reset(); }
+
+    void Run() {
+        int supported;
+        CheckStatus(cudaDeviceGetAttribute(&supported, cudaDevAttrMemoryPoolsSupported, 0));
+        if (!supported) {
+            std::cerr << "(no memory pool on this device)" << std::endl;
+            return;
+        }
+        SetUp(); TestMallocIsOutOfReachOfTheHost(); TearDown();
+        SetUp(); TestFreeReportsOwnership(); TearDown();
+        SetUp(); TestOutOfMemory(); TearDown();
+        SetUp(); TestOutOfMemoryIsTriedAgain(); TearDown();
+        SetUp(); TestBytes(); TearDown();
+        SetUp(); TestFreeAllBlocks(); TearDown();
+        SetUp(); TestRetireStream(); TearDown();
+        SetUp(); TestOneStreamDoesNotTakeWhatAnotherFreed(); TearDown();
+        SetUp(); TestFreeOnAnotherThread(); TearDown();
+        SetUp(); TestOtherAllocationTakesWhatIsFree(); TearDown();
+    }
+
+    void TestMallocIsOutOfReachOfTheHost() {
+        assert(pool_->Malloc(0) == 0);
+        intptr_t p = pool_->Malloc(1);
+        assert(p != 0 && p % kRoundSize == 0);
+
+        cudaPointerAttributes attrs;
+        CheckStatus(cudaPointerGetAttributes(&attrs, reinterpret_cast<void*>(p)));
+        assert(attrs.type == cudaMemoryTypeDevice);
+        assert(attrs.hostPointer == nullptr);
+        pool_->Free(p, 0);
+    }
+
+    void TestFreeReportsOwnership() {
+        void* raw;
+        intptr_t p = pool_->Malloc(1);
+
+        CheckStatus(cudaMalloc(&raw, 1));
+        assert(!pool_->Free(reinterpret_cast<intptr_t>(raw), 0));
+        CheckStatus(cudaFree(raw));
+        assert(pool_->Free(p, 0));
+        assert(!pool_->Free(p, 0));
+    }
+
+    void TestOutOfMemory() {
+        for (size_t size : {std::numeric_limits<size_t>::max(), static_cast<size_t>(1) << 60}) {
+            bool raised = false;
+            try {
+                pool_->Malloc(size);
+            } catch (const OutOfMemoryError& e) {
+                raised = true;
+            }
+            assert(raised);
+            assert(cudaPeekAtLastError() == cudaSuccess);
+        }
+        assert(pool_->GetUsedBytes() == 0);
+        assert(pool_->Free(pool_->Malloc(1), 0));
+    }
+
+    // What another stream freed is not to be had before a wait.
+    void TestOutOfMemoryIsTriedAgain() {
+        size_t size = DeviceFree() / 10 * 7;
+        cudaStream_t stream;
+
+        CheckStatus(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
+        intptr_t p = pool_->Malloc(size, stream);
+        for (int i = 0; i < 4; ++i) {
+            CheckStatus(cudaMemsetAsync(reinterpret_cast<void*>(p), i, size, stream));
+        }
+        pool_->Free(p, 0);
+        p = pool_->Malloc(size);
+        assert(cudaStreamQuery(stream) == cudaSuccess);
+        assert(pool_->Free(p, 0));
+        assert(cudaPeekAtLastError() == cudaSuccess);
+        CheckStatus(cudaStreamDestroy(stream));
+    }
+
+    void TestBytes() {
+        assert(pool_->GetTotalBytes() == 0);
+        assert(pool_->GetNumFreeBlocks() == 0);
+
+        intptr_t p = pool_->Malloc(1000);
+        intptr_t q = pool_->Malloc(24);
+        assert(pool_->GetUsedBytes() == 1024);
+        assert(pool_->GetTotalBytes() >= 1024);
+        assert(pool_->GetTotalBytes() == pool_->GetUsedBytes() + pool_->GetFreeBytes());
+        pool_->Free(p, 0);
+        assert(pool_->GetUsedBytes() == 24);
+        pool_->Free(q, 0);
+        assert(pool_->GetUsedBytes() == 0);
+        assert(pool_->GetFreeBytes() == pool_->GetTotalBytes());
+        assert(pool_->GetNumFreeBlocks() == 1);
+    }
+
+    // What was freed last has not been waited for.
+    void TestFreeAllBlocks() {
+        intptr_t kept = pool_->Malloc(1);
+        intptr_t p = pool_->Malloc(static_cast<size_t>(1) << 28);
+
+        CheckStatus(cudaMemsetAsync(reinterpret_cast<void*>(p), 1, static_cast<size_t>(1) << 28, 0));
+        pool_->Free(p, 0);
+        assert(pool_->GetTotalBytes() >= static_cast<size_t>(1) << 28);
+        pool_->FreeAllBlocks();
+        assert(pool_->GetTotalBytes() < static_cast<size_t>(1) << 28);
+        pool_->Free(kept, 0);
+        pool_->FreeAllBlocks();
+        assert(pool_->GetTotalBytes() == 0);
+    }
+
+    // The handle is gone by the time the chunk is freed.
+    void TestRetireStream() {
+        cudaStream_t stream;
+
+        CheckStatus(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
+        intptr_t p = pool_->Malloc(1 << 20, stream);
+        intptr_t q = pool_->Malloc(1 << 20);
+        CheckStatus(cudaMemsetAsync(reinterpret_cast<void*>(p), 1, 1 << 20, stream));
+        pool_->RetireStream(stream, 0);
+        CheckStatus(cudaStreamDestroy(stream));
+        assert(pool_->Free(p, 0));
+        assert(pool_->Free(q, 0));
+        assert(pool_->GetUsedBytes() == 0);
+    }
+
+    // A stream gets its own memory back at once, and that of another one only
+    // after a wait.
+    void TestOneStreamDoesNotTakeWhatAnotherFreed() {
+        cudaStream_t streams[2];
+        size_t size = static_cast<size_t>(1) << 28;
+
+        for (cudaStream_t& stream : streams) {
+            CheckStatus(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
+        }
+        for (int writes : {0, 32}) { // done by the time of the free, or not
+            intptr_t p = pool_->Malloc(size, streams[0]);
+            for (int i = 0; i < writes; ++i) {
+                CheckStatus(cudaMemsetAsync(reinterpret_cast<void*>(p), i, size, streams[0]));
+            }
+            pool_->Free(p, 0);
+            intptr_t other = pool_->Malloc(size, streams[1]);
+            intptr_t same = pool_->Malloc(size, streams[0]);
+            assert(other != p);
+            assert(same == p);
+            pool_->Free(same, 0);
+            CheckStatus(cudaDeviceSynchronize());
+            intptr_t waited = pool_->Malloc(size, streams[1]);
+            assert(waited == p);
+            pool_->Free(waited, 0);
+            pool_->Free(other, 0);
+            pool_->FreeAllBlocks();
+        }
+        for (cudaStream_t stream : streams) {
+            CheckStatus(cudaStreamDestroy(stream));
+        }
+    }
+
+    void TestFreeOnAnotherThread() {
+        std::vector<std::thread> threads;
+        std::atomic<int> refused{0};
+
+        for (int t = 0; t < 8; ++t) {
+            threads.emplace_back([this, &refused] {
+                std::vector<intptr_t> ptrs;
+                for (int round = 0; round < 200; ++round) {
+                    for (int k = 0; k < 8; ++k) ptrs.emplace_back(pool_->Malloc(kRoundSize));
+                    for (intptr_t p : ptrs) {
+                        if (!pool_->Free(p, 0)) ++refused;
+                    }
+                    ptrs.clear();
+                }
+            });
+        }
+        for (auto& thread : threads) thread.join();
+        assert(refused == 0);
+        assert(pool_->GetUsedBytes() == 0);
+    }
+
+    // Why this pool is used at all: memory of the other one would stay taken.
+    void TestOtherAllocationTakesWhatIsFree() {
+        size_t size = DeviceFree() / 10 * 7;
+        void* other = nullptr;
+
+        pool_->Free(pool_->Malloc(size), 0);
+        CheckStatus(cudaDeviceSynchronize());
+        assert(pool_->GetFreeBytes() >= size);
+        CheckStatus(cudaMalloc(&other, size));
+        CheckStatus(cudaFree(other));
+    }
+};
+#endif
+
 // The pool is reachable from several threads at once: cumo.c declares the
 // extension Ractor-safe, and a Ractor does not hold the GVL that serializes
 // ordinary Ruby threads.
@@ -984,6 +1190,9 @@ int main() {
     cumo::internal::TestChunk{}.Run();
     cumo::internal::TestSingleDeviceMemoryPool{}.Run();
     cumo::internal::TestMemoryPool{}.Run();
+#if CUDART_VERSION >= 11020
+    cumo::internal::TestDriverMemoryPool{}.Run();
+#endif
     cumo::internal::TestConcurrency{}.Run();
     cumo::internal::TestMemoryAllocation{}.Run();
     cumo::internal::TestMemoryDestructor{}.Run();

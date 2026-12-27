@@ -9503,6 +9503,7 @@ class NArrayTest < Test::Unit::TestCase
   end
 
   test "clip with numeric bounds allocates only its result" do
+    omit_unless_total_bytes_counts_arrays
     # Each numeric bound used to be cast to a 0-dimensional array, and reading
     # the flag that reported min > max synchronized with the device on top of
     # that. Measured in a child, or blocks another test left in the pool serve
@@ -12923,6 +12924,7 @@ class NArrayTest < Test::Unit::TestCase
     end
 
     test "copies the source only when it shares an element with the destination" do
+      omit_unless_total_bytes_counts_arrays
       # Measured in a child, or blocks another test left in the pool serve the
       # copy and total_bytes does not move.
       script = <<~'RUBY'

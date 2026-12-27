@@ -152,7 +152,12 @@ cusolver_context(void)
 {
     cusolver_context_t *c = (cusolver_context_t*)cumo_cuda_thread_local_get(&contexts);
     if (c->handle == 0) {
-        check_call(cusolverDnCreate(&c->handle));
+        cusolverStatus_t status = cusolverDnCreate(&c->handle);
+        if (status != CUSOLVER_STATUS_SUCCESS) {
+            cumo_cuda_memory_pool_make_room();
+            status = cusolverDnCreate(&c->handle);
+        }
+        check_call(status);
     }
     if (c->params == 0) {
         check_call(cusolverDnCreateParams(&c->params));

@@ -235,8 +235,7 @@ take_plan(cufft_plan_cache_t *cache, cufftType type, int rank, const long long *
     status = make_plan(api, &p);
     if (status == CUFFT_ALLOC_FAILED || status == CUFFT_INTERNAL_ERROR) {
         drop_plans(cache);
-        rb_funcall(rb_define_module("GC"), rb_intern("start"), 0);
-        rb_funcall(rb_path2class("Cumo::CUDA::MemoryPool"), rb_intern("free_all_blocks"), 0);
+        cumo_cuda_memory_pool_make_room();
         status = make_plan(api, &p);
     }
     if (status != CUFFT_SUCCESS) {

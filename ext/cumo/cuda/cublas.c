@@ -55,7 +55,12 @@ cumo_cuda_cublas_handle()
     if (*handle == 0) {
         // A discarded status leaves the handle NULL, and cuBLAS reports that as
         // CUBLAS_STATUS_NOT_INITIALIZED at the next call instead of the reason.
-        cumo_cuda_cublas_check_status(cublasCreate(handle));
+        cublasStatus_t status = cublasCreate(handle);
+        if (status != CUBLAS_STATUS_SUCCESS) {
+            cumo_cuda_memory_pool_make_room();
+            status = cublasCreate(handle);
+        }
+        cumo_cuda_cublas_check_status(status);
     }
     cumo_cuda_cublas_check_status(cublasSetStream(*handle, cumo_cuda_stream()));
     return *handle;

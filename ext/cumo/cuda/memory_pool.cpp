@@ -64,6 +64,27 @@ pool_malloc(size_t size, char **ptr, struct pool_error *err)
     }
 }
 
+// With the pool off. Which kind of memory it is has to be what the pool of the
+// device would hand out, since that is what the callers go by.
+static cudaError_t
+malloc_without_pool(size_t size, void **ptr)
+{
+    int device_id;
+    cudaError_t status = cudaGetDevice(&device_id);
+
+    if (status != cudaSuccess) {
+        return status;
+    }
+    try {
+        if (cumo::internal::UsesDriverPool(device_id)) {
+            return cudaMalloc(ptr, size);
+        }
+    } catch (const cumo::internal::CUDARuntimeError& e) {
+        return e.status();
+    }
+    return cudaMallocManaged(ptr, size, cudaMemAttachGlobal);
+}
+
 char*
 cumo_cuda_runtime_malloc(size_t size)
 {
@@ -73,7 +94,7 @@ cumo_cuda_runtime_malloc(size_t size)
 
     if (!memory_pool_enabled) {
         void *raw = 0;
-        cumo_cuda_runtime_check_status(cudaMallocManaged(&raw, size, cudaMemAttachGlobal));
+        cumo_cuda_runtime_check_status(malloc_without_pool(size, &raw));
         return reinterpret_cast<char*>(raw);
     }
 
@@ -116,7 +137,7 @@ runtime_free(char *ptr)
     } catch (...) {
         return cudaErrorUnknown;
     }
-    // No pool owns it, so it came straight from cudaMallocManaged.
+    // No pool owns it, so it came from malloc_without_pool.
     return cudaFree((void*)ptr);
 }
 
@@ -138,6 +159,31 @@ cumo_cuda_runtime_free_no_raise(char *ptr)
     }
     std::fprintf(stderr, "cumo: failed to free device memory: %s (error=%d)\n",
                  cudaGetErrorString(status), static_cast<int>(status));
+}
+
+// Of the arena of one stream, or of them all for NULL.
+static cudaError_t
+free_all_blocks(const cudaStream_t *stream_ptr)
+{
+    try {
+        if (stream_ptr == NULL) {
+            pool.FreeAllBlocks();
+        } else {
+            pool.FreeAllBlocks(*stream_ptr);
+        }
+    } catch (const cumo::internal::CUDARuntimeError& e) {
+        return e.status();
+    } catch (...) {
+        return cudaErrorUnknown;
+    }
+    return cudaSuccess;
+}
+
+void
+cumo_cuda_memory_pool_make_room(void)
+{
+    rb_funcall(rb_define_module("GC"), rb_intern("start"), 0);
+    cumo_cuda_runtime_check_status(free_all_blocks(NULL));
 }
 
 void
@@ -227,7 +273,8 @@ rb_memory_pool_enabled_p(VALUE self)
 /*
   Free all **non-split** free chunks of the current device, in all its arenas
   or in the arena of one stream. Without a stream, it visits what the pool kept
-  for the streams that have been destroyed as well.
+  for the streams that have been destroyed as well. Where CUDA keeps the pool,
+  it frees what no array uses, whichever stream is given.
 
   @overload free_all_blocks
   @overload free_all_blocks(stream)
@@ -239,20 +286,8 @@ rb_memory_pool_free_all_blocks(int argc, VALUE* argv, VALUE self)
 {
     // TODO(sonots): FIX if we create a Stream object
     cudaStream_t stream_ptr = (argc < 1) ? 0 : (cudaStream_t)NUM2SIZET(argv[0]);
-    cudaError_t status = cudaSuccess;
 
-    try {
-        if (argc < 1) {
-            pool.FreeAllBlocks();
-        } else {
-            pool.FreeAllBlocks(stream_ptr);
-        }
-    } catch (const cumo::internal::CUDARuntimeError& e) {
-        status = e.status();
-    } catch (...) {
-        status = cudaErrorUnknown;
-    }
-    cumo_cuda_runtime_check_status(status);
+    cumo_cuda_runtime_check_status(free_all_blocks(argc < 1 ? NULL : &stream_ptr));
     return Qnil;
 }
 
@@ -273,7 +308,8 @@ rb_memory_pool_free_retired_blocks(VALUE self)
 /*
   Count the total number of free blocks. It counts what the pool keeps for the
   streams that have been destroyed as well, which no stream can be handed
-  before a wait for the whole device has come back.
+  before a wait for the whole device has come back. Where CUDA keeps the pool,
+  it is 1 if there is any free memory and 0 if not.
 
   @return [Integer] The total number of free blocks.
  */
@@ -343,6 +379,11 @@ Init_cumo_cuda_memory_pool()
       The pool Cumo allocates device memory from. Memory that arrays let go of
       stays in the pool and is handed out again. It is enabled by default, and
       CUMO_MEMORY_POOL=OFF or disable turns it off.
+
+      Arrays are in managed memory, except on Windows and WSL2, where the CPU
+      cannot touch it while the GPU is running. There they are in memory of the
+      GPU alone, and CUDA keeps the pool: total_bytes moves in larger steps
+      than one array, and free_all_blocks is not for one stream.
     */
     VALUE mMemoryPool = rb_define_module_under(mCUDA, "MemoryPool");
     /*

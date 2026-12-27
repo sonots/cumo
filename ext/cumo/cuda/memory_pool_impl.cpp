@@ -1,6 +1,7 @@
 #include "memory_pool_impl.hpp"
 
 #include <cstdio>
+#include <cstring>
 
 #include <ruby.h>
 
@@ -14,6 +15,22 @@ void CheckStatus(cudaError_t status) {
         cudaGetLastError();
         throw CUDARuntimeError(status);
     }
+}
+
+bool UsesDriverPool(int device_id) {
+#if CUDART_VERSION >= 11020
+    int host_shares, has_pool;
+
+    CheckStatus(cudaDeviceGetAttribute(&host_shares, cudaDevAttrConcurrentManagedAccess, device_id));
+    if (host_shares) {
+        return false;
+    }
+    CheckStatus(cudaDeviceGetAttribute(&has_pool, cudaDevAttrMemoryPoolsSupported, device_id));
+    return has_pool != 0;
+#else
+    (void)device_id;
+    return false;
+#endif
 }
 
 Memory::Memory(size_t size) : size_(size) {
@@ -469,6 +486,159 @@ size_t SingleDeviceMemoryPool::GetFreeBytes() {
         }
     }
     return size;
+}
+
+#if CUDART_VERSION >= 11020
+// Makes a device the current one for as long as this lives. The null stream is
+// the one of the current device, and a free can come from anywhere.
+class OnDevice {
+private:
+    int from_;
+    int to_;
+
+public:
+    explicit OnDevice(int device_id) : to_(device_id) {
+        CheckStatus(cudaGetDevice(&from_));
+        if (from_ != to_) {
+            CheckStatus(cudaSetDevice(to_));
+        }
+    }
+
+    ~OnDevice() {
+        if (from_ != to_) {
+            cudaSetDevice(from_);
+        }
+    }
+};
+
+DriverMemoryPool::DriverMemoryPool(int device_id) : device_id_(device_id) {
+    cudaMemPoolProps props;
+    uint64_t keep = std::numeric_limits<uint64_t>::max();
+    int off = 0;
+
+    std::memset(&props, 0, sizeof(props));
+    props.allocType = cudaMemAllocationTypePinned;
+    props.handleTypes = cudaMemHandleTypeNone;
+    props.location.type = cudaMemLocationTypeDevice;
+    props.location.id = device_id_;
+    CheckStatus(cudaMemPoolCreate(&pool_, &props));
+    // Without this every wait for the device hands all of it back.
+    CheckStatus(cudaMemPoolSetAttribute(pool_, cudaMemPoolAttrReleaseThreshold, &keep));
+    // What is freed on one stream goes to another only after a wait for it. A
+    // free says that the stream of the chunk is done with it, and nothing about
+    // a write that a third stream still has queued.
+    CheckStatus(cudaMemPoolSetAttribute(pool_, cudaMemPoolReuseFollowEventDependencies, &off));
+    CheckStatus(cudaMemPoolSetAttribute(pool_, cudaMemPoolReuseAllowOpportunistic, &off));
+    CheckStatus(cudaMemPoolSetAttribute(pool_, cudaMemPoolReuseAllowInternalDependencies, &off));
+}
+
+DriverMemoryPool::~DriverMemoryPool() {
+    // The driver may be gone already, and then so is the memory.
+    cudaMemPoolDestroy(pool_);
+}
+
+intptr_t DriverMemoryPool::Malloc(size_t size, cudaStream_t stream_ptr) {
+    void* ptr = nullptr;
+    cudaError_t status;
+
+    if (size == 0) {
+        return 0;
+    }
+
+    status = cudaMallocFromPoolAsync(&ptr, size, pool_, stream_ptr);
+    if (status == cudaErrorMemoryAllocation) {
+        cudaGetLastError();
+        FreeAllBlocks();
+        status = cudaMallocFromPoolAsync(&ptr, size, pool_, stream_ptr);
+        if (status == cudaErrorMemoryAllocation) {
+            cudaGetLastError();
+            throw OutOfMemoryError(size, size + GetTotalBytes());
+        }
+    }
+    CheckStatus(status);
+
+    std::lock_guard<std::mutex> lock{mutex_};
+    in_use_[reinterpret_cast<intptr_t>(ptr)] = Block{size, stream_ptr, false};
+    used_bytes_ += size;
+    return reinterpret_cast<intptr_t>(ptr);
+}
+
+bool DriverMemoryPool::Free(intptr_t ptr, size_t) {
+    Block block;
+
+    {
+        std::lock_guard<std::mutex> lock{mutex_};
+        auto it = in_use_.find(ptr);
+        if (it == in_use_.end()) {
+            return false;
+        }
+        block = it->second;
+        // Ahead of the free, after which another thread can be handed the same
+        // address.
+        in_use_.erase(it);
+        used_bytes_ -= block.size;
+    }
+
+    OnDevice on(device_id_);
+    if (block.stream_destroyed) {
+        // Nothing can be queued behind the work of a stream that is gone, and
+        // CUDA crashes on its handle.
+        CheckStatus(cudaDeviceSynchronize());
+    }
+    CheckStatus(cudaFreeAsync(reinterpret_cast<void*>(ptr), block.stream_ptr));
+    return true;
+}
+
+void DriverMemoryPool::FreeAllBlocks() {
+    OnDevice on(device_id_);
+
+    CheckStatus(cudaDeviceSynchronize());
+    CheckStatus(cudaMemPoolTrimTo(pool_, 0));
+}
+
+void DriverMemoryPool::RetireStream(cudaStream_t stream_ptr, size_t) {
+    std::lock_guard<std::mutex> lock{mutex_};
+
+    if (stream_ptr == 0) return;
+
+    for (auto& entry : in_use_) {
+        if (entry.second.stream_ptr == stream_ptr) {
+            entry.second.stream_ptr = 0;
+            entry.second.stream_destroyed = true;
+        }
+    }
+}
+
+size_t DriverMemoryPool::GetUsedBytes() {
+    std::lock_guard<std::mutex> lock{mutex_};
+
+    return used_bytes_;
+}
+
+size_t DriverMemoryPool::GetTotalBytes() {
+    uint64_t reserved = 0;
+
+    CheckStatus(cudaMemPoolGetAttribute(pool_, cudaMemPoolAttrReservedMemCurrent, &reserved));
+    return static_cast<size_t>(reserved);
+}
+
+size_t DriverMemoryPool::GetFreeBytes() {
+    size_t used = GetUsedBytes();
+    size_t total = GetTotalBytes();
+
+    return total > used ? total - used : 0;
+}
+#endif
+
+std::unique_ptr<DevicePool> MemoryPool::MakePool(int device_id) {
+#if CUDART_VERSION >= 11020
+    if (UsesDriverPool(device_id)) {
+        return std::unique_ptr<DevicePool>(new DriverMemoryPool(device_id));
+    }
+#else
+    (void)device_id;
+#endif
+    return std::unique_ptr<DevicePool>(new SingleDeviceMemoryPool());
 }
 
 } // namespace internal

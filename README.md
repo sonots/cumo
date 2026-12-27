@@ -947,6 +947,7 @@ Cumo::CUDA::MemoryPool.disable
 cumo allocates with `cudaMallocManaged`, so a page can sit on the host, and `nvidia-smi` counts only what the card is holding at that moment.
 It reports less than cumo has taken, and the gap is not a fixed one.
 A library that allocates with `cudaMalloc` reports everything it took, so the two numbers do not belong side by side in a comparison.
+On Windows and WSL2 this does not apply, since the arrays there are in GPU memory that is not managed.
 
 From inside, the pool answers two different questions:
 

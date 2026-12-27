@@ -304,6 +304,7 @@ module Cumo::CUDA
 
     test "a reversed or stepped view is read where it is, and a transposed or index view is copied first" do
       omit("needs the memory pool to count with") unless MemoryPool.enabled?
+      omit_unless_total_bytes_counts_arrays
       empty_pool
       base = Cumo::SFloat.new(256, 256).seq
       out = Cumo::SFloat.new(256, 256)
@@ -326,6 +327,7 @@ module Cumo::CUDA
 
     test "a raw input is copied only when it shares memory with an output" do
       omit("needs the memory pool to count with") unless MemoryPool.enabled?
+      omit_unless_total_bytes_counts_arrays
       empty_pool
       twice = ElementwiseKernel.new("raw T x", "T y", "y = x[i] * 2", "twice_from_raw")
       a = Cumo::SFloat.new(2, 1 << 16).seq

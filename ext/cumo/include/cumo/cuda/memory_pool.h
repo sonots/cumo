@@ -24,6 +24,11 @@ cumo_cuda_runtime_free(char *ptr);
 void
 cumo_cuda_runtime_free_no_raise(char *ptr);
 
+// Runs GC.start and hands back what the pool keeps that no array uses, for a
+// library that could not get memory of its own. Ruby can run in here.
+void
+cumo_cuda_memory_pool_make_room(void);
+
 // Takes what the pool holds for a stream out of the arena of its handle, which
 // the destroy of a stream has to do before the driver can hand the address out
 // again. See SingleDeviceMemoryPool::RetireStream.
