@@ -167,6 +167,11 @@ cumo_cuda_runtime_memcpy_to_pinned(void *dst, const void *src, size_t bytes)
 // The same into pageable memory, through the staging buffer above.
 cudaError_t cumo_cuda_runtime_memcpy_to_host(void *dst, const void *src, size_t bytes);
 
+// The other way, from memory the caller may write or free as soon as this
+// returns. It comes after the work of every stream, and before any later work.
+// It raises what fails.
+void cumo_cuda_runtime_memcpy_from_host(void *dst, const void *src, size_t bytes);
+
 typedef struct {
     pthread_key_t key;
     size_t entry_size;

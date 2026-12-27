@@ -2317,13 +2317,9 @@ cumo_na_s_from_binary(int argc, VALUE *argv, VALUE type)
         rb_raise(rb_eArgError, "string is too long to store");
     }
 
-    // The pool hands back chunks a still-running kernel may be writing, and a
-    // host write into managed memory does not wait for the stream. to_binary
-    // synchronizes for the same reason on the way out.
     if (byte_size > 0) {
         CUMO_SHOW_SYNCHRONIZE_WARNING_ONCE("cumo_na_s_from_binary", "any");
-        cumo_cuda_runtime_device_synchronize();
-        memcpy(ptr, RSTRING_PTR(vstr), byte_size);
+        cumo_cuda_runtime_memcpy_from_host(ptr, RSTRING_PTR(vstr), byte_size);
     }
 
     return vna;
@@ -2427,9 +2423,7 @@ cumo_na_store_binary(int argc, VALUE *argv, VALUE self)
 
     if (byte_size > 0) {
         CUMO_SHOW_SYNCHRONIZE_WARNING_ONCE("cumo_na_store_binary", "any");
-        cumo_cuda_runtime_device_synchronize();
-        memcpy(ptr+cumo_na_get_offset(self), RSTRING_PTR(vstr)+offset, byte_size);
-        cumo_cuda_runtime_note_device_write();
+        cumo_cuda_runtime_memcpy_from_host(ptr+cumo_na_get_offset(self), RSTRING_PTR(vstr)+offset, byte_size);
     }
 
     return SIZET2NUM(byte_size);
