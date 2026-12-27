@@ -278,6 +278,23 @@ cumo_cuda_runtime_memcpy_to_host(void *dst, const void *src, size_t bytes)
     return status;
 }
 
+cudaError_t
+cumo_cuda_runtime_memcpy_from_host(void *dst, const void *src, size_t bytes)
+{
+    // The copy goes through the null stream, which a non-blocking stream
+    // neither waits for nor is waited for by.
+    bool streams = cumo_atomic_size_load(&cumo_cuda_streams_made) != 0;
+    cudaError_t status;
+
+    if (streams) { cumo_cuda_runtime_device_synchronize(); }
+    // Not cudaMemcpyAsync, which does not promise to have read pageable memory
+    // by the time it returns.
+    status = cudaMemcpy(dst, src, bytes, cudaMemcpyHostToDevice);
+    cumo_cuda_runtime_note_device_write();
+    if (status == cudaSuccess && streams) { status = cudaStreamSynchronize(0); }
+    return status;
+}
+
 // A pointer given twice would be freed twice, and the second free would reach
 // past the pool to a block it still owns, so each one goes back once.
 static void

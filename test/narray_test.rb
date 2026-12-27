@@ -4921,6 +4921,21 @@ class NArrayTest < Test::Unit::TestCase
       end
     end
 
+    test "a string can be written as soon as its bytes were taken" do
+      [8, 1 << 16, 1 << 25].each do |bytes|
+        source = "\x01".b * bytes
+        a = Cumo::UInt8.from_binary(source)
+        source.setbyte(bytes - 1, 9)
+        source.replace("\x02".b * bytes)
+        b = Cumo::UInt8.new(bytes)
+        b.store_binary(source)
+        source.setbyte(bytes - 1, 9)
+        source.clear
+        assert_equal(bytes, a.eq(1).count_true.to_i)
+        assert_equal(bytes, b.eq(2).count_true.to_i)
+      end
+    end
+
     # A frozen string is pointed at rather than copied, so nothing is written.
     test "store_binary of a frozen string" do
       a = Cumo::DFloat.new(n).seq(1)

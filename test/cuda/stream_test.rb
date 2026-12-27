@@ -189,6 +189,48 @@ module Cumo::CUDA
       end
     end
 
+    # The bytes go through the null stream, which a non-blocking one neither
+    # waits for nor is waited for by.
+    test "store_binary comes between what other streams do before and after it" do
+      n = 4096
+      x = Cumo::SFloat.new(n).fill(1)
+      bytes = [7.0].pack("f") * n
+      run = lambda do |before, current, after, spins|
+        y = Cumo::SFloat.zeros(n)
+        z = Cumo::SFloat.zeros(n)
+        Runtime.cudaDeviceSynchronize
+        before.use
+        SLOW_FILL.call(x, spins, y)
+        current.use
+        y.store_binary(bytes)
+        after.use
+        ADD_ONE.call(y, z)
+        Runtime.cudaDeviceSynchronize
+        [y.to_a.uniq, z.to_a.uniq]
+      end
+      streams = [Stream.null, Stream.new(non_blocking: true), Stream.new(non_blocking: true)]
+      # The first use of a kernel can make the device wait, so one round goes first.
+      run.call(*streams, 1)
+      streams.permutation do |order|
+        assert_equal([[7.0], [8.0]], run.call(*order, 20_000_000), order.map(&:ptr).join(" to "))
+      end
+    end
+
+    test "from_binary on a stream waits for what still writes the chunk it takes" do
+      n = 4096
+      x = Cumo::SFloat.new(n).fill(1)
+      bytes = [7.0].pack("f") * n
+      Stream.new(non_blocking: true).use
+      [1, 20_000_000].each do |spins|
+        y = Cumo::SFloat.zeros(n)
+        SLOW_FILL.call(x, spins, y)
+        y.free
+        a = Cumo::SFloat.from_binary(bytes)
+        Runtime.cudaDeviceSynchronize
+        assert_equal([7.0], a.to_a.uniq)
+      end
+    end
+
     # Counting waits for every stream there. The copy a transposed mask is read
     # from must not be taken before that.
     test "where, where2 and mask in compatible mode read what every stream writes" do
