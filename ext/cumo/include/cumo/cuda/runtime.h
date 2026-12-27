@@ -91,12 +91,9 @@ cumo_cuda_runtime_device_synchronize(void)
     cumo_cuda_memory_pool_device_waited(writes);
 }
 
-// Asking costs less than half of waiting, and there is nothing to wait for
-// whenever the block stayed off the device.
 // Under a stream of the caller's, what the host is about to read may have
 // been written on the null stream as well, and nothing records which, so
-// unless both are idle the whole device is waited for. The idle check is what
-// keeps an each, which asks per element, from waiting per element.
+// unless both are idle the whole device is waited for.
 static inline int
 cumo_cuda_runtime_streams_idle_on(cudaStream_t stream)
 {
@@ -109,14 +106,17 @@ cumo_cuda_runtime_streams_idle(void)
     return cumo_cuda_runtime_streams_idle_on(cumo_cuda_stream_no_raise(NULL));
 }
 
+// Whether a stream was ever made here, even one destroyed since.
+int cumo_cuda_stream_made_p(void);
+
+// For a host loop that is about to touch managed memory, which some devices
+// forbid while a kernel runs on any stream. Asking costs half of waiting, but
+// answers for one stream, and one destroyed with work left cannot be asked.
+// Answers whether it waited.
 static inline int
 cumo_cuda_runtime_sync_if_busy(void)
 {
-    cudaStream_t stream = cumo_cuda_stream_no_raise(NULL);
-    if (stream != 0) {
-        if (cumo_cuda_runtime_streams_idle_on(stream)) {
-            return 0;
-        }
+    if (cumo_cuda_stream_made_p()) {
         cumo_cuda_runtime_device_synchronize();
         return 1;
     }

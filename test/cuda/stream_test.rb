@@ -141,6 +141,47 @@ module Cumo::CUDA
       end
     end
 
+    # The host writes device memory in these, which some devices forbid while a
+    # kernel runs on any stream.
+    test "a host loop waits for what another stream has queued" do
+      loops = {
+        map: ->(a, &queue) { a.map { |x| queue ? queue.call && x : x } },
+        inplace_map: ->(a, &queue) { a.inplace.map { |x| queue ? queue.call && x : x } },
+        map_with_index: ->(a, &queue) { a.map_with_index { |x, _| queue ? queue.call && x : x } },
+      }
+      x = Cumo::SFloat.new(4096).fill(1)
+      y = Cumo::SFloat.zeros(4096)
+      SLOW_FILL.call(x, 1, y)
+      [Stream.null, Stream.new(non_blocking: true)].each do |current|
+        loops.each do |name, run|
+          [Cumo::Int32[1], Cumo::Int32[1, 2, 3][(0..-1) % 2], Cumo::Int32[1, 2, 3][[2, 0]]].each do |a|
+            want = a.to_a
+            other = Runtime.cudaStreamCreateWithFlags(Runtime::CUDA_STREAM_NON_BLOCKING)
+            event = Event.new(timing: false)
+            slow = lambda do
+              on_stream(other) { SLOW_FILL.call(x, 10_000_000, y) }
+              Runtime.cudaEventRecord(event.handle, other)
+              assert_equal(false, event.done?)
+              true
+            end
+            message = "#{name} of #{a.inspect} under #{current.null? ? 'the null stream' : 'a stream'}"
+            current.use
+            slow.call
+            got = run.call(a)
+            assert(event.done?, message)
+            assert_equal(want, got.to_a, message)
+            got = run.call(a, &slow)
+            assert(event.done?, "#{message}, queued by the block")
+            assert_equal(want, got.to_a, message)
+            slow.call
+            Runtime.cudaStreamDestroy(other)
+            run.call(a)
+            assert(event.done?, "#{message}, queued on a stream destroyed since")
+          end
+        end
+      end
+    end
+
     test "an event is recorded, waited for, timed, and orders one stream after another" do
       start = Event.new
       assert_same(start, start.record)

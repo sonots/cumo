@@ -533,6 +533,12 @@ rb_cudaStreamCreateWithFlags(VALUE self, VALUE flags)
     return SIZET2NUM((size_t)stream);
 }
 
+int
+cumo_cuda_stream_made_p(void)
+{
+    return cumo_atomic_size_load(&streams.serials) != 0;
+}
+
 /*
   Destroys a stream. A stream that is current in a live thread of the calling
   Ractor cannot be destroyed. A thread of another Ractor is out of reach,
