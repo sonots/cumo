@@ -205,6 +205,30 @@ module Cumo::CUDA
       assert(left_running)
     end
 
+    # An RObject array is host memory, so the kernels a block queued for each
+    # element can go on while the next one is read.
+    test "a host loop over RObject does not wait for the device" do
+      x = Cumo::SFloat.new(4096).fill(1)
+      y = Cumo::SFloat.zeros(4096)
+      a = Cumo::RObject[1, 2, 3]
+      SLOW_FILL.call(x, 1, y)
+      s = Stream.new(non_blocking: true)
+      [Stream.null, s].product(%i[each each_with_index map map_with_index]).each do |stream, name|
+        a.public_send(name) { |v, *| v }
+        left_running = 3.times.any? do
+          stream.synchronize
+          a.public_send(name) do |v, *|
+            stream.use
+            SLOW_FILL.call(x, 10_000_000, y)
+            Stream.null.use
+            v
+          end
+          !stream.done?
+        end
+        assert(left_running, "#{name}, null: #{stream.null?}")
+      end
+    end
+
     test "an event is recorded, waited for, timed, and orders one stream after another" do
       start = Event.new
       assert_same(start, start.record)

@@ -2218,8 +2218,8 @@ ndloop_stage_host_reads(cumo_na_md_loop_t *lp)
         if (!CumoIsNArray(v) || LARG(lp,j).ptr == NULL) continue;
 
         ndloop_host_index(lp, j, lp->ndim, nd);
-        // Its data is host memory already.
-        if (rb_obj_is_kind_of(v, cumo_cRObject)) { hs->direct++; continue; }
+        // Its data is host memory already, which no kernel touches.
+        if (rb_obj_is_kind_of(v, cumo_cRObject)) continue;
 
         ndloop_stage_extent(lp, j, 0, nd, LITER(lp,0,j).pos, &lo, &hi);
         ndloop_stage_bytes(lp, j, lo, hi, &hs->min[j], &hs->len[j]);
