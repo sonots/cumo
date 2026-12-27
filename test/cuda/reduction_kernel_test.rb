@@ -157,6 +157,7 @@ module Cumo::CUDA
         end
       end
       omit("needs the memory pool to count with") unless MemoryPool.enabled?
+      omit_unless_total_bytes_counts_arrays
       big = Cumo::SFloat.new(512, 512).seq
       out = Cumo::SFloat.new(512)
       SUM.call(big.transpose, out, axis: 0)

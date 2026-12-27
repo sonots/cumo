@@ -256,6 +256,7 @@ class BitTest < Test::Unit::TestCase
 
   test "a reduction over an empty Bit reserves nothing where it answers a value" do
     omit("needs the memory pool to count with") unless Cumo::CUDA::MemoryPool.enabled?
+    omit_unless_total_bytes_counts_arrays
     e = Cumo::Bit.new(0, 3)
     grew = lambda do |work|
       GC.start

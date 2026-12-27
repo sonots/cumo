@@ -94,7 +94,13 @@ cumo_cuda_runtime_malloc(size_t size)
 
     if (!memory_pool_enabled) {
         void *raw = 0;
-        cumo_cuda_runtime_check_status(malloc_without_pool(size, &raw));
+        cudaError_t status = malloc_without_pool(size, &raw);
+        if (status == cudaErrorMemoryAllocation) {
+            cudaGetLastError();
+            cumo_cuda_memory_pool_make_room();
+            status = malloc_without_pool(size, &raw);
+        }
+        cumo_cuda_runtime_check_status(status);
         return reinterpret_cast<char*>(raw);
     }
 
@@ -128,8 +134,10 @@ runtime_free(char *ptr)
     // from what it was at allocation time. Handing a pooled chunk to cudaFree
     // releases memory the pool still hands out, and fails outright for a chunk
     // which is not at the head of its buffer.
+    size_t writes = cumo_atomic_size_load(&cumo_cuda_streams_made) ? cumo_cuda_launch_epoch_now() : 0;
+
     try {
-        if (pool.Free(reinterpret_cast<intptr_t>(ptr), cumo_cuda_launch_epoch_now())) {
+        if (pool.Free(reinterpret_cast<intptr_t>(ptr), writes)) {
             return cudaSuccess;
         }
     } catch (const cumo::internal::CUDARuntimeError& e) {
@@ -208,8 +216,10 @@ void
 cumo_cuda_memory_pool_device_waited(size_t writes)
 {
     // Nothing is retired in the usual run, and this is called from every
-    // whole-device wait, among them the host read of a busy stream.
-    if (!pool_has_retired.load(std::memory_order_relaxed)) {
+    // whole-device wait, among them the host read of a busy stream. The pool
+    // CUDA keeps, which is where cumo_cuda_streams_bar_host is set, waits for
+    // one with every chunk.
+    if (!pool_has_retired.load(std::memory_order_relaxed) && !cumo_atomic_size_load(&cumo_cuda_streams_bar_host)) {
         return;
     }
     // Reached from a path that reports by a status and from one that may be
@@ -305,6 +315,24 @@ rb_memory_pool_free_retired_blocks(VALUE self)
     return Qnil;
 }
 
+// What a count of the pool answers. CUDA is asked for some, which can fail, and
+// nothing may be thrown into Ruby.
+static VALUE
+pool_count(size_t (cumo::internal::MemoryPool::*count)())
+{
+    cudaError_t status;
+
+    try {
+        return SIZET2NUM((pool.*count)());
+    } catch (const cumo::internal::CUDARuntimeError& e) {
+        status = e.status();
+    } catch (...) {
+        status = cudaErrorUnknown;
+    }
+    cumo_cuda_runtime_check_status(status);
+    return Qnil; // should not reach here
+}
+
 /*
   Count the total number of free blocks. It counts what the pool keeps for the
   streams that have been destroyed as well, which no stream can be handed
@@ -316,7 +344,7 @@ rb_memory_pool_free_retired_blocks(VALUE self)
 static VALUE
 rb_memory_pool_n_free_blocks(VALUE self)
 {
-    return SIZET2NUM(pool.GetNumFreeBlocks());
+    return pool_count(&cumo::internal::MemoryPool::GetNumFreeBlocks);
 }
 
 /*
@@ -333,7 +361,7 @@ rb_memory_pool_n_free_blocks(VALUE self)
 static VALUE
 rb_memory_pool_used_bytes(VALUE self)
 {
-    return SIZET2NUM(pool.GetUsedBytes());
+    return pool_count(&cumo::internal::MemoryPool::GetUsedBytes);
 }
 
 /*
@@ -346,7 +374,7 @@ rb_memory_pool_used_bytes(VALUE self)
 static VALUE
 rb_memory_pool_free_bytes(VALUE self)
 {
-    return SIZET2NUM(pool.GetFreeBytes());
+    return pool_count(&cumo::internal::MemoryPool::GetFreeBytes);
 }
 
 /*
@@ -365,7 +393,7 @@ rb_memory_pool_free_bytes(VALUE self)
 static VALUE
 rb_memory_pool_total_bytes(VALUE self)
 {
-    return SIZET2NUM(pool.GetTotalBytes());
+    return pool_count(&cumo::internal::MemoryPool::GetTotalBytes);
 }
 
 void

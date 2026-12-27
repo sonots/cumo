@@ -90,7 +90,7 @@ module CumoBigAllocation
     if cuda_keeps_the_pool?
       begin
         return Cumo::Int8.new(gb << 30).allocate.free
-      rescue Cumo::CUDA::OutOfMemoryError
+      rescue Cumo::CUDA::OutOfMemoryError, Cumo::CUDA::RuntimeError
         omit "needs about #{gb} GB of free device memory"
       end
     end

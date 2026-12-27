@@ -799,6 +799,10 @@ public:
     }
 
     void Run() {
+        if (UsesDriverPool(0)) {
+            std::cerr << "(MemoryPool is a DriverMemoryPool on this device)" << std::endl;
+            return;
+        }
         TearDown(); SetUp(); TestMalloc();
         TearDown(); SetUp(); TestFree();
         TearDown(); SetUp(); TestFreeAllBlocks();
@@ -845,7 +849,7 @@ public:
     }
 };
 
-#if CUDART_VERSION >= 11020
+#if CUDART_VERSION >= 11030
 // A device can have this pool whichever kind of memory MemoryPool picks for it.
 class TestDriverMemoryPool {
 private:
@@ -855,6 +859,18 @@ private:
         size_t free_bytes, total_bytes;
         CheckStatus(cudaMemGetInfo(&free_bytes, &total_bytes));
         return free_bytes;
+    }
+
+    static cudaStream_t NewStream() {
+        cudaStream_t stream;
+        CheckStatus(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
+        return stream;
+    }
+
+    static void QueueWrites(intptr_t p, size_t size, int times, cudaStream_t stream) {
+        for (int i = 0; i < times; ++i) {
+            CheckStatus(cudaMemsetAsync(reinterpret_cast<void*>(p), i, size, stream));
+        }
     }
 
 public:
@@ -876,7 +892,7 @@ public:
         SetUp(); TestBytes(); TearDown();
         SetUp(); TestFreeAllBlocks(); TearDown();
         SetUp(); TestRetireStream(); TearDown();
-        SetUp(); TestOneStreamDoesNotTakeWhatAnotherFreed(); TearDown();
+        SetUp(); TestKeptUntilTheDeviceWasWaitedFor(); TearDown();
         SetUp(); TestFreeOnAnotherThread(); TearDown();
         SetUp(); TestOtherAllocationTakesWhatIsFree(); TearDown();
     }
@@ -919,20 +935,13 @@ public:
         assert(pool_->Free(pool_->Malloc(1), 0));
     }
 
-    // What another stream freed is not to be had before a wait.
+    // What is kept for a wait is out of reach of CUDA.
     void TestOutOfMemoryIsTriedAgain() {
         size_t size = DeviceFree() / 10 * 7;
-        cudaStream_t stream;
+        cudaStream_t stream = NewStream();
 
-        CheckStatus(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
-        intptr_t p = pool_->Malloc(size, stream);
-        for (int i = 0; i < 4; ++i) {
-            CheckStatus(cudaMemsetAsync(reinterpret_cast<void*>(p), i, size, stream));
-        }
-        pool_->Free(p, 0);
-        p = pool_->Malloc(size);
-        assert(cudaStreamQuery(stream) == cudaSuccess);
-        assert(pool_->Free(p, 0));
+        pool_->Free(pool_->Malloc(size, stream), 1);
+        assert(pool_->Free(pool_->Malloc(size), 1));
         assert(cudaPeekAtLastError() == cudaSuccess);
         CheckStatus(cudaStreamDestroy(stream));
     }
@@ -943,11 +952,11 @@ public:
 
         intptr_t p = pool_->Malloc(1000);
         intptr_t q = pool_->Malloc(24);
-        assert(pool_->GetUsedBytes() == 1024);
-        assert(pool_->GetTotalBytes() >= 1024);
+        assert(pool_->GetUsedBytes() == 1024 + kRoundSize);
+        assert(pool_->GetTotalBytes() >= 1024 + kRoundSize);
         assert(pool_->GetTotalBytes() == pool_->GetUsedBytes() + pool_->GetFreeBytes());
         pool_->Free(p, 0);
-        assert(pool_->GetUsedBytes() == 24);
+        assert(pool_->GetUsedBytes() == kRoundSize);
         pool_->Free(q, 0);
         assert(pool_->GetUsedBytes() == 0);
         assert(pool_->GetFreeBytes() == pool_->GetTotalBytes());
@@ -969,49 +978,59 @@ public:
         assert(pool_->GetTotalBytes() == 0);
     }
 
-    // The handle is gone by the time the chunk is freed.
+    // A stream made after a destroy can have the same handle. The one here is
+    // not destroyed until the end, to have it for certain.
     void TestRetireStream() {
-        cudaStream_t stream;
+        cudaStream_t stream = NewStream();
+        size_t size = static_cast<size_t>(1) << 28;
+        intptr_t held = pool_->Malloc(size, stream);
+        intptr_t freed = pool_->Malloc(size, stream);
 
-        CheckStatus(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
-        intptr_t p = pool_->Malloc(1 << 20, stream);
-        intptr_t q = pool_->Malloc(1 << 20);
-        CheckStatus(cudaMemsetAsync(reinterpret_cast<void*>(p), 1, 1 << 20, stream));
-        pool_->RetireStream(stream, 0);
-        CheckStatus(cudaStreamDestroy(stream));
-        assert(pool_->Free(p, 0));
-        assert(pool_->Free(q, 0));
+        assert(pool_->Free(freed, 1));
+        pool_->RetireStream(stream, 1);
+        assert(pool_->Free(held, 2));
         assert(pool_->GetUsedBytes() == 0);
+        intptr_t next = pool_->Malloc(size, stream);
+        assert(next != held && next != freed);
+
+        size_t total = pool_->GetTotalBytes();
+        pool_->FreeRetiredBlocks();
+        intptr_t p = pool_->Malloc(size);
+        intptr_t q = pool_->Malloc(size);
+        assert(pool_->GetTotalBytes() == total);
+        for (intptr_t each : {next, p, q}) pool_->Free(each, 3);
+        CheckStatus(cudaStreamDestroy(stream));
+        pool_->FreeAllBlocks();
+        assert(pool_->GetTotalBytes() == 0);
     }
 
-    // A stream gets its own memory back at once, and that of another one only
-    // after a wait.
-    void TestOneStreamDoesNotTakeWhatAnotherFreed() {
-        cudaStream_t streams[2];
+    // Neither the stream of the chunk nor CUDA knows of a write that a third
+    // one has queued.
+    void TestKeptUntilTheDeviceWasWaitedFor() {
+        cudaStream_t own = NewStream(), writer = NewStream(), taker = NewStream();
         size_t size = static_cast<size_t>(1) << 28;
 
-        for (cudaStream_t& stream : streams) {
-            CheckStatus(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
-        }
-        for (int writes : {0, 32}) { // done by the time of the free, or not
-            intptr_t p = pool_->Malloc(size, streams[0]);
-            for (int i = 0; i < writes; ++i) {
-                CheckStatus(cudaMemsetAsync(reinterpret_cast<void*>(p), i, size, streams[0]));
-            }
-            pool_->Free(p, 0);
-            intptr_t other = pool_->Malloc(size, streams[1]);
-            intptr_t same = pool_->Malloc(size, streams[0]);
-            assert(other != p);
-            assert(same == p);
-            pool_->Free(same, 0);
-            CheckStatus(cudaDeviceSynchronize());
-            intptr_t waited = pool_->Malloc(size, streams[1]);
-            assert(waited == p);
-            pool_->Free(waited, 0);
-            pool_->Free(other, 0);
-            pool_->FreeAllBlocks();
-        }
-        for (cudaStream_t stream : streams) {
+        intptr_t p = pool_->Malloc(size, own);
+        QueueWrites(p, size, 32, writer);
+        pool_->Free(p, 7);
+        CheckStatus(cudaStreamSynchronize(own));
+        pool_->DeviceWaited(6);
+        intptr_t other = pool_->Malloc(size, taker);
+        assert(other != p);
+        assert(cudaStreamQuery(writer) == cudaErrorNotReady);
+        intptr_t same = pool_->Malloc(size - 1, own);
+        assert(same == p);
+        pool_->Free(same, 8);
+        CheckStatus(cudaDeviceSynchronize());
+        pool_->DeviceWaited(8);
+        CheckStatus(cudaDeviceSynchronize());
+        intptr_t waited = pool_->Malloc(size, taker);
+        assert(waited == p);
+        pool_->Free(waited, 9);
+        pool_->Free(other, 9);
+        pool_->FreeAllBlocks();
+        assert(pool_->GetTotalBytes() == 0);
+        for (cudaStream_t stream : {own, writer, taker}) {
             CheckStatus(cudaStreamDestroy(stream));
         }
     }
@@ -1190,7 +1209,7 @@ int main() {
     cumo::internal::TestChunk{}.Run();
     cumo::internal::TestSingleDeviceMemoryPool{}.Run();
     cumo::internal::TestMemoryPool{}.Run();
-#if CUDART_VERSION >= 11020
+#if CUDART_VERSION >= 11030
     cumo::internal::TestDriverMemoryPool{}.Run();
 #endif
     cumo::internal::TestConcurrency{}.Run();

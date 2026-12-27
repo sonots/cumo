@@ -4,11 +4,13 @@
 #include <algorithm>
 #include <cassert>
 #include <limits>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include <cuda_runtime.h>
@@ -182,8 +184,9 @@ public:
     //
     // There is no stream parameter: the pool records the stream it was
     // allocated on, until that stream is destroyed. writes is the count of
-    // writes queued so far, which is not defaulted: the value that would read
-    // as safe is the one that is never right.
+    // writes queued so far, or 0 while no stream has ever been made and the
+    // null stream is the only one that can be writing. It is not defaulted: the
+    // value that would read as safe is the one that is never right.
     virtual bool Free(intptr_t ptr, size_t writes) = 0;
 
     virtual void FreeAllBlocks() = 0;
@@ -392,26 +395,45 @@ public:
     std::shared_ptr<Chunk> TakeRetired(size_t size, cudaStream_t stream_ptr);
 };
 
-#if CUDART_VERSION >= 11020
+#if CUDART_VERSION >= 11030
 // The pool CUDA keeps, behind the same calls. It holds memory the host cannot
 // touch, which never leaves the device to make room for something else, so what
 // the pool above keeps for later would be out of reach of everything else in
 // the process. CUDA hands the unused part of its own pool to whatever asks for
 // memory, be it another allocation, a library or a module.
+//
+// CUDA orders whoever gets a chunk next after the free, and not after a write
+// that a third stream still has queued. So once a program has made a stream, a
+// freed chunk is kept here until a wait for the whole device has come back.
+// Until then only the stream it was allocated on can have it again, as in the
+// arenas of the pool above.
 class DriverMemoryPool : public DevicePool {
 private:
     struct Block {
         size_t size;
-        // Where the free is queued, after the work that was queued on it.
         cudaStream_t stream_ptr;
         bool stream_destroyed;
+    };
+
+    struct Kept {
+        intptr_t ptr;
+        size_t writes; // as given to Free
     };
 
     int device_id_;
     cudaMemPool_t pool_ = nullptr;
     std::unordered_map<intptr_t, Block> in_use_;
     size_t used_bytes_ = 0;
+    std::multimap<std::pair<cudaStream_t, size_t>, Kept> kept_; // by stream and size
+    std::vector<Kept> retired_; // kept, of streams that were destroyed
     std::mutex mutex_;
+
+    // Hands over what is kept and was freed when no more than `writes` writes
+    // had been queued.
+    std::vector<intptr_t> TakeKept(size_t writes);
+
+    // For chunks nothing can be writing.
+    void GiveBack(const std::vector<intptr_t>& ptrs);
 
 public:
     explicit DriverMemoryPool(int device_id);
@@ -425,20 +447,16 @@ public:
 
     bool Free(intptr_t ptr, size_t writes) override;
 
-    // Waits for the device, since CUDA lets go only of memory whose free it
-    // has seen the end of.
     void FreeAllBlocks() override;
 
     // CUDA keeps no memory apart for a stream, so this is all of it.
     void FreeAllBlocks(cudaStream_t) override { FreeAllBlocks(); }
 
-    // Only what is still in use has to be told: CUDA knows what was freed, and
-    // when another stream may have it.
     void RetireStream(cudaStream_t stream_ptr, size_t writes) override;
 
-    void DeviceWaited(size_t) override {}
+    void DeviceWaited(size_t writes) override;
 
-    void FreeRetiredBlocks() override {}
+    void FreeRetiredBlocks() override;
 
     // CUDA does not say how many there are, so this only tells some from none.
     size_t GetNumFreeBlocks() override { return GetFreeBytes() > 0 ? 1 : 0; }

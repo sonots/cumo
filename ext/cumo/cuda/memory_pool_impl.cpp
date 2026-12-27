@@ -18,7 +18,7 @@ void CheckStatus(cudaError_t status) {
 }
 
 bool UsesDriverPool(int device_id) {
-#if CUDART_VERSION >= 11020
+#if CUDART_VERSION >= 11030
     int host_shares, has_pool;
 
     CheckStatus(cudaDeviceGetAttribute(&host_shares, cudaDevAttrConcurrentManagedAccess, device_id));
@@ -488,7 +488,7 @@ size_t SingleDeviceMemoryPool::GetFreeBytes() {
     return size;
 }
 
-#if CUDART_VERSION >= 11020
+#if CUDART_VERSION >= 11030
 // Makes a device the current one for as long as this lives. The null stream is
 // the one of the current device, and a free can come from anywhere.
 class OnDevice {
@@ -514,7 +514,6 @@ public:
 DriverMemoryPool::DriverMemoryPool(int device_id) : device_id_(device_id) {
     cudaMemPoolProps props;
     uint64_t keep = std::numeric_limits<uint64_t>::max();
-    int off = 0;
 
     std::memset(&props, 0, sizeof(props));
     props.allocType = cudaMemAllocationTypePinned;
@@ -524,12 +523,6 @@ DriverMemoryPool::DriverMemoryPool(int device_id) : device_id_(device_id) {
     CheckStatus(cudaMemPoolCreate(&pool_, &props));
     // Without this every wait for the device hands all of it back.
     CheckStatus(cudaMemPoolSetAttribute(pool_, cudaMemPoolAttrReleaseThreshold, &keep));
-    // What is freed on one stream goes to another only after a wait for it. A
-    // free says that the stream of the chunk is done with it, and nothing about
-    // a write that a third stream still has queued.
-    CheckStatus(cudaMemPoolSetAttribute(pool_, cudaMemPoolReuseFollowEventDependencies, &off));
-    CheckStatus(cudaMemPoolSetAttribute(pool_, cudaMemPoolReuseAllowOpportunistic, &off));
-    CheckStatus(cudaMemPoolSetAttribute(pool_, cudaMemPoolReuseAllowInternalDependencies, &off));
 }
 
 DriverMemoryPool::~DriverMemoryPool() {
@@ -543,6 +536,22 @@ intptr_t DriverMemoryPool::Malloc(size_t size, cudaStream_t stream_ptr) {
 
     if (size == 0) {
         return 0;
+    }
+    if (size > kMaxAllocationSize) {
+        throw OutOfMemoryError(size, size + GetTotalBytes());
+    }
+    size = (size + kRoundSize - 1) / kRoundSize * kRoundSize;
+
+    {
+        std::lock_guard<std::mutex> lock{mutex_};
+        auto it = kept_.find({stream_ptr, size});
+        if (it != kept_.end()) {
+            intptr_t kept = it->second.ptr;
+            in_use_[kept] = Block{size, stream_ptr, false};
+            used_bytes_ += size;
+            kept_.erase(it);
+            return kept;
+        }
     }
 
     status = cudaMallocFromPoolAsync(&ptr, size, pool_, stream_ptr);
@@ -563,36 +572,80 @@ intptr_t DriverMemoryPool::Malloc(size_t size, cudaStream_t stream_ptr) {
     return reinterpret_cast<intptr_t>(ptr);
 }
 
-bool DriverMemoryPool::Free(intptr_t ptr, size_t) {
-    Block block;
-
+bool DriverMemoryPool::Free(intptr_t ptr, size_t writes) {
     {
         std::lock_guard<std::mutex> lock{mutex_};
         auto it = in_use_.find(ptr);
         if (it == in_use_.end()) {
             return false;
         }
-        block = it->second;
-        // Ahead of the free, after which another thread can be handed the same
-        // address.
-        in_use_.erase(it);
+        const Block& block = it->second;
+        if (writes != 0) {
+            if (block.stream_destroyed) {
+                retired_.push_back(Kept{ptr, writes});
+            } else {
+                kept_.emplace(std::make_pair(block.stream_ptr, block.size), Kept{ptr, writes});
+            }
+        }
+        // Ahead of giving it back, after which another thread can be handed
+        // the same address.
         used_bytes_ -= block.size;
+        in_use_.erase(it);
     }
-
-    OnDevice on(device_id_);
-    if (block.stream_destroyed) {
-        // Nothing can be queued behind the work of a stream that is gone, and
-        // CUDA crashes on its handle.
-        CheckStatus(cudaDeviceSynchronize());
+    if (writes == 0) {
+        GiveBack({ptr});
     }
-    CheckStatus(cudaFreeAsync(reinterpret_cast<void*>(ptr), block.stream_ptr));
     return true;
+}
+
+std::vector<intptr_t> DriverMemoryPool::TakeKept(size_t writes) {
+    std::lock_guard<std::mutex> lock{mutex_};
+    std::vector<intptr_t> ptrs;
+
+    ptrs.reserve(kept_.size() + retired_.size());
+    for (auto it = kept_.begin(); it != kept_.end();) {
+        if (it->second.writes <= writes) {
+            ptrs.push_back(it->second.ptr);
+            it = kept_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    auto rest = std::partition(retired_.begin(), retired_.end(),
+                               [writes](const Kept& kept) { return kept.writes > writes; });
+    for (auto it = rest; it != retired_.end(); ++it) {
+        ptrs.push_back(it->ptr);
+    }
+    retired_.erase(rest, retired_.end());
+    return ptrs;
+}
+
+void DriverMemoryPool::GiveBack(const std::vector<intptr_t>& ptrs) {
+    OnDevice on(device_id_);
+    cudaError_t failed = cudaSuccess;
+
+    // On the null stream, which is there whatever became of the one a chunk was
+    // allocated on. CUDA crashes on the handle of a stream that was destroyed.
+    for (intptr_t ptr : ptrs) {
+        cudaError_t status = cudaFreeAsync(reinterpret_cast<void*>(ptr), 0);
+        if (failed == cudaSuccess) {
+            failed = status;
+        }
+    }
+    CheckStatus(failed);
 }
 
 void DriverMemoryPool::FreeAllBlocks() {
     OnDevice on(device_id_);
+    // Taken ahead of the wait, which then answers for every write to them.
+    std::vector<intptr_t> ptrs = TakeKept(std::numeric_limits<size_t>::max());
 
     CheckStatus(cudaDeviceSynchronize());
+    if (!ptrs.empty()) {
+        GiveBack(ptrs);
+        // CUDA lets go only of what it has seen the end of the free of.
+        CheckStatus(cudaDeviceSynchronize());
+    }
     CheckStatus(cudaMemPoolTrimTo(pool_, 0));
 }
 
@@ -603,10 +656,34 @@ void DriverMemoryPool::RetireStream(cudaStream_t stream_ptr, size_t) {
 
     for (auto& entry : in_use_) {
         if (entry.second.stream_ptr == stream_ptr) {
-            entry.second.stream_ptr = 0;
             entry.second.stream_destroyed = true;
         }
     }
+    auto it = kept_.lower_bound({stream_ptr, 0});
+    while (it != kept_.end() && it->first.first == stream_ptr) {
+        retired_.push_back(it->second);
+        it = kept_.erase(it);
+    }
+}
+
+void DriverMemoryPool::DeviceWaited(size_t writes) {
+    std::vector<intptr_t> ptrs = TakeKept(writes);
+
+    if (!ptrs.empty()) {
+        GiveBack(ptrs);
+    }
+}
+
+void DriverMemoryPool::FreeRetiredBlocks() {
+    {
+        std::lock_guard<std::mutex> lock{mutex_};
+        if (retired_.empty()) return;
+    }
+    OnDevice on(device_id_);
+    std::vector<intptr_t> ptrs = TakeKept(std::numeric_limits<size_t>::max());
+
+    CheckStatus(cudaDeviceSynchronize());
+    GiveBack(ptrs);
 }
 
 size_t DriverMemoryPool::GetUsedBytes() {
@@ -631,7 +708,7 @@ size_t DriverMemoryPool::GetFreeBytes() {
 #endif
 
 std::unique_ptr<DevicePool> MemoryPool::MakePool(int device_id) {
-#if CUDART_VERSION >= 11020
+#if CUDART_VERSION >= 11030
     if (UsesDriverPool(device_id)) {
         return std::unique_ptr<DevicePool>(new DriverMemoryPool(device_id));
     }

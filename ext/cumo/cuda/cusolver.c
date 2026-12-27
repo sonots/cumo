@@ -143,6 +143,17 @@ cusolver_scratch_release(void *entry)
 
 static cumo_cuda_thread_local_t contexts;
 
+// cusolverDnCreate leaves a handle behind when it fails, which the next call
+// would take for a good one.
+static cusolverStatus_t
+create_handle(cusolverDnHandle_t *handle)
+{
+    cusolverStatus_t status = cusolverDnCreate(handle);
+
+    if (status != CUSOLVER_STATUS_SUCCESS) { *handle = 0; }
+    return status;
+}
+
 // The handle, the params and the scratch of this thread, with the handle
 // pointing at the current stream. Taking the scratch can allocate, and the
 // memory pool runs GC.start when it is out of room, so Ruby can run in here:
@@ -151,13 +162,10 @@ static cusolver_context_t
 cusolver_context(void)
 {
     cusolver_context_t *c = (cusolver_context_t*)cumo_cuda_thread_local_get(&contexts);
-    if (c->handle == 0) {
-        cusolverStatus_t status = cusolverDnCreate(&c->handle);
-        if (status != CUSOLVER_STATUS_SUCCESS) {
-            cumo_cuda_memory_pool_make_room();
-            status = cusolverDnCreate(&c->handle);
-        }
-        check_call(status);
+    if (c->handle == 0 && create_handle(&c->handle) != CUSOLVER_STATUS_SUCCESS) {
+        // This runs Ruby, which can take the handle of this thread too.
+        cumo_cuda_memory_pool_make_room();
+        if (c->handle == 0) { check_call(create_handle(&c->handle)); }
     }
     if (c->params == 0) {
         check_call(cusolverDnCreateParams(&c->params));

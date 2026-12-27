@@ -709,20 +709,30 @@ module Cumo::CUDA
     test "memory let go while one stream still has a write to it queued does not go to another" do
       n = 1 << 18
       write_later(Cumo::SFloat.new(n).allocate, 1.0) # compiles the kernel
-      mine, writer, taker = Array.new(3) { Stream.new(non_blocking: true) }
-      [[Stream.null, writer], [mine, Stream.null], [mine, writer]].each do |from, by|
+      streams = []
+      made = -> { Stream.new(non_blocking: true).tap { |s| streams << s } }
+      null = -> { Stream.null }
+      then_do = {
+        nothing: ->(_) {},
+        wait_for_its_own: :synchronize.to_proc,
+        destroy_its_own: ->(s) { Runtime.cudaStreamDestroy(streams.delete(s).handle) unless s.null? }
+      }
+      [[null, made], [made, null], [made, made]].product(then_do.to_a).each do |(from, by), (name, call)|
         Runtime.cudaDeviceSynchronize
+        MemoryPool.free_all_blocks
+        own = from.call
         a = Cumo::SFloat.new(n)
-        on_stream(from.handle) { a.allocate }
-        on_stream(by.handle) { write_later(a, 7.0) }
+        on_stream(own.handle) { a.allocate }
+        on_stream(by.call.handle) { write_later(a, 7.0) }
         a.free
+        call.call(own)
         b = Cumo::SFloat.new(n)
-        on_stream(taker.handle) { b.fill(1) }
+        on_stream(made.call.handle) { b.fill(1) }
         Runtime.cudaDeviceSynchronize
-        assert_equal(0, b.ne(1).count_true.to_i)
+        assert_equal(0, b.ne(1).count_true.to_i, name.to_s)
       end
     ensure
-      [mine, writer, taker].compact.each(&:destroy)
+      streams.each(&:destroy)
     end
 
     test "a loop of streams that are used and destroyed does not grow the pool" do
