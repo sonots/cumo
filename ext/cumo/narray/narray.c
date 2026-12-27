@@ -2216,6 +2216,20 @@ cumo_na_byte_size(VALUE self)
     return SIZET2NUM(ceil(NUM2DBL(velmsz) * na->size));
 }
 
+// For a loop on the host that reads all of a: a view of few elements over an
+// array too large to copy over at once is gathered on the device first.
+VALUE
+cumo_na_gather_sparse_view(VALUE a)
+{
+    cumo_narray_t *na;
+
+    CumoGetNArray(a, na);
+    if (na->type != CUMO_NARRAY_VIEW_T) return a;
+    if (NUM2SIZET(cumo_na_byte_size(CUMO_NA_VIEW_DATA(na))) <= CUMO_CUDA_STAGE_CACHE_MAX) return a;
+    if (NUM2SIZET(cumo_na_byte_size(a)) > CUMO_CUDA_STAGE_CACHE_MAX) return a;
+    return cumo_na_as_contiguous_array(a);
+}
+
 /*
   Returns byte size of one element of NArray.
   @return [Numeric] byte size.

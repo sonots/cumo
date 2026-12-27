@@ -64,12 +64,16 @@ typedef struct {
 // nothing.
 #define CUMO_NDF_AXES_NAMED          (1<<12)
 // Cumo custom. The user function reads its inputs on the host, so ndloop
-// stages them into pinned memory first and points the iterators there.
+// copies them to host memory first and points the iterators there.
 #define CUMO_NDF_HOST_READ           (1<<13)
 // Cumo custom. The user function writes its result on the host and may call
 // Ruby, which can launch a kernel while it does. The result is gathered in host
 // memory and copied once the loop is over. It is one array, and not a view.
 #define CUMO_NDF_HOST_WRITE          (1<<14)
+// Cumo custom, with CUMO_NDF_HOST_READ. The user function calls
+// cumo_na_ndloop_refresh_next before it reads any element but the first of a
+// row, so what it does not reach is not copied.
+#define CUMO_NDF_HOST_STEPS          (1<<15)
 
 #define CUMO_FULL_LOOP       (CUMO_NDF_HAS_LOOP|CUMO_NDF_STRIDE_LOOP|CUMO_NDF_INDEX_LOOP|CUMO_NDF_INPLACE)
 #define CUMO_FULL_LOOP_NIP   (CUMO_NDF_HAS_LOOP|CUMO_NDF_STRIDE_LOOP|CUMO_NDF_INDEX_LOOP)
@@ -120,10 +124,6 @@ void cumo_na_ndloop_wrote(cumo_na_loop_t *lp);
 // device memory, which only a kernel may read. An argument
 // CUMO_NDF_HOST_READ stages holds the copy already.
 size_t *cumo_na_ndloop_host_index(cumo_na_loop_t *lp, int j);
-
-// Whether a CUMO_NDF_HOST_READ store of src, a contiguous array, into dst
-// copies src over a row at a time, each with a wait of its own.
-int cumo_na_ndloop_stages_rows(VALUE dst, VALUE src);
 
 // spec of user function
 typedef struct {

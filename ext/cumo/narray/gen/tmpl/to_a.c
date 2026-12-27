@@ -39,6 +39,7 @@ static VALUE
     cumo_ndfunc_t ndf = { <%=c_iter%>, CUMO_FULL_LOOP_NIP|CUMO_NDF_HOST_READ, 3, 1, ain, aout };
     <% unless is_object %>
     CUMO_SHOW_SYNCHRONIZE_WARNING_ONCE("<%=name%>", "<%=type_name%>");
+    self = cumo_na_gather_sparse_view(self);
     <% end %>
     return cumo_na_ndloop_cast_narray_to_rarray(&ndf, self, Qnil);
 }

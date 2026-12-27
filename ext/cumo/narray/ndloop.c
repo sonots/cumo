@@ -76,16 +76,15 @@ typedef struct CUMO_NA_MD_LOOP {
     struct CUMO_NA_HOST_STAGE *hs; // inputs staged for a host loop, or NULL
 } cumo_na_md_loop_t;
 
-// What a host loop reads through: the pinned copy of the byte range each
-// input walks. The device pointers are kept to put back at release.
+// What a host loop reads through: a copy of the byte range each input walks,
+// pinned and made at once, or if that is large, made a block at a time as the
+// loop reaches them. The device pointers are kept to put back at release.
 typedef struct CUMO_NA_HOST_STAGE {
     int      narg;
     int      ndim;       // dimensions walked, the outer loop's and the user function's
-    int      rows_only;  // the whole range did not fit: rows are copied as reached
-    int      direct;     // inputs read where they are, which the device is waited for
     char   **ptr;        // per arg: the device pointer LARG(lp,j).ptr held, NULL if not staged
     size_t  *min;        // per arg: first byte of the range copied
-    size_t  *len;        // per arg: bytes in the range, or in a row
+    size_t  *len;        // per arg: bytes in the range
     size_t  *off;        // per arg: where its copy starts in the buffer
     cumo_cuda_stage_t stage;
     size_t epoch;        // the launch count when the whole range was copied
@@ -95,11 +94,15 @@ typedef struct CUMO_NA_HOST_STAGE {
     size_t range_cost;   // what copying the whole range costs
     size_t row_debt;     // spent on single elements since the row was copied
     size_t range_debt;   // spent on rows and elements since the range was copied
+    char   **host;       // by blocks, per arg: the memory for the range, or NULL if not staged
+    size_t **made;       // by blocks, per arg: the generation each block was copied in
+    size_t generation;   // moves on when device memory was written, or 0 if not by blocks
 } cumo_na_host_stage_t;
 
 // A copy into pinned memory costs a wait before its bytes, about as long as
 // moving this many bytes takes, so a copy of n bytes costs this plus n.
 #define CUMO_NA_STAGE_COPY_COST (64u << 10)
+#define CUMO_NA_STAGE_BLOCK CUMO_NA_STAGE_COPY_COST
 
 #define LARG(lp,iarg) ((lp)->user.args[iarg])
 #define LITER(lp,idim,iarg) ((lp)->xargs[iarg].iter[idim])
@@ -2114,19 +2117,8 @@ ndloop_stage_bytes(cumo_na_md_loop_t *lp, int j, ssize_t lo, ssize_t hi, size_t 
 static void
 ndloop_stage_dma(cumo_na_md_loop_t *lp, int j, size_t min, size_t len)
 {
-    cumo_na_host_stage_t *hs = lp->hs;
-    char *dst;
-
-    if (hs->rows_only) {
-        if (len > hs->len[j]) {
-            rb_bug("a staged row of %"SZF"u bytes outgrew its %"SZF"u", len, hs->len[j]);
-        }
-        dst = hs->stage.ptr + hs->off[j];
-        LARG(lp,j).ptr = dst - min;
-    } else {
-        dst = LARG(lp,j).ptr + min;
-    }
-    cumo_cuda_runtime_check_status(cumo_cuda_runtime_memcpy_to_pinned(dst, hs->ptr[j] + min, len));
+    cumo_cuda_runtime_check_status(
+        cumo_cuda_runtime_memcpy_to_pinned(LARG(lp,j).ptr + min, lp->hs->ptr[j] + min, len));
 }
 
 // Copies the row the loop is about to hand the user function, for every
@@ -2182,19 +2174,124 @@ ndloop_stage_row_len(cumo_na_md_loop_t *lp, int j)
     return (size_t)(hi - lo) + LARG(lp,j).elmsz;
 }
 
-// Reads the inputs of a host loop into pinned memory and points the
+// Whether device memory was written since the loop last looked. What was
+// copied before is out of date then.
+static int
+ndloop_stage_was_written(cumo_na_host_stage_t *hs)
+{
+    // Read before any copy: a write counted while one runs leaves it behind.
+    size_t now = cumo_cuda_launch_epoch_now();
+
+    if (hs->epoch == now) return 0;
+    hs->epoch = now;
+    hs->generation++;
+    return 1;
+}
+
+// Has len bytes from min of argument j in the host's copy. The blocks they lie
+// in are copied, or right after a write only the bytes themselves, so that a
+// block of Ruby writing at every element costs an element each time.
+static void
+ndloop_stage_blocks(cumo_na_md_loop_t *lp, int j, size_t min, size_t len, int written)
+{
+    cumo_na_host_stage_t *hs = lp->hs;
+    char *host = LARG(lp,j).ptr, *device = hs->ptr[j];
+    size_t *made = hs->made[j];
+    size_t beg = min - hs->min[j];
+    size_t k = beg / CUMO_NA_STAGE_BLOCK;
+    size_t end = (beg + len - 1) / CUMO_NA_STAGE_BLOCK + 1;
+
+    if (written) {
+        cumo_cuda_runtime_check_status(cumo_cuda_runtime_memcpy_to_host(host + min, device + min, len));
+        return;
+    }
+    while (k < end) {
+        size_t from = k;
+
+        while (k < end && made[k] != hs->generation) made[k++] = hs->generation;
+        if (k > from) {
+            size_t at = hs->min[j] + from * CUMO_NA_STAGE_BLOCK;
+            size_t to = hs->min[j] + k * CUMO_NA_STAGE_BLOCK;
+
+            if (k * CUMO_NA_STAGE_BLOCK > hs->len[j]) to = hs->min[j] + hs->len[j];
+            cumo_cuda_runtime_check_status(cumo_cuda_runtime_memcpy_to_host(host + at, device + at, to - at));
+        } else {
+            k++;
+        }
+    }
+}
+
+// Has what the user function is about to read of the row the outer loop has
+// reached: all of it, or its first element for a CUMO_NDF_HOST_STEPS function.
+static void
+ndloop_stage_row_blocks(cumo_na_md_loop_t *lp)
+{
+    cumo_na_host_stage_t *hs = lp->hs;
+    int written = ndloop_stage_was_written(hs);
+    int nd = lp->ndim;
+    int j;
+
+    for (j=0; j<hs->narg; j++) {
+        cumo_na_loop_iter_t it = LITER(lp,nd,j);
+        size_t n = hs->ndim == nd + 1 ? lp->n[nd] : 0;
+        size_t min, len, i;
+        ssize_t lo, hi;
+
+        if (hs->ptr[j] == NULL) continue;
+        if (n > 0 && CUMO_NDF_TEST(lp->ndfunc, CUMO_NDF_HOST_STEPS)) {
+            n = 1;
+        } else {
+            ndloop_stage_extent(lp, j, nd, hs->ndim, it.pos, &lo, &hi);
+            ndloop_stage_bytes(lp, j, lo, hi, &min, &len);
+            // Unless its elements are further apart than a block is long.
+            if (len / CUMO_NA_STAGE_BLOCK <= n || n == 0) {
+                ndloop_stage_blocks(lp, j, min, len, written);
+                continue;
+            }
+        }
+        for (i=0; i<n; i++) {
+            lo = it.pos + (it.idx ? (ssize_t)it.idx[i] : it.step * (ssize_t)i);
+            ndloop_stage_bytes(lp, j, lo, lo, &min, &len);
+            ndloop_stage_blocks(lp, j, min, len, written);
+        }
+    }
+}
+
+static void
+ndloop_stage_by_blocks(cumo_na_md_loop_t *lp)
+{
+    cumo_na_host_stage_t *hs = lp->hs;
+    int j;
+
+    hs->host = ZALLOC_N(char*, hs->narg);
+    hs->made = ZALLOC_N(size_t*, hs->narg);
+    hs->generation = 1;
+    hs->epoch = cumo_cuda_launch_epoch_now();
+    for (j=0; j<hs->narg; j++) {
+        if (hs->ptr[j] == NULL) continue;
+        // Not xmalloc, whose count would have the GC run for memory that is
+        // mostly not touched. The system hands it out a page at a time.
+        hs->host[j] = malloc(hs->len[j]);
+        hs->made[j] = calloc((hs->len[j] - 1) / CUMO_NA_STAGE_BLOCK + 1, sizeof(size_t));
+        if (hs->host[j] == NULL || hs->made[j] == NULL) rb_memerror();
+    }
+    for (j=0; j<hs->narg; j++) {
+        if (hs->ptr[j]) LARG(lp,j).ptr = hs->host[j] - hs->min[j];
+    }
+}
+
+// Reads the inputs of a host loop into host memory and points the
 // iterators at the copy, so that the loop's pointer arithmetic lands there
 // unchanged. Index arrays come over first, since the range an input walks
 // is read off them, and ndloop_host_md_index has brought the outer ones. The
-// whole range is copied once when it fits the cache; otherwise each row is
-// copied as the loop reaches it, and an input whose rows alone do not fit is
-// read where it is.
+// whole range is copied at once when it fits the pinned cache; otherwise its
+// blocks are, as the loop reaches them.
 static void
 ndloop_stage_host_reads(cumo_na_md_loop_t *lp)
 {
     cumo_na_host_stage_t *hs;
     int nd, narg, j;
-    size_t total = 0, rows = 0;
+    size_t total = 0;
 
     if (!CUMO_NDF_TEST(lp->ndfunc, CUMO_NDF_HOST_READ) || lp->hs) return;
     if (ndloop_is_empty(lp)) return;
@@ -2228,30 +2325,9 @@ ndloop_stage_host_reads(cumo_na_md_loop_t *lp)
     }
 
     if (total > CUMO_CUDA_STAGE_CACHE_MAX) {
-        hs->rows_only = 1;
-        total = 0;
-        for (j=0; j<narg; j++) {
-            size_t len;
-            if (hs->ptr[j] == NULL) continue;
-            len = ndloop_stage_row_len(lp, j);
-            if (len > CUMO_CUDA_STAGE_CACHE_MAX) {
-                hs->ptr[j] = NULL;
-                hs->direct++;
-                continue;
-            }
-            hs->off[j] = total;
-            hs->len[j] = len;
-            total += (len + 7) & ~(size_t)7;
-            rows++;
-        }
-        if (hs->direct) cumo_cuda_runtime_device_synchronize();
-        if (rows == 0) return;
-        cumo_cuda_runtime_stage_alloc(&hs->stage, total);
-        hs->row_cost = CUMO_NA_STAGE_COPY_COST + total;
-        hs->seen_epoch = cumo_cuda_launch_epoch_now();
+        ndloop_stage_by_blocks(lp);
         return;
     }
-    if (hs->direct) cumo_cuda_runtime_device_synchronize();
     if (total == 0) return;
     cumo_cuda_runtime_stage_alloc(&hs->stage, total);
     hs->range_cost = CUMO_NA_STAGE_COPY_COST + total;
@@ -2268,24 +2344,10 @@ ndloop_stage_host_reads(cumo_na_md_loop_t *lp)
     hs->seen_epoch = hs->epoch;
 }
 
-int
-cumo_na_ndloop_stages_rows(VALUE dst, VALUE src)
-{
-    size_t size = CUMO_RNARRAY_SIZE(src);
-    size_t bytes = rb_obj_is_kind_of(src, cumo_cBit) ? size / 8 : size * cumo_na_element_stride(src);
-    int nd = CUMO_RNARRAY_NDIM(src);
-
-    if (bytes <= CUMO_CUDA_STAGE_CACHE_MAX) return 0;
-    // Two contiguous arrays of one shape are walked as a single row.
-    return CUMO_RNARRAY_NDIM(dst) != nd ||
-        memcmp(CUMO_RNARRAY_SHAPE(dst), CUMO_RNARRAY_SHAPE(src), sizeof(size_t) * nd) != 0 ||
-        cumo_na_check_contiguous(dst) != Qtrue;
-}
-
-// Before each row: a row that is only copied as reached, or one that
-// device memory was written since the copy. Once the rows copied since a
-// write have cost as much as the whole range, and nothing was written while
-// the block ran last, the whole range is copied again instead.
+// Before each row: what is not copied yet, or a row that device memory was
+// written since the copy of. Once the rows copied since a write have cost as
+// much as the whole range, and nothing was written while the block ran last,
+// the whole range is copied again instead.
 static inline void
 ndloop_stage_before_row(cumo_na_md_loop_t *lp)
 {
@@ -2294,14 +2356,15 @@ ndloop_stage_before_row(cumo_na_md_loop_t *lp)
     int quiet;
 
     if (hs == NULL) return;
-    if (hs->direct) cumo_cuda_runtime_sync_if_busy();
+    if (hs->generation) {
+        ndloop_stage_row_blocks(lp);
+        return;
+    }
     if (hs->stage.ptr == NULL) return;
     now = cumo_cuda_launch_epoch_now();
     quiet = hs->seen_epoch == now;
     hs->seen_epoch = now;
-    if (hs->rows_only) {
-        ndloop_stage_row(lp);
-    } else if (hs->epoch != now) {
+    if (hs->epoch != now) {
         if (quiet && hs->range_debt >= hs->range_cost) {
             ndloop_stage_range(lp);
         } else {
@@ -2323,7 +2386,16 @@ cumo_na_ndloop_refresh_next(cumo_na_loop_t *user, const void *next, size_t bytes
     int quiet, j;
 
     if (hs == NULL) return;
-    if (hs->direct) cumo_cuda_runtime_sync_if_busy();
+    if (hs->generation) {
+        for (j=0; j<hs->narg; j++) {
+            size_t min = (const char*)next - LARG(lp,j).ptr;
+
+            if (hs->ptr[j] == NULL || min - hs->min[j] >= hs->len[j]) continue;
+            ndloop_stage_blocks(lp, j, min, bytes, ndloop_stage_was_written(hs));
+            return;
+        }
+        return;
+    }
     if (hs->stage.ptr == NULL) return;
     now = cumo_cuda_launch_epoch_now();
     quiet = hs->seen_epoch == now;
@@ -2382,6 +2454,12 @@ ndloop_unstage_host_reads(cumo_na_md_loop_t *lp)
         if (hs->ptr[j]) LARG(lp,j).ptr = hs->ptr[j];
     }
     cumo_cuda_runtime_stage_free(&hs->stage);
+    for (j=0; j<hs->narg; j++) {
+        if (hs->host) free(hs->host[j]);
+        if (hs->made) free(hs->made[j]);
+    }
+    xfree(hs->host);
+    xfree(hs->made);
     xfree(hs->ptr);
     xfree(hs->min);
     xfree(hs->len);
