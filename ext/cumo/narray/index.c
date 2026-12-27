@@ -1,5 +1,6 @@
 #include <string.h>
 #include <ruby.h>
+#include <ruby/st.h>
 #include "cumo.h"
 #include "cumo/narray.h"
 #include "cumo/cuda/runtime.h"
@@ -225,6 +226,61 @@ cumo_na_index_host(cumo_narray_view_t *nv, size_t *idx)
     }
     host = cumo_na_index_host_of(nv, idx, &n);
     return cumo_na_index_host_fill(host, idx, n);
+}
+
+// Where each index of an axis is named last, or nil if none is named twice.
+static VALUE
+na_index_last(const size_t *idx, size_t n)
+{
+    st_table *seen;
+    st_data_t at;
+    size_t i;
+    VALUE last = Qnil;
+
+    for (i=1; i<n && (ssize_t)idx[i-1] < (ssize_t)idx[i]; i++);
+    if (i >= n) {
+        return Qnil;
+    }
+    seen = st_init_numtable_with_size(n);
+    for (i=0; i<n; i++) {
+        st_insert(seen, idx[i], i);
+    }
+    if (seen->num_entries < n) {
+        last = rb_ary_new_capa(n);
+        for (i=0; i<n; i++) {
+            st_lookup(seen, idx[i], &at);
+            rb_ary_push(last, SIZET2NUM(at));
+        }
+    }
+    st_free_table(seen);
+    return last;
+}
+
+// A kernel stores in no order, so where self names a place more than once, all
+// that goes there has to be the value a loop would leave.
+VALUE
+cumo_na_last_of_repeated(VALUE self, VALUE values)
+{
+    cumo_narray_t *na;
+    cumo_narray_view_t *nv;
+    VALUE *idx;
+    int i, repeated = 0;
+
+    CumoGetNArray(self, na);
+    if (na->type != CUMO_NARRAY_VIEW_T) {
+        return values;
+    }
+    nv = (cumo_narray_view_t*)na;
+    idx = ALLOCA_N(VALUE, na->ndim);
+    for (i=0; i<na->ndim; i++) {
+        VALUE last = Qnil;
+        if (CUMO_SDX_IS_INDEX(nv->stridx[i])) {
+            last = na_index_last(cumo_na_index_host(nv, CUMO_SDX_GET_INDEX(nv->stridx[i])), na->shape[i]);
+        }
+        idx[i] = NIL_P(last) ? Qtrue : last;
+        repeated |= !NIL_P(last);
+    }
+    return repeated ? cumo_na_aref_main(na->ndim, idx, values, 1, na->ndim, 0) : values;
 }
 
 // Entry k of idx, an index array of nv. A long array gives up the first entry

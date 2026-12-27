@@ -4621,22 +4621,18 @@ class NArrayTest < Test::Unit::TestCase
       end
     end
 
-    # Each destination is written by the elements that are being stored into it.
+    # Each destination is written by the elements that are being stored into it,
+    # and what the store does not reach keeps what they wrote.
     test "storing RObject whose elements write the destination" do
       slow = Cumo::SFloat.new(3000, 3000).seq
       slow.dot(slow).free
-      views = {
-        whole: ->(a) { a },
-        slice: ->(a) { a[1..2] },
-        step: ->(a) { a[(0..-1) % 2] },
-        index: ->(a) { a[[3, 1]] },
-      }
-      { Cumo::DFloat => 9, Cumo::Int32 => 9, Cumo::HFloat => 9, Cumo::DComplex => 9, Cumo::Bit => 0 }.each do |dtype, other|
-        views.each do |name, view|
-          a = dtype.zeros(name == :whole ? 2 : 4)
+      views = { whole: nil, slice: [1..2, [0, 3]], step: [(0..-1) % 2, [1, 3]], index: [[3, 1], [0, 2]] }
+      { Cumo::DFloat => 9, Cumo::Int32 => 9, Cumo::HFloat => 9, Cumo::DComplex => 9, Cumo::Bit => 1 }.each do |dtype, other|
+        views.each do |name, (at, rest)|
+          a = dtype.zeros(at ? 4 : 2)
           writer = Object.new
           write = lambda do
-            slow.dot(slow)
+            slow.dot(slow).free
             a.fill(other)
             1
           end
@@ -4645,10 +4641,10 @@ class NArrayTest < Test::Unit::TestCase
           writer.define_singleton_method(:real) { write.call }
           writer.define_singleton_method(:imag) { 0 }
           writer.define_singleton_method(:==) { |x| write.call == x }
-          dst = view.call(a)
-          dst.store(Cumo::RObject[writer, 1])
-          assert_equal([1, 1], dst.to_a, "#{dtype} #{name}")
-          assert_equal([other] * (a.size - 2), a.to_a.reject { |x| x == 1 }, "#{dtype} #{name}")
+          dst = at ? a[at] : a
+          dst.store(Cumo::RObject[writer, 0])
+          assert_equal([1, 0], dst.to_a, "#{dtype} #{name}")
+          assert_equal([other] * 2, a.to_a.values_at(*rest), "#{dtype} #{name}") if at
         end
       end
     end
@@ -4683,6 +4679,71 @@ class NArrayTest < Test::Unit::TestCase
         end
       end
       assert_equal(0, asked)
+    end
+
+    test "storing RObject holds the destination until it is stored" do
+      [Cumo::Int32, Cumo::DFloat, Cumo::Bit].each do |dtype|
+        [->(a) { a }, ->(a) { a[0..1] }, ->(a) { a[(0..-1) % 1] }, ->(a) { a[[1, 0]] }].each_with_index do |view, i|
+          a = dtype.zeros(2)
+          freed = nil
+          element = Object.new
+          free = lambda do
+            freed = a.free
+            1
+          end
+          element.define_singleton_method(:to_int) { free.call }
+          element.define_singleton_method(:to_f) { free.call.to_f }
+          element.define_singleton_method(:==) { |x| free.call == x }
+          dst = view.call(a)
+          dst.store(Cumo::RObject[element, 0])
+          assert_equal([false, [1, 0]], [freed, dst.to_a], "#{dtype} #{i}")
+        end
+      end
+    end
+
+    # A value is asked for at every place it goes to, whatever the destination.
+    test "storing RObject that is broadcast converts at every place" do
+      whole = ->(dtype, shape) { dtype.zeros(*shape) }
+      sliced = ->(dtype, shape) { dtype.zeros(*shape.map { |size| size + 2 })[*shape.map { |size| 1..size }] }
+      indexed = ->(dtype, shape) { dtype.zeros(*shape)[*shape.map { |size| (0...size).to_a.reverse }] }
+      { whole: whole, sliced: sliced, indexed: indexed }.each do |name, make|
+        calls = 0
+        counter = Object.new
+        counter.define_singleton_method(:to_int) { calls += 1 }
+        counter.define_singleton_method(:==) { |_| (calls += 1).even? }
+        assert_equal([1, 2, 3, 4], make.call(Cumo::Int32, [4]).store(Cumo::RObject[counter]).to_a, name.to_s)
+        calls = 0
+        dst = make.call(Cumo::Int32, [2, 2])
+        dst.store(Cumo::RObject[counter, 0])
+        assert_equal([[1, 0], [2, 0]], dst.to_a, name.to_s)
+        calls = 0
+        assert_equal([1, 0, 1, 0], make.call(Cumo::Bit, [4]).store(Cumo::RObject[counter]).to_a, name.to_s)
+      end
+    end
+
+    test "storing RObject where an index repeats leaves the last value" do
+      rows = [2, 0, 2, 1, 0]
+      cols = [1, 1, 0, 3, 1, 3]
+      [Cumo::Int32, Cumo::DFloat, Cumo::SComplex, Cumo::Bit].each do |dtype|
+        value = dtype == Cumo::Bit ? ->(x) { x % 3 % 2 } : ->(x) { x }
+        n = 4096
+        dst = dtype.zeros(2)
+        dst[Array.new(n) { |i| i % 2 }] = Cumo::RObject.cast(Array.new(n) { |i| value.call(i) })
+        assert_equal([value.call(n - 2), value.call(n - 1)], dst.to_a, dtype.name)
+
+        source = Array.new(rows.size) { |i| Array.new(cols.size) { |j| value.call(1 + i * cols.size + j) } }
+        [[rows, cols], [rows, true], [true, cols], [rows, 0..3]].each do |at|
+          size = [at[0] == true ? 5 : 3, cols.max + 1]
+          size[1] = 6 if at[1] == true
+          i_at = at[0] == true ? (0...5).to_a : rows
+          j_at = at[1] == true ? (0...6).to_a : at[1].to_a
+          expected = Array.new(size[0]) { [0] * size[1] }
+          i_at.each_with_index { |i, k| j_at.each_with_index { |j, l| expected[i][j] = source[k][l] } }
+          a = dtype.zeros(*size)
+          a[*at] = Cumo::RObject.cast(source)[true, 0...j_at.size]
+          assert_equal(expected, a.to_a, "#{dtype} #{at}")
+        end
+      end
     end
 
     test "storing RObject where nothing is stored" do
@@ -4758,6 +4819,33 @@ class NArrayTest < Test::Unit::TestCase
           slow.dot(slow)
           Cumo::Int8.new(len / 8).fill(stale).free
           assert_equal(expected, a.public_send(name, b).to_a, "#{name} over #{stale}")
+        end
+      end
+    end
+
+    test "tests and positions of RObject over a recycled chunk" do
+      len = 1024
+      slow = Cumo::SFloat.new(3000, 3000).seq
+      slow.dot(slow).free
+      rows = Cumo::RObject.cast(Array.new(len) { [3, 1, 4] })
+      odd = [Float::NAN, Float::INFINITY, -Float::INFINITY, 1.0]
+      floats = Cumo::RObject.cast(odd * (len * 8))
+      tests = { isnan: [1, 0, 0, 0], isinf: [0, 1, 1, 0], isposinf: [0, 1, 0, 0], isneginf: [0, 0, 1, 0], isfinite: [0, 0, 0, 1] }
+      flat = (0...len).map { |i| i * 3 }
+      positions = {
+        argmin: [1] * len, argmax: [2] * len,
+        min_index: flat.map { |i| i + 1 }, max_index: flat.map { |i| i + 2 },
+      }
+      [0, -1].each do |stale|
+        tests.each do |name, expected|
+          slow.dot(slow).free
+          Cumo::Int32.new(len).fill(stale).free
+          assert_equal(expected * (len * 8), floats.public_send(name).to_a, "#{name} over #{stale}")
+        end
+        positions.each do |name, expected|
+          slow.dot(slow).free
+          Cumo::Int32.new(len).fill(stale).free
+          assert_equal(expected, rows.public_send(name, axis: 1).to_a, "#{name} over #{stale}")
         end
       end
     end

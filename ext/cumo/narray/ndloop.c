@@ -2482,21 +2482,6 @@ cumo_na_ndloop(nf, argc, va_alist)
 }
 
 
-static void
-iter_check_store(cumo_na_loop_t *const lp)
-{
-}
-
-void
-cumo_na_ndloop_check_store(VALUE self, VALUE obj)
-{
-    cumo_ndfunc_arg_in_t ain[2] = {{CUMO_OVERWRITE,0},{Qnil,0}};
-    cumo_ndfunc_t ndf = { iter_check_store, CUMO_FULL_LOOP|CUMO_NDF_INDEXER_LOOP, 2, 0, ain, 0 };
-
-    cumo_na_ndloop(&ndf, 2, self, obj);
-}
-
-
 VALUE
 cumo_na_ndloop2(cumo_ndfunc_t *nf, VALUE args)
 {

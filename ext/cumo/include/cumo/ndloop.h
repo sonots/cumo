@@ -121,9 +121,6 @@ void cumo_na_ndloop_wrote(cumo_na_loop_t *lp);
 // CUMO_NDF_HOST_READ stages holds the copy already.
 size_t *cumo_na_ndloop_host_index(cumo_na_loop_t *lp, int j);
 
-// Raises what a loop that writes obj over self raises before it writes.
-void cumo_na_ndloop_check_store(VALUE self, VALUE obj);
-
 // spec of user function
 typedef struct {
     cumo_na_iter_func_t func;    // user function

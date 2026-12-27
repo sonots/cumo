@@ -87,6 +87,7 @@ static VALUE
         // out of device memory.
         idx = cumo_na_new(cumo_cRObject, na->ndim, na->shape);
         idx_ptr = (VALUE*)cumo_na_get_pointer_for_write(idx);
+        CumoGetNArray(idx,na);
         for (i=0; i<na->size; i++) {
             idx_ptr[i] = SIZET2NUM(i);
         }

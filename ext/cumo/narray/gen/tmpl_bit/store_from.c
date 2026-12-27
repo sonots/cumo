@@ -34,26 +34,39 @@ static void
     }
 }
 
-// A view can leave gaps, so what it takes is converted into an array first.
+static VALUE <%=c_func(:nodef)%>(VALUE self, VALUE obj);
+
+// Runs once, with the view held. A view can leave gaps, so a kernel stores the
+// values, all of which have been converted by then.
+static void
+<%=c_iter%>_view(cumo_na_loop_t *const lp)
+{
+    VALUE *args = (VALUE*)lp->opt_ptr;
+    VALUE v;
+    cumo_narray_t *na;
+
+    CumoGetNArray(args[0], na);
+    v = cumo_na_new(cT, CUMO_NA_NDIM(na), CUMO_NA_SHAPE(na));
+    <%=c_func(:nodef)%>(v, args[1]);
+    <%=c_func_of_own_type%>(args[0], cumo_na_last_of_repeated(args[0], v));
+}
+
 static VALUE
 <%=c_func(:nodef)%>(VALUE self, VALUE obj)
 {
     cumo_ndfunc_arg_in_t ain[2] = {{CUMO_OVERWRITE,0},{Qnil,0}};
     cumo_ndfunc_t ndf = { <%=c_iter%>, CUMO_FULL_LOOP_NIP|CUMO_NDF_HOST_WRITE, 2, 0, ain, 0 };
+    cumo_ndfunc_t ndf_view = { <%=c_iter%>_view, CUMO_FULL_LOOP_NIP|CUMO_NDF_INDEXER_LOOP, 2, 0, ain, 0 };
+    VALUE args[2] = {self, obj};
     cumo_narray_t *na;
-    VALUE v;
 
     CumoGetNArray(self, na);
-    if (CUMO_NA_TYPE(na) != CUMO_NARRAY_VIEW_T) {
+    if (CUMO_NA_TYPE(na) == CUMO_NARRAY_VIEW_T) {
+        cumo_na_ndloop3(&ndf_view, args, 2, self, obj);
+    } else {
         cumo_na_ndloop(&ndf, 2, self, obj);
-        return self;
     }
-    cumo_na_ndloop_check_store(self, obj);
-    if (CUMO_NA_SIZE(na) == 0) return self;
-    CumoGetNArray(obj, na);
-    v = cumo_na_new(cT, CUMO_NA_NDIM(na), CUMO_NA_SHAPE(na));
-    cumo_na_ndloop(&ndf, 2, v, obj);
-    return <%=c_func_of_own_type%>(self, v);
+    return self;
 }
 //<% else %>
 static void
