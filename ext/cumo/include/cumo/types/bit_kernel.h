@@ -32,9 +32,7 @@ typedef CUMO_BIT_DIGIT rtype;
 #define m_xor(x,y) ((x)^(y))
 #define m_eq(x,y)  (~((x)^(y)))
 #define m_count_true(x)  ((x)!=0)
-#define m_count_true_cpu(x)  m_count_true(x)
 #define m_count_false(x) ((x)==0)
-#define m_count_false_cpu(x) m_count_false(x)
 
 // Bit position of element i of an operand that is either indexed or strided.
 __device__ static inline size_t

@@ -1,72 +1,3 @@
-#undef int_t
-#define int_t int64_t
-
-static void
-<%=c_iter%>(cumo_na_loop_t *const lp)
-{
-    size_t  i;
-    CUMO_BIT_DIGIT *a1;
-    size_t  p1;
-    char   *p2;
-    ssize_t s1, s2;
-    size_t *idx1;
-    CUMO_BIT_DIGIT x=0;
-    int_t   y;
-
-    CUMO_SHOW_SYNCHRONIZE_WARNING_ONCE("<%=name%>", "<%=type_name%>");
-    cumo_cuda_runtime_device_synchronize();
-
-    CUMO_INIT_COUNTER(lp, i);
-    CUMO_INIT_PTR_BIT_IDX(lp, 0, a1, p1, s1, idx1);
-    idx1 = cumo_na_ndloop_host_index(lp, 0);
-    CUMO_INIT_PTR(lp, 1, p2, s2);
-    if (s2==0) {
-        CUMO_GET_DATA(p2, int_t, y);
-        if (idx1) {
-            for (; i--;) {
-                CUMO_LOAD_BIT(a1, p1+*idx1, x);
-                idx1++;
-                if (m_<%=name%>(x)) {
-                    y++;
-                }
-            }
-        } else {
-            for (; i--;) {
-                CUMO_LOAD_BIT(a1, p1, x);
-                p1 += s1;
-                if (m_<%=name%>(x)) {
-                    y++;
-                }
-            }
-        }
-        *(int_t*)p2 = y;
-    } else {
-        if (idx1) {
-            for (; i--;) {
-                CUMO_LOAD_BIT(a1, p1+*idx1, x);
-                idx1++;
-                if (m_<%=name%>(x)) {
-                    CUMO_GET_DATA(p2, int_t, y);
-                    y++;
-                    CUMO_SET_DATA(p2, int_t, y);
-                }
-                p2+=s2;
-            }
-        } else {
-            for (; i--;) {
-                CUMO_LOAD_BIT(a1, p1, x);
-                p1+=s1;
-                if (m_<%=name%>(x)) {
-                    CUMO_GET_DATA(p2, int_t, y);
-                    y++;
-                    CUMO_SET_DATA(p2, int_t, y);
-                }
-                p2+=s2;
-            }
-        }
-    }
-}
-
 /*
   Returns the number of bits.
   If argument is supplied, return Int-array counted along the axes.
@@ -78,18 +9,18 @@ static void
 static VALUE
 <%=c_func(-1)%>(int argc, VALUE *argv, VALUE self)
 {
-    VALUE v, reduce;
+    VALUE v;
     cumo_narray_t *na;
-
-    cumo_ndfunc_arg_in_t ain[3] = {{cT,0},{cumo_sym_reduce,0},{cumo_sym_init,0}};
-    cumo_ndfunc_arg_out_t aout[1] = {{cumo_cInt64,0}};
-    cumo_ndfunc_t ndf = { <%=c_iter%>, CUMO_FULL_LOOP_NIP, 3, 1, ain, aout };
 
     CumoGetNArray(self,na);
     if (CUMO_NA_SIZE(na)==0) {
         return INT2FIX(0);
     }
-    reduce = cumo_na_reduce_dimension(argc, argv, 1, &self, &ndf, 0);
-    v = cumo_na_ndloop(&ndf, 3, self, reduce, INT2FIX(0));
+    // The kernel is ordered after the work of its own stream only, and another
+    // one may still be writing the bits.
+    if (cumo_atomic_size_load(&cumo_cuda_streams_made)) {
+        cumo_cuda_runtime_device_synchronize();
+    }
+    v = <%=find_tmpl(name.delete_suffix("_cpu")).c_func%>_as(cumo_cInt64, argc, argv, self);
     return rb_funcall(v,rb_intern("extract_cpu"),0);
 }

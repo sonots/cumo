@@ -109,6 +109,9 @@ cumo_cuda_runtime_streams_idle(void)
     return cumo_cuda_runtime_streams_idle_on(cumo_cuda_stream_no_raise(NULL));
 }
 
+// Set once a stream is made. Until then all work is on the null stream.
+extern size_t cumo_cuda_streams_made;
+
 // Set once a stream is made on a device whose managed memory the host must
 // not touch while a kernel runs, whichever stream it runs on.
 extern size_t cumo_cuda_streams_bar_host;
