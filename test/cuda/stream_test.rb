@@ -239,6 +239,28 @@ module Cumo::CUDA
       end
     end
 
+    test "marshal_dump of RObject does not wait for the device" do
+      omit_unless_launches_return_early
+      x = Cumo::SFloat.new(4096).fill(1)
+      y = Cumo::SFloat.zeros(4096)
+      a = Cumo::RObject[1, 2, 3]
+      SLOW_FILL.call(x, 1, y)
+      a.marshal_dump
+      [Stream.null, Stream.new(non_blocking: true)].each do |stream|
+        left_running = 3.times.any? do
+          stream.use
+          SLOW_FILL.call(x, 10_000_000, y)
+          Stream.null.use
+          got = a.marshal_dump
+          running = !stream.done?
+          stream.synchronize
+          assert_equal([1, [3], 0, [1, 2, 3]], got)
+          running
+        end
+        assert(left_running, "null: #{stream.null?}")
+      end
+    end
+
     test "an event is recorded, waited for, timed, and orders one stream after another" do
       start = Event.new
       assert_same(start, start.record)

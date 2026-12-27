@@ -2509,9 +2509,6 @@ cumo_na_marshal_dump(VALUE self)
 {
     VALUE a;
 
-    CUMO_SHOW_SYNCHRONIZE_WARNING_ONCE("cumo_na_marshal_dump", "any");
-    cumo_cuda_runtime_device_synchronize();
-
     a = rb_ary_new();
     rb_ary_push(a, INT2FIX(1));     // version
     rb_ary_push(a, cumo_na_shape(self));
@@ -2530,15 +2527,12 @@ cumo_na_marshal_dump(VALUE self)
         ptr = (VALUE*)cumo_na_get_offset_pointer_for_read(self);
         // Counted after the pointer, since taking one runs allocate.
         CumoGetNArray(self,na);
-        {
-            VALUE buf;
-            VALUE *words = RB_ALLOCV_N(VALUE, buf, CUMO_NA_SIZE(na) > 0 ? CUMO_NA_SIZE(na) : 1);
-            cumo_cuda_runtime_check_status(
-                cumo_cuda_runtime_memcpy_to_host(words, ptr, sizeof(VALUE) * CUMO_NA_SIZE(na)));
-            rb_ary_push(a, rb_ary_new4(CUMO_NA_SIZE(na), words));
-            RB_ALLOCV_END(buf);
-        }
+        // The elements are in host memory, which a device copy refuses to read
+        // where the device cannot access pageable memory.
+        rb_ary_push(a, rb_ary_new4(CUMO_NA_SIZE(na), ptr));
     } else {
+        CUMO_SHOW_SYNCHRONIZE_WARNING_ONCE("cumo_na_marshal_dump", "any");
+        cumo_cuda_runtime_device_synchronize();
         rb_ary_push(a, cumo_na_to_binary(self));
     }
     RB_GC_GUARD(self);
