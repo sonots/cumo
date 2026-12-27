@@ -855,6 +855,10 @@ class TestDriverMemoryPool {
 private:
     std::shared_ptr<DriverMemoryPool> pool_;
 
+    // Few devices let an allocation spill. A pool that was told of less room
+    // than there is does as on one of them.
+    static constexpr size_t kRoom = static_cast<size_t>(1) << 30;
+
     static size_t DeviceFree() {
         size_t free_bytes, total_bytes;
         CheckStatus(cudaMemGetInfo(&free_bytes, &total_bytes));
@@ -874,7 +878,7 @@ private:
     }
 
 public:
-    void SetUp() { pool_ = std::make_shared<DriverMemoryPool>(0); }
+    void SetUp(size_t room = DeviceFree()) { pool_ = std::make_shared<DriverMemoryPool>(0, room); }
 
     // What a test leaves kept would stay taken after the pool is gone.
     void TearDown() {
@@ -902,6 +906,8 @@ public:
         SetUp(); TestKeptUntilTheDeviceWasWaitedFor(); TearDown();
         SetUp(); TestFreeOnAnotherThread(); TearDown();
         SetUp(); TestOtherAllocationTakesWhatIsFree(); TearDown();
+        SetUp(kRoom); TestSpillIsTheLastResort(); TearDown();
+        SetUp(kRoom); TestWhatIsFreeGoesAheadOfASpill(); TearDown();
     }
 
     void TestMallocIsOutOfReachOfTheHost() {
@@ -1127,6 +1133,55 @@ public:
             assert(pool_->GetFreeBytes() >= size);
             CheckStatus(cudaMalloc(&other, size));
             CheckStatus(cudaFree(other));
+        }
+    }
+
+    bool RunsOut(size_t size) {
+        size_t used = pool_->GetUsedBytes();
+        try {
+            pool_->Malloc(size);
+        } catch (const OutOfMemoryError& e) {
+            assert(pool_->GetUsedBytes() == used);
+            return true;
+        }
+        return false;
+    }
+
+    void TestSpillIsTheLastResort() {
+        size_t quarter = kRoom / 4;
+        std::vector<intptr_t> ptrs;
+
+        for (int i = 0; i < 4; ++i) ptrs.push_back(pool_->Malloc(quarter));
+        assert(RunsOut(quarter));
+        pool_->FreeAllBlocks();
+        assert(pool_->GetTotalBytes() == kRoom);
+        ptrs.push_back(pool_->Malloc(quarter, 0, true));
+        assert(pool_->GetTotalBytes() == kRoom + quarter);
+
+        // Once let through, the next one is let through for a while.
+        pool_->FreeAllBlocks();
+        ptrs.push_back(pool_->Malloc(quarter));
+        assert(RunsOut(quarter));
+
+        // And is over with what it was for.
+        for (intptr_t ptr : ptrs) pool_->Free(ptr, 0);
+        ptrs.assign(1, pool_->Malloc(quarter));
+        assert(pool_->GetTotalBytes() == quarter);
+        for (int i = 0; i < 3; ++i) ptrs.push_back(pool_->Malloc(quarter));
+        assert(RunsOut(quarter));
+        for (intptr_t ptr : ptrs) pool_->Free(ptr, 0);
+    }
+
+    void TestWhatIsFreeGoesAheadOfASpill() {
+        for (size_t writes : {0, 1}) {
+            intptr_t p = pool_->Malloc(kRoom / 2);
+            intptr_t q = pool_->Malloc(kRoom / 2);
+            pool_->Free(p, writes);
+            pool_->Free(q, writes);
+            p = pool_->Malloc(kRoom / 4 * 3);
+            assert(pool_->GetTotalBytes() <= kRoom);
+            pool_->Free(p, writes);
+            pool_->FreeAllBlocks();
         }
     }
 };

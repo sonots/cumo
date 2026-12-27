@@ -41,10 +41,10 @@ struct pool_error {
 };
 
 static enum pool_outcome
-pool_malloc(size_t size, char **ptr, struct pool_error *err)
+pool_malloc(size_t size, bool may_spill, char **ptr, struct pool_error *err)
 {
     try {
-        *ptr = reinterpret_cast<char*>(pool.Malloc(size, cumo_cuda_stream()));
+        *ptr = reinterpret_cast<char*>(pool.Malloc(size, cumo_cuda_stream(), may_spill));
         return POOL_OK;
     } catch (const cumo::internal::CUDARuntimeError& e) {
         err->status = e.status();
@@ -105,12 +105,12 @@ cumo_cuda_runtime_malloc(size_t size)
         return reinterpret_cast<char*>(raw);
     }
 
-    outcome = pool_malloc(size, &ptr, &err);
+    outcome = pool_malloc(size, false, &ptr, &err);
     if (outcome == POOL_OUT_OF_MEMORY) {
         cumo_cuda_cufft_drop_plans();
         // retry after GC
         rb_funcall(rb_define_module("GC"), rb_intern("start"), 0);
-        outcome = pool_malloc(size, &ptr, &err);
+        outcome = pool_malloc(size, true, &ptr, &err);
     }
 
     switch (outcome) {

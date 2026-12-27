@@ -12518,7 +12518,7 @@ class NArrayTest < Test::Unit::TestCase
         begin
           a = Cumo::Int8.new(n).allocate
         rescue Cumo::CUDA::OutOfMemoryError
-          omit("this device does not allocate more than it has")
+          omit("this device does not allocate that much")
         end
         a[[0, 1, n - 1]] = [1, 2, 3]
         got = []

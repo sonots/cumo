@@ -177,7 +177,9 @@ class DevicePool {
 public:
     virtual ~DevicePool() {}
 
-    virtual intptr_t Malloc(size_t size, cudaStream_t stream_ptr) = 0;
+    // may_spill is what a caller passes that has collected the garbage already,
+    // see DriverMemoryPool.
+    virtual intptr_t Malloc(size_t size, cudaStream_t stream_ptr, bool may_spill) = 0;
 
     // Returns false if this pool did not allocate the pointer, in which case
     // nothing was freed.
@@ -230,7 +232,7 @@ public:
         CheckStatus(cudaGetDevice(&device_id_));
     }
 
-    intptr_t Malloc(size_t size, cudaStream_t stream_ptr = 0) override;
+    intptr_t Malloc(size_t size, cudaStream_t stream_ptr = 0, bool may_spill = false) override;
 
     // The chunk goes back to the arena it records. Only a chunk of a destroyed
     // stream keeps writes.
@@ -407,6 +409,11 @@ public:
 // freed chunk is kept here until a wait for the whole device has come back.
 // Until then only the stream it was allocated on can have it again, as in the
 // arenas of the pool above.
+//
+// Windows does not refuse an allocation the GPU has no room for. It puts it in
+// the memory of the host, where the GPU is several times slower. So such an
+// allocation is taken for a failed one, for the caller to collect the garbage,
+// and let through only if there is still no room after that.
 class DriverMemoryPool : public DevicePool {
 private:
     struct Block {
@@ -427,13 +434,21 @@ private:
     static constexpr size_t kKeptBytes = size_t{256} << 20;
 
     int device_id_;
+    size_t room_; // what was free on the device before the pool took any
     cudaMemPool_t pool_ = nullptr;
     std::unordered_map<intptr_t, Block> in_use_;
     size_t used_bytes_ = 0;
     std::multimap<std::pair<cudaStream_t, size_t>, Kept> kept_; // by stream and size
     std::vector<Kept> retired_; // kept, of streams that were destroyed
     size_t kept_bytes_ = 0; // of both
+    size_t checked_bytes_ = 0; // up to this total, no need to look for a spill
+    size_t spilled_bytes_ = 0; // in use when a spill was let through, or 0
     std::mutex mutex_;
+
+    // Null if there is no room.
+    void* TryMalloc(size_t size, cudaStream_t stream_ptr, bool may_spill);
+
+    bool Spills(size_t total) const;
 
     // Hands over what is kept and was freed when no more than `writes` writes
     // had been queued.
@@ -449,14 +464,14 @@ private:
     void GiveBackAfterWait();
 
 public:
-    explicit DriverMemoryPool(int device_id);
+    DriverMemoryPool(int device_id, size_t room);
 
     ~DriverMemoryPool() override;
 
     DriverMemoryPool(const DriverMemoryPool&) = delete;
     DriverMemoryPool& operator=(const DriverMemoryPool&) = delete;
 
-    intptr_t Malloc(size_t size, cudaStream_t stream_ptr = 0) override;
+    intptr_t Malloc(size_t size, cudaStream_t stream_ptr = 0, bool may_spill = false) override;
 
     bool Free(intptr_t ptr, size_t writes) override;
 
@@ -562,8 +577,8 @@ public:
     //     stream_ptr (cudaStream_t): Get the memory from the arena of given stream
     // Returns:
     //     intptr_t: Pointer address to the allocated buffer.
-    intptr_t Malloc(size_t size, cudaStream_t stream_ptr = 0) {
-        return GetPool().Malloc(size, stream_ptr);
+    intptr_t Malloc(size_t size, cudaStream_t stream_ptr = 0, bool may_spill = false) {
+        return GetPool().Malloc(size, stream_ptr, may_spill);
     }
 
     // Frees the memory, to the pool
