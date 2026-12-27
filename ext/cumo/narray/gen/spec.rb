@@ -271,7 +271,7 @@ if !is_bit
   map_desc = "Returns an array of the same class holding the result of the block for each element."
   map_desc += " A float the block returns is truncated toward zero, and a value too large for the class wraps around." if is_int && !is_object
   map_desc += " A nonempty array raises LocalJumpError when no block is given."
-  unary "map", desc: map_desc
+  def_method "map", desc: map_desc
 end
 def_method "each_with_index"
 
@@ -305,7 +305,7 @@ if is_bit
   def_method "mask"
 else
 
-def_method "map_with_index"
+def_method "map_with_index", "map"
 
 # Arithmetic
 

@@ -272,7 +272,31 @@ module Cumo::CUDA
       omit "a launch waits for its kernel here" if ENV["CUDA_LAUNCH_BLOCKING"] == "1"
     end
 
-    test "a host loop waits for every stream where the host may not touch memory while a kernel runs" do
+    test "what a host loop answers is there for a stream used right after it" do
+      omit_unless_launches_return_early
+      n = 50_000
+      a = Cumo::DFloat.new(n).seq
+      objects = Cumo::RObject.cast(a)
+      loops = {
+        map: -> { a.map { |x| x } },
+        map_with_index: -> { a.map_with_index { |x, _i| x } },
+        cast_of_robject: -> { Cumo::DFloat.cast(objects) }
+      }
+      streams = [Stream.null, Stream.new(non_blocking: true)]
+      loops.to_a.product([streams, streams.reverse]).each do |(name, body), (current, after)|
+        5.times do
+          current.use
+          # Leaves something else in the chunk the result takes.
+          Cumo::DFloat.new(n).fill(-1).free
+          result = body.call
+          after.use
+          assert_equal(0, result.ne(a).count_true.to_i, name.to_s)
+          Runtime.cudaDeviceSynchronize
+        end
+      end
+    end
+
+    test "a host loop reads and writes around other streams where the host may not touch memory while a kernel runs" do
       omit_unless_launches_return_early
       omit "the host may touch memory meanwhile here" if host_may_touch_memory_while_a_kernel_runs?
       x = Cumo::SFloat.new(4096).fill(1)
@@ -300,7 +324,9 @@ module Cumo::CUDA
           v + 1
         end
         message = "#{name}, inplace: #{inplace}, at: #{at}, queued #{queued}, null: #{current.null?}"
-        assert(event.done?, message)
+        # An element written in place goes through the null stream, after every
+        # other one.
+        assert(event.done?, message) if inplace
         assert_equal(want, got.to_a, message)
         Runtime.cudaStreamDestroy(other) unless queued == :before_and_destroyed
       end

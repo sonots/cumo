@@ -1,4 +1,4 @@
-<% if type_name == 'robject' || name == 'map' %>
+<% if type_name == 'robject' %>
 <% else %>
 void <%="cumo_#{c_iter}_kernel_launch"%>(cumo_na_iarray_t* a1, cumo_na_iarray_t* a2, cumo_na_indexer_t* indexer, int* divzero);
 <% end %>
@@ -6,7 +6,7 @@ void <%="cumo_#{c_iter}_kernel_launch"%>(cumo_na_iarray_t* a1, cumo_na_iarray_t*
 static void
 <%=c_iter%>(cumo_na_loop_t *const lp)
 {
-    <% if type_name == 'robject' || name == 'map' %>
+    <% if type_name == 'robject' %>
     size_t  n;
     char   *p1, *p2;
     ssize_t s1, s2;
@@ -20,30 +20,19 @@ static void
     {
         size_t i;
         dtype x;
-        <% if name == 'map' %>
-        // RObject data is host memory, which no loop stages and no kernel touches.
-        int managed = <%= type_name == 'robject' ? '0' : '1' %>;
-        int counts = <%= type_name == 'robject' ? '0' : 'cumo_na_ndloop_writes_existing(lp)' %>;
-        if (managed && cumo_cuda_runtime_sync_if_busy()) { CUMO_SHOW_SYNCHRONIZE_FIXME_WARNING_ONCE("<%=name%>", "<%=type_name%>"); }
-        <% else %>
         CUMO_SHOW_SYNCHRONIZE_FIXME_WARNING_ONCE("<%=name%>", "<%=type_name%>");
-        <% end %>
         if (idx1) {
             if (idx2) {
                 for (i=0; i<n; i++) {
                     CUMO_GET_DATA_INDEX(p1,idx1,dtype,x);
                     x = m_<%=name%>(x);
-                    <% if name == 'map' %>if (managed && cumo_cuda_runtime_sync_if_busy()) { CUMO_SHOW_SYNCHRONIZE_FIXME_WARNING_ONCE("<%=name%>", "<%=type_name%>"); }<% end %>
                     CUMO_SET_DATA_INDEX(p2,idx2,dtype,x);
-                    <% if name == 'map' %>if (counts) cumo_na_ndloop_wrote(lp);<% end %>
                 }
             } else {
                 for (i=0; i<n; i++) {
                     CUMO_GET_DATA_INDEX(p1,idx1,dtype,x);
                     x = m_<%=name%>(x);
-                    <% if name == 'map' %>if (managed && cumo_cuda_runtime_sync_if_busy()) { CUMO_SHOW_SYNCHRONIZE_FIXME_WARNING_ONCE("<%=name%>", "<%=type_name%>"); }<% end %>
                     CUMO_SET_DATA_STRIDE(p2,s2,dtype,x);
-                    <% if name == 'map' %>if (counts) cumo_na_ndloop_wrote(lp);<% end %>
                 }
             }
         } else {
@@ -51,9 +40,7 @@ static void
                 for (i=0; i<n; i++) {
                     CUMO_GET_DATA_STRIDE(p1,s1,dtype,x);
                     x = m_<%=name%>(x);
-                    <% if name == 'map' %>if (managed && cumo_cuda_runtime_sync_if_busy()) { CUMO_SHOW_SYNCHRONIZE_FIXME_WARNING_ONCE("<%=name%>", "<%=type_name%>"); }<% end %>
                     CUMO_SET_DATA_INDEX(p2,idx2,dtype,x);
-                    <% if name == 'map' %>if (counts) cumo_na_ndloop_wrote(lp);<% end %>
                 }
             } else {
                 //<% if need_align %>
@@ -62,14 +49,7 @@ static void
                     if (s1 == sizeof(dtype) &&
                         s2 == sizeof(dtype) ) {
                         for (i=0; i<n; i++) {
-                            <% if name == 'map' %>
-                            x = m_<%=name%>(((dtype*)p1)[i]);
-                            if (managed && cumo_cuda_runtime_sync_if_busy()) { CUMO_SHOW_SYNCHRONIZE_FIXME_WARNING_ONCE("<%=name%>", "<%=type_name%>"); }
-                            ((dtype*)p2)[i] = x;
-                            if (counts) cumo_na_ndloop_wrote(lp);
-                            <% else %>
                             ((dtype*)p2)[i] = m_<%=name%>(((dtype*)p1)[i]);
-                            <% end %>
                         }
                         return;
                     }
@@ -77,14 +57,7 @@ static void
                         cumo_is_aligned_step(s2,sizeof(dtype)) ) {
                         //<% end %>
                         for (i=0; i<n; i++) {
-                            <% if name == 'map' %>
-                            x = m_<%=name%>(*(dtype*)p1);
-                            if (managed && cumo_cuda_runtime_sync_if_busy()) { CUMO_SHOW_SYNCHRONIZE_FIXME_WARNING_ONCE("<%=name%>", "<%=type_name%>"); }
-                            *(dtype*)p2 = x;
-                            if (counts) cumo_na_ndloop_wrote(lp);
-                            <% else %>
                             *(dtype*)p2 = m_<%=name%>(*(dtype*)p1);
-                            <% end %>
                             p1 += s1;
                             p2 += s2;
                         }
@@ -95,9 +68,7 @@ static void
                 for (i=0; i<n; i++) {
                     CUMO_GET_DATA_STRIDE(p1,s1,dtype,x);
                     x = m_<%=name%>(x);
-                    <% if name == 'map' %>if (managed && cumo_cuda_runtime_sync_if_busy()) { CUMO_SHOW_SYNCHRONIZE_FIXME_WARNING_ONCE("<%=name%>", "<%=type_name%>"); }<% end %>
                     CUMO_SET_DATA_STRIDE(p2,s2,dtype,x);
-                    <% if name == 'map' %>if (counts) cumo_na_ndloop_wrote(lp);<% end %>
                 }
                 //<% end %>
             }
@@ -133,7 +104,7 @@ static VALUE
 {
     cumo_ndfunc_arg_in_t ain[1] = {{cT,0}};
     cumo_ndfunc_arg_out_t aout[1] = {{cT,0}};
-    //<% if type_name == 'robject' || name == 'map' %>
+    //<% if type_name == 'robject' %>
     cumo_ndfunc_t ndf = {<%=c_iter%>, CUMO_FULL_LOOP, 1,1, ain,aout};
     <% else %>
     cumo_ndfunc_t ndf = {<%=c_iter%>, CUMO_STRIDE_LOOP|CUMO_NDF_INDEXER_LOOP|CUMO_NDF_ANY_ORDER, 1,1, ain,aout};

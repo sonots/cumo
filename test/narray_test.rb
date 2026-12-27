@@ -3317,6 +3317,109 @@ class NArrayTest < Test::Unit::TestCase
     assert { Cumo::DFloat[1, 2].map { nil }.to_a.all? { |x| x.nan? } }
   end
 
+  sub_test_case "map and map_with_index" do
+    def views(dtype)
+      {
+        "whole" => ->(a) { a },
+        "slice" => ->(a) { a[1..2, 1..3] },
+        "transposed" => ->(a) { a.transpose },
+        "reversed" => ->(a) { a[(3..0).step(-1), (4..0).step(-2)] },
+        "index" => ->(a) { a[[3, 0], [4, 1, 2]] },
+        "column" => ->(a) { a[true, 2] },
+        "0-dim" => ->(a) { a[1, 2] },
+        "empty" => ->(a) { a[0...0, true] }
+      }.map { |label, pick| ["#{dtype} #{label}", dtype.new(4, 5).seq(1), pick] }
+    end
+
+    [
+      Cumo::Int8, Cumo::Int16, Cumo::Int32, Cumo::Int64,
+      Cumo::UInt8, Cumo::UInt16, Cumo::UInt32, Cumo::UInt64,
+      Cumo::HFloat, Cumo::BFloat, Cumo::SFloat, Cumo::DFloat,
+      Cumo::SComplex, Cumo::DComplex, Cumo::RObject
+    ].each do |dtype|
+      test "#{dtype} answers a new array, or writes in place" do
+        views(dtype).each do |label, a, pick|
+          %i[map map_with_index].each do |meth|
+            a.seq(1)
+            before = a.to_a
+            view = pick[a]
+            want = (view * 2).to_a
+            yielded = 0
+            got = view.public_send(meth) { |x, *_i| (yielded += 1) && (x * 2) }
+            assert_equal([dtype, view.shape, want], [got.class, got.shape, got.to_a], "#{label} #{meth}")
+            assert_equal(view.size, yielded, "#{label} #{meth} yields once per element")
+            assert_equal(before, a.to_a, "#{label} #{meth} leaves its source")
+            expected = a.dup
+            pick[expected].store(want) unless view.empty?
+            view.inplace.public_send(meth) { |x, *_i| x * 2 }
+            assert_equal(expected.to_a, a.to_a, "#{label} #{meth} in place")
+          end
+        end
+      end
+    end
+
+    test "the result is ready for the kernel after it" do
+      a = Cumo::DFloat.new(300, 300).seq
+      3.times do |i|
+        assert_equal((2 * a.sum) + (90_000 * i), (a.map { |x| x + i } + a).sum)
+        assert_equal((2 * a.sum) + (90_000 * i), (a.map_with_index { |x, *_| x + i } + a).sum)
+      end
+    end
+
+    test "a block that runs a kernel writes the elements around it" do
+      a = Cumo::DFloat.new(4, 5).seq
+      want = (a * 2).to_a
+      %i[map map_with_index].each do |meth|
+        assert_equal(want, a.public_send(meth) { |x, *_| (a[0, 0] + x).to_a[0] + x }.to_a, meth.to_s)
+      end
+    end
+
+    test "map_with_index yields the subscripts of each element" do
+      views(Cumo::Int32).each do |label, a, pick|
+        view = pick[a.seq(1)]
+        next if view.shape.empty?
+
+        got = []
+        view.map_with_index { |x, *i| (got << i) && x }
+        first, *rest = view.shape.map { |n| Array(0...n) }
+        assert_equal(first.product(*rest), got, label)
+      end
+    end
+
+    test "an element visited twice in place is written twice, whatever the block runs" do
+      %i[map map_with_index].product([[0, 0, 1, 1], [0, 1, 0, 1]], [false, true]).each do |meth, at, kernel|
+        a = Cumo::Int32[1, 2, 3]
+        a[at].inplace.public_send(meth) do |x, *_|
+          a + 1 if kernel
+          x + 10
+        end
+        assert_equal([21, 22, 3], a.to_a, "#{meth} #{at} #{kernel}")
+      end
+    end
+
+    test "a block sees the elements already written in place" do
+      %i[map map_with_index].each do |meth|
+        a = Cumo::Int32.new(4).fill(1)
+        sums = []
+        a.inplace.public_send(meth) do |x, *_|
+          sums << Integer(a.sum)
+          x + 1
+        end
+        assert_equal([4, 5, 6, 7], sums, meth.to_s)
+      end
+    end
+
+    test "leaving early keeps what was written in place" do
+      %i[map map_with_index].each do |meth|
+        a = Cumo::Int32.new(5).seq
+        assert_equal(:left, a.public_send(meth) { |x, *_| x == 3 ? (break :left) : x + 10 })
+        assert_equal([0, 1, 2, 3, 4], a.to_a)
+        assert_raise(IndexError) { a.inplace.public_send(meth) { |x, *_| x == 3 ? raise(IndexError) : x + 10 } }
+        assert_equal([10, 11, 12, 3, 4], a.to_a, meth.to_s)
+      end
+    end
+  end
+
   test "Cumo::RObject#rand stays within range" do
     # m_rand multiplied by the raw VALUE instead of NUM2DBL(max),
     # so the generated values fell outside the requested interval.
@@ -12316,7 +12419,9 @@ class NArrayTest < Test::Unit::TestCase
           got = []
           v.each_with_index { |x, *i| got << [x, i] }
           assert_equal(want, got.map(&:first), "#{label} each_with_index")
-          assert_equal(want.map { |x| x + 1 }, v.map_with_index { |x, *_i| x + 1 }.to_binary.unpack("d*"), "#{label} map_with_index")
+          %i[map map_with_index].each do |meth|
+            assert_equal(want.map { |x| x + 1 }, v.public_send(meth) { |x, *_i| x + 1 }.to_binary.unpack("d*"), "#{label} #{meth}")
+          end
           assert_equal(want.map { |x| format("%d", x) }, v.format_to_a("%d").flatten, "#{label} format_to_a")
           assert_equal(want, Cumo::RObject.cast(v).to_a.flatten, "#{label} RObject")
         end
@@ -12449,6 +12554,41 @@ class NArrayTest < Test::Unit::TestCase
         end
         assert_equal([1.0, 8_997_001.0].product([3002.0, 8_994_002.0]), got)
       end
+    end
+
+    test "an Enumerator that is held goes on after the GC" do
+      a = Cumo::DFloat.new(40_000).seq
+      %i[each each_with_index map map_with_index].each do |meth|
+        e = a.to_enum(meth)
+        got = [e.next]
+        3.times do |i|
+          GC.start
+          assert_equal([i, 39_999 + i], (a + i).to_a.values_at(0, -1))
+          got << e.next
+        end
+        assert_equal([0, 1, 2, 3], got.map { |x| Array(x)[0] }, meth.to_s)
+      end
+    end
+
+    test "an Enumerator left behind does not leak its copy, nor one of a thread that ended" do
+      omit "needs /proc/self/status" unless File.readable?("/proc/self/status")
+      a = Cumo::DFloat.new(1_000_000).seq
+      rss = -> { File.read("/proc/self/status")[/VmRSS:\s+(\d+)/, 1].to_i }
+      %i[each each_with_index map map_with_index].each do |meth|
+        leave = lambda do |times|
+          times.times do
+            a.to_enum(meth).next
+            a.inplace.to_enum(meth).next
+            2.times { Thread.new { a.inplace.to_enum(meth).next }.join }
+            GC.start
+          end
+        end
+        leave.call(3)
+        before = rss.call
+        leave.call(10)
+        assert_operator(rss.call - before, :<, 60_000, meth.to_s)
+      end
+      assert_equal([0.0, 999_999.0], a.to_a.values_at(0, -1))
     end
 
     test "each reads a row a pinned copy rewrote" do

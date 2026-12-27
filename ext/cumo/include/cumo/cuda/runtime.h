@@ -54,10 +54,11 @@ cumo_cuda_runtime_note_device_write(void)
 typedef struct {
     char  *ptr;
     size_t size;
-    bool   cached;
+    struct cumo_cuda_stage_slot *slot; // the kept one it is, or NULL
 } cumo_cuda_stage_t;
 
 void cumo_cuda_runtime_stage_alloc(cumo_cuda_stage_t *stage, size_t bytes);
+// On any thread, also after the one that asked for it has ended.
 void cumo_cuda_runtime_stage_free(cumo_cuda_stage_t *stage);
 
 // A failure stays as the runtime's last error until something reads it,
@@ -171,6 +172,9 @@ cudaError_t cumo_cuda_runtime_memcpy_to_host(void *dst, const void *src, size_t 
 // returns. It comes after the work of every stream, and before any later work.
 // It raises what fails.
 void cumo_cuda_runtime_memcpy_from_host(void *dst, const void *src, size_t bytes);
+
+// Whether the host may write managed memory of the device while a kernel runs.
+int cumo_cuda_runtime_host_shares_memory(void);
 
 typedef struct {
     pthread_key_t key;
