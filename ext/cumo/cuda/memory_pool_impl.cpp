@@ -511,7 +511,7 @@ public:
     }
 };
 
-DriverMemoryPool::DriverMemoryPool(int device_id, size_t room) : device_id_(device_id), room_(room) {
+DriverMemoryPool::DriverMemoryPool(int device_id) : device_id_(device_id) {
     cudaMemPoolProps props;
     uint64_t keep = std::numeric_limits<uint64_t>::max();
     int off = 0;
@@ -544,7 +544,17 @@ intptr_t DriverMemoryPool::Malloc(size_t size, cudaStream_t stream_ptr, bool may
     }
     size = (size + kRoundSize - 1) / kRoundSize * kRoundSize;
 
-    bool keeps_too_much, spill_is_over;
+    bool spill_is_over;
+    {
+        std::lock_guard<std::mutex> lock{mutex_};
+        spill_is_over = used_bytes_ + size < spilled_bytes_ / 4 * 3;
+    }
+    if (spill_is_over) {
+        // What was put in the memory of the host stays there otherwise.
+        FreeAllBlocks();
+    }
+
+    bool keeps_too_much;
     {
         std::lock_guard<std::mutex> lock{mutex_};
         auto it = kept_.find({stream_ptr, size});
@@ -557,15 +567,8 @@ intptr_t DriverMemoryPool::Malloc(size_t size, cudaStream_t stream_ptr, bool may
             return kept;
         }
         keeps_too_much = kept_bytes_ > std::max(used_bytes_, kKeptBytes);
-        spill_is_over = used_bytes_ + size < spilled_bytes_ / 4 * 3;
-        if (spill_is_over) {
-            spilled_bytes_ = 0;
-        }
     }
-    if (spill_is_over) {
-        // What was put in the memory of the host stays there otherwise.
-        FreeAllBlocks();
-    } else if (keeps_too_much) {
+    if (keeps_too_much) {
         GiveBackAfterWait();
     }
 
@@ -577,51 +580,62 @@ intptr_t DriverMemoryPool::Malloc(size_t size, cudaStream_t stream_ptr, bool may
             throw OutOfMemoryError(size, size + GetTotalBytes());
         }
     }
-
-    std::lock_guard<std::mutex> lock{mutex_};
-    in_use_[reinterpret_cast<intptr_t>(ptr)] = Block{size, stream_ptr, false};
-    used_bytes_ += size;
     return reinterpret_cast<intptr_t>(ptr);
 }
 
 void* DriverMemoryPool::TryMalloc(size_t size, cudaStream_t stream_ptr, bool may_spill) {
+    size_t total = GetTotalBytes(), checked;
+    bool spills = false;
+    {
+        std::lock_guard<std::mutex> lock{mutex_};
+        checked = checked_bytes_;
+    }
+    // Ahead of the allocation where the pool cannot but grow: one that spills
+    // can push out what is on the device.
+    bool grows = size > total - GetAttribute(cudaMemPoolAttrUsedMemCurrent) && total + size > checked;
+    if (grows) {
+        spills = size > DeviceFreeBytes();
+        if (spills && !may_spill) {
+            return nullptr;
+        }
+    }
+
     void* ptr = nullptr;
     cudaError_t status = cudaMallocFromPoolAsync(&ptr, size, pool_, stream_ptr);
-
     if (status == cudaErrorMemoryAllocation) {
         cudaGetLastError();
         return nullptr;
     }
     CheckStatus(status);
 
-    size_t total = GetTotalBytes();
-    {
-        std::lock_guard<std::mutex> lock{mutex_};
-        if (total <= checked_bytes_) {
-            return ptr;
+    total = GetTotalBytes();
+    if (!grows && total > checked) {
+        // It grew as what is free in it is in pieces.
+        spills = DeviceFreeBytes() == 0;
+        if (spills && !may_spill) {
+            // On its own stream, for the allocation to come first.
+            CheckStatus(cudaFreeAsync(ptr, stream_ptr));
+            return nullptr;
         }
-    }
-    bool spills = Spills(total);
-    if (spills && !may_spill) {
-        GiveBack({reinterpret_cast<intptr_t>(ptr)});
-        return nullptr;
     }
 
     std::lock_guard<std::mutex> lock{mutex_};
-    // A program that needs more than the GPU has is not to collect its garbage
-    // for every array.
-    checked_bytes_ = spills ? total + std::max(total / 8, kKeptBytes) : total;
-    spilled_bytes_ = spills ? used_bytes_ + size : 0;
+    in_use_[reinterpret_cast<intptr_t>(ptr)] = Block{size, stream_ptr, false};
+    used_bytes_ += size;
+    if (total > checked_bytes_) {
+        // A program that needs more than the GPU has is not to collect its
+        // garbage for every array.
+        checked_bytes_ = spills ? total + std::max(total / 8, kKeptBytes) : total;
+        spilled_bytes_ = spills ? used_bytes_ : 0;
+    }
     return ptr;
 }
 
-// What is free tells of all that takes memory. It is an estimate of the OS
-// though, and the pool alone can have taken more than there ever was.
-bool DriverMemoryPool::Spills(size_t total) const {
+size_t DriverMemoryPool::DeviceFreeBytes() {
     size_t free_bytes, total_bytes;
 
     CheckStatus(cudaMemGetInfo(&free_bytes, &total_bytes));
-    return free_bytes == 0 || total > room_;
+    return free_bytes;
 }
 
 bool DriverMemoryPool::Free(intptr_t ptr, size_t writes) {
@@ -715,6 +729,9 @@ void DriverMemoryPool::FreeAllBlocks() {
     CheckStatus(cudaMemPoolTrimTo(pool_, 0));
 
     std::lock_guard<std::mutex> lock{mutex_};
+    if (used_bytes_ < spilled_bytes_ / 4 * 3) {
+        spilled_bytes_ = 0;
+    }
     if (spilled_bytes_ == 0) {
         checked_bytes_ = 0;
     }
@@ -755,11 +772,15 @@ size_t DriverMemoryPool::GetUsedBytes() {
     return used_bytes_;
 }
 
-size_t DriverMemoryPool::GetTotalBytes() {
-    uint64_t reserved = 0;
+size_t DriverMemoryPool::GetAttribute(cudaMemPoolAttr attr) {
+    uint64_t value = 0;
 
-    CheckStatus(cudaMemPoolGetAttribute(pool_, cudaMemPoolAttrReservedMemCurrent, &reserved));
-    return static_cast<size_t>(reserved);
+    CheckStatus(cudaMemPoolGetAttribute(pool_, attr, &value));
+    return static_cast<size_t>(value);
+}
+
+size_t DriverMemoryPool::GetTotalBytes() {
+    return GetAttribute(cudaMemPoolAttrReservedMemCurrent);
 }
 
 size_t DriverMemoryPool::GetFreeBytes() {
@@ -773,9 +794,7 @@ size_t DriverMemoryPool::GetFreeBytes() {
 std::unique_ptr<DevicePool> MemoryPool::MakePool(int device_id) {
 #if CUDART_VERSION >= 11030
     if (UsesDriverPool(device_id)) {
-        size_t free_bytes, total_bytes;
-        CheckStatus(cudaMemGetInfo(&free_bytes, &total_bytes));
-        return std::unique_ptr<DevicePool>(new DriverMemoryPool(device_id, free_bytes));
+        return std::unique_ptr<DevicePool>(new DriverMemoryPool(device_id));
     }
 #else
     (void)device_id;

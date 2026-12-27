@@ -434,7 +434,6 @@ private:
     static constexpr size_t kKeptBytes = size_t{256} << 20;
 
     int device_id_;
-    size_t room_; // what was free on the device before the pool took any
     cudaMemPool_t pool_ = nullptr;
     std::unordered_map<intptr_t, Block> in_use_;
     size_t used_bytes_ = 0;
@@ -448,7 +447,7 @@ private:
     // Null if there is no room.
     void* TryMalloc(size_t size, cudaStream_t stream_ptr, bool may_spill);
 
-    bool Spills(size_t total) const;
+    size_t GetAttribute(cudaMemPoolAttr attr);
 
     // Hands over what is kept and was freed when no more than `writes` writes
     // had been queued.
@@ -463,8 +462,12 @@ private:
 
     void GiveBackAfterWait();
 
+protected:
+    // What is left for all that takes memory of the device, by the OS.
+    virtual size_t DeviceFreeBytes();
+
 public:
-    DriverMemoryPool(int device_id, size_t room);
+    explicit DriverMemoryPool(int device_id);
 
     ~DriverMemoryPool() override;
 

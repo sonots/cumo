@@ -5,6 +5,7 @@
 #include <cstring>
 #include <memory>
 #include <iostream>
+#include <random>
 #include <thread>
 #include <vector>
 
@@ -850,14 +851,28 @@ public:
 };
 
 #if CUDART_VERSION >= 11030
+// Few devices let an allocation spill. This one has room for as much as it is
+// told, and lets the rest through.
+class CrowdedPool : public DriverMemoryPool {
+public:
+    size_t room = static_cast<size_t>(1) << 30;
+    size_t most = 0;
+
+    CrowdedPool() : DriverMemoryPool(0) {}
+
+protected:
+    size_t DeviceFreeBytes() override {
+        size_t total = GetTotalBytes();
+        most = std::max(most, total);
+        return room > total ? room - total : 0;
+    }
+};
+
 // A device can have this pool whichever kind of memory MemoryPool picks for it.
 class TestDriverMemoryPool {
 private:
     std::shared_ptr<DriverMemoryPool> pool_;
-
-    // Few devices let an allocation spill. A pool that was told of less room
-    // than there is does as on one of them.
-    static constexpr size_t kRoom = static_cast<size_t>(1) << 30;
+    std::shared_ptr<CrowdedPool> crowded_;
 
     static size_t DeviceFree() {
         size_t free_bytes, total_bytes;
@@ -878,11 +893,17 @@ private:
     }
 
 public:
-    void SetUp(size_t room = DeviceFree()) { pool_ = std::make_shared<DriverMemoryPool>(0, room); }
+    void SetUp() { pool_ = std::make_shared<DriverMemoryPool>(0); }
+
+    void SetUpCrowded() {
+        crowded_ = std::make_shared<CrowdedPool>();
+        pool_ = crowded_;
+    }
 
     // What a test leaves kept would stay taken after the pool is gone.
     void TearDown() {
         pool_->FreeAllBlocks();
+        crowded_.reset();
         pool_.reset();
     }
 
@@ -906,8 +927,12 @@ public:
         SetUp(); TestKeptUntilTheDeviceWasWaitedFor(); TearDown();
         SetUp(); TestFreeOnAnotherThread(); TearDown();
         SetUp(); TestOtherAllocationTakesWhatIsFree(); TearDown();
-        SetUp(kRoom); TestSpillIsTheLastResort(); TearDown();
-        SetUp(kRoom); TestWhatIsFreeGoesAheadOfASpill(); TearDown();
+        SetUpCrowded(); TestSpillIsTheLastResort(); TearDown();
+        SetUpCrowded(); TestSpillIsOverOnceAllIsFree(); TearDown();
+        SetUpCrowded(); TestWhatIsFreeGoesAheadOfASpill(); TearDown();
+        SetUpCrowded(); TestNothingSpillsUnasked(); TearDown();
+        SetUpCrowded(); TestSpillIsToldAheadOfTheAllocation(); TearDown();
+        SetUpCrowded(); TestRoomComesAndGoes(); TearDown();
     }
 
     void TestMallocIsOutOfReachOfTheHost() {
@@ -1148,23 +1173,22 @@ public:
     }
 
     void TestSpillIsTheLastResort() {
-        size_t quarter = kRoom / 4;
+        size_t room = crowded_->room, quarter = room / 4;
         std::vector<intptr_t> ptrs;
 
         for (int i = 0; i < 4; ++i) ptrs.push_back(pool_->Malloc(quarter));
         assert(RunsOut(quarter));
-        pool_->FreeAllBlocks();
-        assert(pool_->GetTotalBytes() == kRoom);
+        assert(pool_->GetTotalBytes() == room);
         ptrs.push_back(pool_->Malloc(quarter, 0, true));
-        assert(pool_->GetTotalBytes() == kRoom + quarter);
+        assert(pool_->GetTotalBytes() == room + quarter);
 
         // Once let through, the next one is let through for a while.
         pool_->FreeAllBlocks();
         ptrs.push_back(pool_->Malloc(quarter));
         assert(RunsOut(quarter));
 
-        // And is over with what it was for.
-        for (intptr_t ptr : ptrs) pool_->Free(ptr, 0);
+        // And is over with what it was for, what is kept for a wait included.
+        for (intptr_t ptr : ptrs) pool_->Free(ptr, 1);
         ptrs.assign(1, pool_->Malloc(quarter));
         assert(pool_->GetTotalBytes() == quarter);
         for (int i = 0; i < 3; ++i) ptrs.push_back(pool_->Malloc(quarter));
@@ -1172,17 +1196,71 @@ public:
         for (intptr_t ptr : ptrs) pool_->Free(ptr, 0);
     }
 
+    void TestSpillIsOverOnceAllIsFree() {
+        size_t room = crowded_->room, quarter = room / 4;
+        intptr_t p = pool_->Malloc(room + quarter, 0, true);
+
+        pool_->Free(p, 0);
+        pool_->FreeAllBlocks();
+        p = pool_->Malloc(room);
+        assert(RunsOut(quarter));
+        pool_->Free(p, 0);
+    }
+
     void TestWhatIsFreeGoesAheadOfASpill() {
-        for (size_t writes : {0, 1}) {
-            intptr_t p = pool_->Malloc(kRoom / 2);
-            intptr_t q = pool_->Malloc(kRoom / 2);
-            pool_->Free(p, writes);
-            pool_->Free(q, writes);
-            p = pool_->Malloc(kRoom / 4 * 3);
-            assert(pool_->GetTotalBytes() <= kRoom);
-            pool_->Free(p, writes);
-            pool_->FreeAllBlocks();
+        size_t room = crowded_->room, half = room / 2;
+
+        // Kept for a wait, and so out of reach of CUDA.
+        intptr_t p = pool_->Malloc(half);
+        intptr_t q = pool_->Malloc(half);
+        pool_->Free(q, 1);
+        q = pool_->Malloc(half - kRoundSize);
+        assert(pool_->GetTotalBytes() <= room);
+        pool_->Free(p, 1);
+        pool_->Free(q, 1);
+    }
+
+    // The pool grows as well where what is free in it is in pieces.
+    void TestNothingSpillsUnasked() {
+        std::mt19937 random(1);
+        std::vector<intptr_t> live;
+
+        for (int i = 0; i < 1000; ++i) {
+            size_t size = (random() % (1 << 16) + 1) << 10;
+            while (pool_->GetUsedBytes() + size > crowded_->room / 4 * 3) {
+                std::swap(live[random() % live.size()], live.back());
+                pool_->Free(live.back(), 0);
+                live.pop_back();
+            }
+            try {
+                live.push_back(pool_->Malloc(size));
+                assert(pool_->GetTotalBytes() <= crowded_->room);
+            } catch (const OutOfMemoryError& e) {
+            }
         }
+        for (intptr_t ptr : live) pool_->Free(ptr, 0);
+    }
+
+    void TestSpillIsToldAheadOfTheAllocation() {
+        size_t room = crowded_->room;
+        intptr_t p = pool_->Malloc(room / 2);
+
+        assert(RunsOut(room));
+        assert(crowded_->most <= room);
+        pool_->Free(p, 0);
+    }
+
+    // Other programs take memory of the device too.
+    void TestRoomComesAndGoes() {
+        size_t room = crowded_->room;
+        intptr_t p = pool_->Malloc(room / 2);
+
+        crowded_->room = room / 2;
+        assert(RunsOut(room / 4));
+        crowded_->room = room * 2;
+        intptr_t q = pool_->Malloc(room);
+        pool_->Free(p, 0);
+        pool_->Free(q, 0);
     }
 };
 #endif
