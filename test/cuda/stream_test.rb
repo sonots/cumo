@@ -707,6 +707,7 @@ module Cumo::CUDA
     # from growing. Keeping them apart has to hand the memory back some other
     # way, or every stream a program destroys costs what it had cached.
     test "memory let go while one stream still has a write to it queued does not go to another" do
+      pool = MemoryPool.enable
       n = 1 << 18
       write_later(Cumo::SFloat.new(n).allocate, 1.0) # compiles the kernel
       streams = []
@@ -732,7 +733,8 @@ module Cumo::CUDA
         assert_equal(0, b.ne(1).count_true.to_i, name.to_s)
       end
     ensure
-      streams.each(&:destroy)
+      MemoryPool.disable unless pool
+      streams&.each(&:destroy)
     end
 
     test "a loop of streams that are used and destroyed does not grow the pool" do

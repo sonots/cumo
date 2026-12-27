@@ -417,8 +417,14 @@ private:
 
     struct Kept {
         intptr_t ptr;
+        size_t size;
         size_t writes; // as given to Free
     };
+
+    // A program that works on the null stream alone never waits for the device,
+    // and arrays of ever new sizes never find what is kept. Above this, and
+    // above what is in use, an allocation waits.
+    static constexpr size_t kKeptBytes = size_t{256} << 20;
 
     int device_id_;
     cudaMemPool_t pool_ = nullptr;
@@ -426,6 +432,7 @@ private:
     size_t used_bytes_ = 0;
     std::multimap<std::pair<cudaStream_t, size_t>, Kept> kept_; // by stream and size
     std::vector<Kept> retired_; // kept, of streams that were destroyed
+    size_t kept_bytes_ = 0; // of both
     std::mutex mutex_;
 
     // Hands over what is kept and was freed when no more than `writes` writes
@@ -434,6 +441,12 @@ private:
 
     // For chunks nothing can be writing.
     void GiveBack(const std::vector<intptr_t>& ptrs);
+
+    // The same, and waits for the null stream: CUDA lets others have only what
+    // it has seen the end of the free of.
+    void GiveBackForGood(const std::vector<intptr_t>& ptrs);
+
+    void GiveBackAfterWait();
 
 public:
     explicit DriverMemoryPool(int device_id);
@@ -514,6 +527,14 @@ private:
     }
 
     static std::unique_ptr<DevicePool> MakePool(int device_id);
+
+    // The pool of the current device, or null: without one it holds nothing.
+    DevicePool* FindPool() {
+        int id = device_id();
+        std::lock_guard<std::mutex> lock{pools_mutex_};
+        auto it = pools_.find(id);
+        return it == pools_.end() ? nullptr : it->second.get();
+    }
 
     // Every pool there is. An element of pools_ stays put once inserted, so
     // the pointers outlive the lock.
@@ -596,7 +617,9 @@ public:
 
     // Free all **non-split** chunks in all arenas
     void FreeAllBlocks() {
-        return GetPool().FreeAllBlocks();
+        if (DevicePool* mp = FindPool()) {
+            mp->FreeAllBlocks();
+        }
     }
 
     // Free all **non-split** chunks in specified arena
@@ -604,7 +627,9 @@ public:
     // Args:
     //     stream_ptr (cudaStream_t): Release free blocks in the arena of given stream
     void FreeAllBlocks(cudaStream_t stream_ptr) {
-        return GetPool().FreeAllBlocks(stream_ptr);
+        if (DevicePool* mp = FindPool()) {
+            mp->FreeAllBlocks(stream_ptr);
+        }
     }
 
     // See SingleDeviceMemoryPool::RetireStream. Every pool is asked, rather
@@ -619,15 +644,10 @@ public:
     }
 
     // See SingleDeviceMemoryPool::DeviceWaited. Only the pool of the device
-    // waited for is told, and no pool is made here: a device without one holds
-    // nothing.
+    // waited for is told.
     void DeviceWaited(size_t writes) {
-        int id = device_id();
-
-        std::lock_guard<std::mutex> lock{pools_mutex_};
-        auto it = pools_.find(id);
-        if (it != pools_.end() && it->second != nullptr) {
-            it->second->DeviceWaited(writes);
+        if (DevicePool* mp = FindPool()) {
+            mp->DeviceWaited(writes);
         }
     }
 

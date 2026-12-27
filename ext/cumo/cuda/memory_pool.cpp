@@ -81,6 +81,8 @@ malloc_without_pool(size_t size, void **ptr)
         }
     } catch (const cumo::internal::CUDARuntimeError& e) {
         return e.status();
+    } catch (...) {
+        return cudaErrorUnknown;
     }
     return cudaMallocManaged(ptr, size, cudaMemAttachGlobal);
 }
@@ -96,7 +98,6 @@ cumo_cuda_runtime_malloc(size_t size)
         void *raw = 0;
         cudaError_t status = malloc_without_pool(size, &raw);
         if (status == cudaErrorMemoryAllocation) {
-            cudaGetLastError();
             cumo_cuda_memory_pool_make_room();
             status = malloc_without_pool(size, &raw);
         }
@@ -190,6 +191,8 @@ free_all_blocks(const cudaStream_t *stream_ptr)
 void
 cumo_cuda_memory_pool_make_room(void)
 {
+    cudaGetLastError();
+    cumo_cuda_cufft_drop_plans();
     rb_funcall(rb_define_module("GC"), rb_intern("start"), 0);
     cumo_cuda_runtime_check_status(free_all_blocks(NULL));
 }

@@ -876,7 +876,11 @@ private:
 public:
     void SetUp() { pool_ = std::make_shared<DriverMemoryPool>(0); }
 
-    void TearDown() { pool_.reset(); }
+    // What a test leaves kept would stay taken after the pool is gone.
+    void TearDown() {
+        pool_->FreeAllBlocks();
+        pool_.reset();
+    }
 
     void Run() {
         int supported;
@@ -892,6 +896,9 @@ public:
         SetUp(); TestBytes(); TearDown();
         SetUp(); TestFreeAllBlocks(); TearDown();
         SetUp(); TestRetireStream(); TearDown();
+        SetUp(); TestFreedChunkIsNotHandedOutAheadOfItsLastWrite(); TearDown();
+        SetUp(); TestWhatIsKeptIsBounded(); TearDown();
+        SetUp(); TestFreeRetiredBlocksWaits(); TearDown();
         SetUp(); TestKeptUntilTheDeviceWasWaitedFor(); TearDown();
         SetUp(); TestFreeOnAnotherThread(); TearDown();
         SetUp(); TestOtherAllocationTakesWhatIsFree(); TearDown();
@@ -937,12 +944,14 @@ public:
 
     // What is kept for a wait is out of reach of CUDA.
     void TestOutOfMemoryIsTriedAgain() {
-        size_t size = DeviceFree() / 10 * 7;
+        size_t size = DeviceFree() / 10 * 4;
         cudaStream_t stream = NewStream();
 
+        intptr_t in_use = pool_->Malloc(size);
         pool_->Free(pool_->Malloc(size, stream), 1);
         assert(pool_->Free(pool_->Malloc(size), 1));
         assert(cudaPeekAtLastError() == cudaSuccess);
+        pool_->Free(in_use, 1);
         CheckStatus(cudaStreamDestroy(stream));
     }
 
@@ -982,7 +991,7 @@ public:
     // not destroyed until the end, to have it for certain.
     void TestRetireStream() {
         cudaStream_t stream = NewStream();
-        size_t size = static_cast<size_t>(1) << 28;
+        size_t size = static_cast<size_t>(1) << 26;
         intptr_t held = pool_->Malloc(size, stream);
         intptr_t freed = pool_->Malloc(size, stream);
 
@@ -1004,11 +1013,62 @@ public:
         assert(pool_->GetTotalBytes() == 0);
     }
 
+    // Whatever the stream that is given a chunk does with it next, a write from
+    // before the free must not come after.
+    void TestFreedChunkIsNotHandedOutAheadOfItsLastWrite() {
+        size_t size = DeviceFree() / 10 * 7;
+        cudaStream_t stream = NewStream();
+        intptr_t p = pool_->Malloc(size);
+
+        QueueWrites(p, size, 8, 0);
+        pool_->Free(p, 0);
+        p = pool_->Malloc(size, stream);
+        assert(cudaStreamQuery(0) == cudaSuccess);
+        pool_->Free(p, 0);
+        CheckStatus(cudaStreamDestroy(stream));
+    }
+
+    void TestWhatIsKeptIsBounded() {
+        size_t step = static_cast<size_t>(1) << 25;
+
+        for (int i = 1; i <= 64; ++i) {
+            pool_->Free(pool_->Malloc(step + i * kRoundSize), 1);
+        }
+        assert(pool_->GetTotalBytes() <= 16 * step);
+
+        cudaStream_t writer = NewStream();
+        pool_->FreeAllBlocks();
+        intptr_t p = pool_->Malloc(4 * step);
+        QueueWrites(p, 4 * step, 32, writer);
+        pool_->Free(pool_->Malloc(1), 2);
+        intptr_t q = pool_->Malloc(step);
+        assert(cudaStreamQuery(writer) == cudaErrorNotReady);
+        pool_->Free(p, 3);
+        pool_->Free(q, 3);
+        CheckStatus(cudaStreamDestroy(writer));
+    }
+
+    void TestFreeRetiredBlocksWaits() {
+        cudaStream_t own = NewStream(), writer = NewStream();
+        size_t size = static_cast<size_t>(1) << 27;
+        intptr_t p = pool_->Malloc(size, own);
+
+        QueueWrites(p, size, 32, writer);
+        pool_->Free(p, 1);
+        pool_->RetireStream(own, 1);
+        assert(cudaStreamQuery(writer) == cudaErrorNotReady);
+        pool_->FreeRetiredBlocks();
+        assert(cudaStreamQuery(writer) == cudaSuccess);
+        for (cudaStream_t stream : {own, writer}) {
+            CheckStatus(cudaStreamDestroy(stream));
+        }
+    }
+
     // Neither the stream of the chunk nor CUDA knows of a write that a third
     // one has queued.
     void TestKeptUntilTheDeviceWasWaitedFor() {
         cudaStream_t own = NewStream(), writer = NewStream(), taker = NewStream();
-        size_t size = static_cast<size_t>(1) << 28;
+        size_t size = static_cast<size_t>(1) << 27;
 
         intptr_t p = pool_->Malloc(size, own);
         QueueWrites(p, size, 32, writer);
@@ -1023,7 +1083,6 @@ public:
         pool_->Free(same, 8);
         CheckStatus(cudaDeviceSynchronize());
         pool_->DeviceWaited(8);
-        CheckStatus(cudaDeviceSynchronize());
         intptr_t waited = pool_->Malloc(size, taker);
         assert(waited == p);
         pool_->Free(waited, 9);
@@ -1061,11 +1120,14 @@ public:
         size_t size = DeviceFree() / 10 * 7;
         void* other = nullptr;
 
-        pool_->Free(pool_->Malloc(size), 0);
-        CheckStatus(cudaDeviceSynchronize());
-        assert(pool_->GetFreeBytes() >= size);
-        CheckStatus(cudaMalloc(&other, size));
-        CheckStatus(cudaFree(other));
+        for (size_t writes : {0, 1}) {
+            pool_->Free(pool_->Malloc(size), writes);
+            CheckStatus(cudaDeviceSynchronize());
+            pool_->DeviceWaited(writes);
+            assert(pool_->GetFreeBytes() >= size);
+            CheckStatus(cudaMalloc(&other, size));
+            CheckStatus(cudaFree(other));
+        }
     }
 };
 #endif

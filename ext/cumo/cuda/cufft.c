@@ -234,7 +234,6 @@ take_plan(cufft_plan_cache_t *cache, cufftType type, int rank, const long long *
     p.batch = batch;
     status = make_plan(api, &p);
     if (status == CUFFT_ALLOC_FAILED || status == CUFFT_INTERNAL_ERROR) {
-        drop_plans(cache);
         cumo_cuda_memory_pool_make_room();
         status = make_plan(api, &p);
     }

@@ -72,7 +72,9 @@ module CumoDeviceMemory
   # what a single call allocated.
   def cuda_keeps_the_pool?
     runtime = Cumo::CUDA::Runtime
-    runtime.cudaDeviceGetAttributes(89, runtime.cudaGetDevice).zero? # cudaDevAttrConcurrentManagedAccess
+    device = runtime.cudaGetDevice
+    runtime.cudaDeviceGetAttributes(89, device).zero? && # cudaDevAttrConcurrentManagedAccess
+      !runtime.cudaDeviceGetAttributes(115, device).zero? # cudaDevAttrMemoryPoolsSupported
   end
 
   def omit_unless_total_bytes_counts_arrays
