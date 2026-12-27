@@ -68,6 +68,7 @@ typedef struct CUMO_NA_MD_LOOP {
     VALUE  robject_bufs;      // object that marks and frees the work buffers holding Ruby objects, or nil
     VALUE  host_result;       // object that frees what a CUMO_NDF_HOST_WRITE function writes, or nil
     cudaStream_t host_stream; // the stream that was current when host_result was allocated
+    VALUE  host_blocks;       // object that frees what hs->blocks points to, or nil
     VALUE  vargs;
     VALUE  reduce;            // dimension indicies to reduce in reduction kernel (in bits), e.g., for an array of shape:
                               // [2,3,4], 111b for sum(), 010b for sum(axis: 1), 110b for sum(axis: [1,2])
@@ -76,6 +77,17 @@ typedef struct CUMO_NA_MD_LOOP {
     void (*loop_func)(cumo_ndfunc_t *, struct CUMO_NA_MD_LOOP *);
     struct CUMO_NA_HOST_STAGE *hs; // inputs staged for a host loop, or NULL
 } cumo_na_md_loop_t;
+
+// The memory a range is copied to by blocks. It is as large as the range, but
+// what is not copied takes up none.
+typedef struct {
+    int narg;
+    struct {
+        char    *ptr;    // NULL if not staged
+        size_t   len;
+        size_t  *made;   // the generation each block was copied in
+    } args[];
+} cumo_na_host_blocks_t;
 
 // What a host loop reads through: a copy of the byte range each input walks,
 // pinned and made at once, or if that is large, made a block at a time as the
@@ -95,9 +107,8 @@ typedef struct CUMO_NA_HOST_STAGE {
     size_t range_cost;   // what copying the whole range costs
     size_t row_debt;     // spent on single elements since the row was copied
     size_t range_debt;   // spent on rows and elements since the range was copied
-    char   **host;       // by blocks, per arg: the memory for the range, or NULL if not staged
-    size_t **made;       // by blocks, per arg: the generation each block was copied in
-    size_t generation;   // moves on when device memory was written, or 0 if not by blocks
+    cumo_na_host_blocks_t *blocks; // NULL if the range was copied at once
+    size_t generation;   // moves on when device memory was written
 } cumo_na_host_stage_t;
 
 // A copy into pinned memory costs a wait before its bytes, about as long as
@@ -419,6 +430,7 @@ ndloop_alloc(cumo_na_md_loop_t *lp, cumo_ndfunc_t *nf, VALUE args,
     lp->sub_narray = Qnil;
     lp->robject_bufs = Qnil;
     lp->host_result = Qnil;
+    lp->host_blocks = Qnil;
 
     ndloop_find_max_dimension(lp, nf, args);
     narg = lp->nin + nf->nout;
@@ -2197,7 +2209,7 @@ ndloop_stage_blocks(cumo_na_md_loop_t *lp, int j, size_t min, size_t len, int wr
 {
     cumo_na_host_stage_t *hs = lp->hs;
     char *host = LARG(lp,j).ptr, *device = hs->ptr[j];
-    size_t *made = hs->made[j];
+    size_t *made = hs->blocks->args[j].made;
     size_t beg = min - hs->min[j];
     size_t k = beg / CUMO_NA_STAGE_BLOCK;
     size_t end = (beg + len - 1) / CUMO_NA_STAGE_BLOCK + 1;
@@ -2259,29 +2271,58 @@ ndloop_stage_row_blocks(cumo_na_md_loop_t *lp)
 }
 
 static void
+ndloop_host_blocks_free(void *ptr)
+{
+    cumo_na_host_blocks_t *blocks = ptr;
+    int j;
+
+    for (j=0; j<blocks->narg; j++) {
+        if (blocks->args[j].ptr) munmap(blocks->args[j].ptr, blocks->args[j].len);
+        free(blocks->args[j].made);
+    }
+    free(blocks);
+}
+
+// The object is for a loop that never ends, as ndloop_host_result_type is.
+static const rb_data_type_t ndloop_host_blocks_type = {
+    "Cumo/ndloop_host_blocks",
+    {0, ndloop_host_blocks_free, 0,},
+    0, 0, RUBY_TYPED_FREE_IMMEDIATELY,
+};
+
+static void
 ndloop_stage_by_blocks(cumo_na_md_loop_t *lp)
 {
     cumo_na_host_stage_t *hs = lp->hs;
-    void *host;
+    cumo_na_host_blocks_t *blocks;
     int j;
 
-    hs->host = ZALLOC_N(char*, hs->narg);
-    hs->made = ZALLOC_N(size_t*, hs->narg);
+    lp->host_blocks = TypedData_Wrap_Struct(0, &ndloop_host_blocks_type, NULL);
+    blocks = calloc(1, sizeof(*blocks) + sizeof(blocks->args[0]) * hs->narg);
+    if (blocks == NULL) rb_memerror();
+    blocks->narg = hs->narg;
+    RTYPEDDATA_DATA(lp->host_blocks) = blocks;
+    for (j=0; j<hs->narg; j++) {
+        size_t len = hs->len[j];
+        size_t *made;
+        void *ptr;
+
+        if (hs->ptr[j] == NULL) continue;
+        made = calloc((len - 1) / CUMO_NA_STAGE_BLOCK + 1, sizeof(size_t));
+        if (made == NULL) rb_memerror();
+        blocks->args[j].made = made;
+        // Not malloc, which fails for a range larger than the host has memory
+        // for, however little of it the loop reads.
+        ptr = mmap(NULL, len, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE, -1, 0);
+        if (ptr == MAP_FAILED) rb_memerror();
+        blocks->args[j].ptr = ptr;
+        blocks->args[j].len = len;
+    }
+    hs->blocks = blocks;
     hs->generation = 1;
     hs->epoch = cumo_cuda_launch_epoch_now();
     for (j=0; j<hs->narg; j++) {
-        if (hs->ptr[j] == NULL) continue;
-        hs->made[j] = calloc((hs->len[j] - 1) / CUMO_NA_STAGE_BLOCK + 1, sizeof(size_t));
-        if (hs->made[j] == NULL) rb_memerror();
-        // Not malloc, which fails for a range larger than the host has memory
-        // for, however little of it the loop reads.
-        host = mmap(NULL, hs->len[j], PROT_READ|PROT_WRITE,
-                    MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE, -1, 0);
-        if (host == MAP_FAILED) rb_memerror();
-        hs->host[j] = host;
-    }
-    for (j=0; j<hs->narg; j++) {
-        if (hs->ptr[j]) LARG(lp,j).ptr = hs->host[j] - hs->min[j];
+        if (hs->ptr[j]) LARG(lp,j).ptr = blocks->args[j].ptr - hs->min[j];
     }
 }
 
@@ -2361,7 +2402,7 @@ ndloop_stage_before_row(cumo_na_md_loop_t *lp)
     int quiet;
 
     if (hs == NULL) return;
-    if (hs->generation) {
+    if (hs->blocks) {
         ndloop_stage_row_blocks(lp);
         return;
     }
@@ -2391,7 +2432,7 @@ cumo_na_ndloop_refresh_next(cumo_na_loop_t *user, const void *next, size_t bytes
     int quiet, j;
 
     if (hs == NULL) return;
-    if (hs->generation) {
+    if (hs->blocks) {
         for (j=0; j<hs->narg; j++) {
             size_t min = (const char*)next - LARG(lp,j).ptr;
 
@@ -2459,12 +2500,11 @@ ndloop_unstage_host_reads(cumo_na_md_loop_t *lp)
         if (hs->ptr[j]) LARG(lp,j).ptr = hs->ptr[j];
     }
     cumo_cuda_runtime_stage_free(&hs->stage);
-    for (j=0; j<hs->narg; j++) {
-        if (hs->host && hs->host[j]) munmap(hs->host[j], hs->len[j]);
-        if (hs->made) free(hs->made[j]);
+    if (!NIL_P(lp->host_blocks) && RTYPEDDATA_DATA(lp->host_blocks)) {
+        void *blocks = RTYPEDDATA_DATA(lp->host_blocks);
+        RTYPEDDATA_DATA(lp->host_blocks) = NULL;
+        ndloop_host_blocks_free(blocks);
     }
-    xfree(hs->host);
-    xfree(hs->made);
     xfree(hs->ptr);
     xfree(hs->min);
     xfree(hs->len);

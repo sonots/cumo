@@ -12421,6 +12421,23 @@ class NArrayTest < Test::Unit::TestCase
         assert_equal([1.0, 2.0], dtype.new(4).seq[1..2].to_a)
       end
 
+      test "an Enumerator left behind does not leak" do
+        omit "needs /proc/self/status" unless File.readable?("/proc/self/status")
+        v = @a.flatten[(0...9_000_000).step(8192)]
+        rss = -> { File.read("/proc/self/status")[/VmRSS:\s+(\d+)/, 1].to_i }
+        leave = lambda do |times|
+          times.times do
+            e = v.to_enum(:each)
+            v.size.times { e.next }
+            GC.start
+          end
+        end
+        leave.call(3)
+        before = rss.call
+        leave.call(10)
+        assert_operator(rss.call - before, :<, 280_000)
+      end
+
       test "a loop left early or nested reads the right elements" do
         assert_equal(5.0, @a.each { |x| break x if x == 5 })
         assert_raise(IndexError) { @a.each { |x| raise IndexError if x == 5 } }
