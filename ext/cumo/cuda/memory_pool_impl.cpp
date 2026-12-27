@@ -731,8 +731,8 @@ void DriverMemoryPool::Trim(size_t coming) {
     CheckStatus(cudaMemPoolTrimTo(pool_, 0));
 
     std::lock_guard<std::mutex> lock{mutex_};
-    // What was freed since is kept, and can be of what spilled.
-    if (kept_bytes_ == 0 && used_bytes_ + coming < spilled_bytes_ / 4 * 3) {
+    // What was freed since the wait is kept, and can be what spilled.
+    if (used_bytes_ + kept_bytes_ + coming < spilled_bytes_ / 4 * 3) {
         spilled_bytes_ = 0;
         spill_limit_ = 0;
     }

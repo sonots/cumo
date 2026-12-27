@@ -6,6 +6,7 @@
 #include <memory>
 #include <iostream>
 #include <random>
+#include <chrono>
 #include <thread>
 #include <vector>
 
@@ -943,6 +944,8 @@ public:
         SetUpCrowded(); TestPoolThatDoesNotGrowSpillsNothing(); TearDown();
         SetUpCrowded(); TestPoolGrowsByMoreThanAskedFor(); TearDown();
         SetUpCrowded(); TestThreadsShareTheRoom(); TearDown();
+        SetUpCrowded(); TestSpillIsOverThoughAnotherThreadFrees(); TearDown();
+        SetUpCrowded(); TestSpillIsNotOverWhileItIsKept(); TearDown();
         SetUpCrowded(); TestRoomIsLookedAtAgainAfterAnotherTookIt(); TearDown();
     }
 
@@ -1081,6 +1084,7 @@ public:
         cudaStream_t writer = NewStream();
         pool_->FreeAllBlocks();
         intptr_t p = pool_->Malloc(4 * step);
+        CheckStatus(cudaStreamSynchronize(0));
         QueueWrites(p, 4 * step, 32, writer);
         pool_->Free(pool_->Malloc(1), 2);
         intptr_t q = pool_->Malloc(step);
@@ -1341,6 +1345,45 @@ public:
         for (auto& thread : threads) thread.join();
         assert(got > 0);
         assert(crowded_->GetMostBytes() <= crowded_->room);
+    }
+
+    // Frees them while another thread waits for the device to give back all.
+    void FreeAllBlocksAhead(const std::vector<intptr_t>& ptrs, intptr_t busy, size_t size) {
+        QueueWrites(busy, size, 400, 0);
+        std::thread thread([this] { pool_->FreeAllBlocks(); });
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        for (intptr_t p : ptrs) pool_->Free(p, 1);
+        thread.join();
+    }
+
+    std::vector<intptr_t> SpillInQuarters() {
+        std::vector<intptr_t> ptrs;
+
+        for (int i = 0; i < 5; ++i) {
+            ptrs.push_back(pool_->Malloc(crowded_->room / 4, 0, i == 4));
+        }
+        return ptrs;
+    }
+
+    void TestSpillIsOverThoughAnotherThreadFrees() {
+        size_t room = crowded_->room;
+        std::vector<intptr_t> quarters = SpillInQuarters();
+        intptr_t small = pool_->Malloc(kRoundSize);
+
+        for (int i = 1; i < 5; ++i) pool_->Free(quarters[i], 0);
+        FreeAllBlocksAhead({small}, quarters[0], room / 4);
+        assert(RunsOut(room));
+        pool_->Free(quarters[0], 0);
+    }
+
+    void TestSpillIsNotOverWhileItIsKept() {
+        size_t quarter = crowded_->room / 4;
+        std::vector<intptr_t> quarters = SpillInQuarters();
+
+        FreeAllBlocksAhead(quarters, quarters[0], quarter);
+        intptr_t p = pool_->Malloc(quarter);
+        assert(pool_->GetTotalBytes() == quarter);
+        pool_->Free(p, 0);
     }
 
     // CUDA hands what is free in the pool to others without a word.
