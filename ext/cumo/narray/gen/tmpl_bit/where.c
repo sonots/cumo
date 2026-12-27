@@ -1,21 +1,16 @@
 typedef struct {
-    size_t count;
     char  *idx0;
     char  *idx1;
-    size_t elmsz;
-    char  *scratch;
-    size_t cap1;
     size_t cap0;
-    size_t wrote1;
-    size_t wrote0;
+    size_t cap1;
+    size_t elmsz;
     size_t size;
+    char  *scratch;
     int    used_kernel;
 } where_opt_t;
 
-#define STORE_INT(ptr, esz, x) memcpy(ptr,&(x),esz)
-
 char *cumo_bit_where_scratch_new(void);
-void cumo_bit_where_kernel_launch(CUMO_BIT_DIGIT *a, size_t p, ssize_t s, size_t *idx, uint64_t n, int invert, char *out, size_t elmsz, uint64_t cap, uint64_t count, char *scratch);
+void cumo_bit_where_kernel_launch(CUMO_BIT_DIGIT *a, size_t p, uint64_t n, int invert, char *out, size_t elmsz, uint64_t cap, char *scratch);
 
 // Taking a pointer runs allocate, which a Ruby class can redefine, so the
 // pointers are read once every allocation has run, the scratch's too: a retry
@@ -28,20 +23,18 @@ bit_where_take(VALUE idx, char **ptr, size_t *cap)
 }
 
 // The scatter keeps counting what it wanted to write after the room ran out, so
-// the cursors say whether the walk still matched the counts that sized it.
+// the totals say whether the walk still matched the counts that sized it.
 static cudaError_t
-bit_where_cursors(char *scratch, uint64_t *v, int n)
+bit_where_totals(char *scratch, uint64_t *v, int n)
 {
     return cumo_cuda_runtime_memcpy_to_host(v, scratch, n * sizeof(uint64_t));
 }
 
-// The host loop reads and writes managed memory, so each page it touches moves
-// to the host and back. Only a walk split into short segments keeps it, since
-// the kernels cost three launches a segment.
-static int
-bit_where_on_device(const where_opt_t *g, size_t n)
+// The kernels read the bits end to end, so any other layout is copied first.
+static VALUE
+bit_where_pack(VALUE self)
 {
-    return g->scratch && (n >= CUMO_BIT_WHERE_MIN_KERNEL_SIZE || n == g->size);
+    return cumo_na_check_contiguous(self) == Qtrue ? self : <%=find_tmpl("copy").c_func%>(self);
 }
 
 static void
@@ -52,16 +45,44 @@ bit_where_check(size_t a, size_t b)
     }
 }
 
+static void
+bit_where_check_shape(VALUE mask, VALUE val)
+{
+    if (CUMO_RNARRAY_NDIM(mask) != CUMO_RNARRAY_NDIM(val) ||
+        memcmp(CUMO_RNARRAY_SHAPE(mask), CUMO_RNARRAY_SHAPE(val), CUMO_RNARRAY_NDIM(mask) * sizeof(size_t)) != 0) {
+        rb_raise(cumo_na_eShapeError, "mask and masked arrays must have the same shape");
+    }
+}
+
+// The word the bits of arg start in, the bit of it they start at, and how many
+// there are. Ruby may have run since they were packed, so how they lie is asked
+// again.
+static size_t
+bit_where_bits(cumo_na_loop_args_t *arg, CUMO_BIT_DIGIT **a, size_t *p)
+{
+    size_t n = 1;
+    int i;
+
+    for (i = arg->ndim; --i >= 0;) {
+        if (arg->shape[i] != 1) {
+            bit_where_check(arg->iter[i].idx ? 0 : (size_t)arg->iter[i].step, n);
+        }
+        n *= arg->shape[i];
+    }
+    *a = (CUMO_BIT_DIGIT*)(arg->ptr) + arg->iter[0].pos / CUMO_NB;
+    *p = arg->iter[0].pos % CUMO_NB;
+    return n;
+}
+
 typedef struct {
     cumo_ndfunc_t *ndf;
     where_opt_t   *g;
     VALUE          args[2];
     int            nargs;
-    int            ncur;
-    uint64_t       cur[2];
+    int            nout;
+    uint64_t       total[2];
     cudaError_t    st;
     VALUE          out[2];
-    int            sized;
 } where_run_t;
 
 // Taking the pointers and ndloop can raise with the scratch held, and rb_raise
@@ -73,23 +94,22 @@ bit_where_run(VALUE arg)
     where_opt_t *g = r->g;
     int k;
 
-    for (k = 0; k < r->ncur; k++) {
+    for (k = 0; k < r->nout; k++) {
         cumo_na_get_pointer_for_write(r->out[k]);
     }
     bit_where_take(r->out[0], &g->idx1, &g->cap1);
-    if (r->ncur == 2) {
+    if (r->nout == 2) {
         bit_where_take(r->out[1], &g->idx0, &g->cap0);
     }
-    if (r->sized) {
-        bit_where_check(CUMO_RNARRAY_SIZE(r->args[0]), g->size);
-    }
+    bit_where_check(CUMO_RNARRAY_SIZE(r->args[0]), g->size);
     if (r->nargs == 2) {
+        bit_where_check_shape(r->args[0], r->args[1]);
         cumo_na_ndloop3(r->ndf, r->g, 2, r->args[0], r->args[1]);
     } else {
         cumo_na_ndloop3(r->ndf, r->g, 1, r->args[0]);
     }
     if (r->g->used_kernel) {
-        r->st = bit_where_cursors(r->g->scratch, r->cur, r->ncur);
+        r->st = bit_where_totals(r->g->scratch, r->total, r->nout);
     }
     return Qnil;
 }
@@ -127,68 +147,13 @@ bit_where_count_true(VALUE self)
 static void
 <%=c_iter%>(cumo_na_loop_t *const lp)
 {
-    size_t  i;
+    where_opt_t *g = (where_opt_t*)(lp->opt_ptr);
     CUMO_BIT_DIGIT *a;
-    size_t  p;
-    ssize_t s;
-    size_t *idx;
-    CUMO_BIT_DIGIT x=0;
-    char   *idx1;
-    size_t  count;
-    size_t  e, cap, wrote;
-    where_opt_t *g;
+    size_t p;
+    size_t n = bit_where_bits(&lp->args[0], &a, &p);
 
-    g = (where_opt_t*)(lp->opt_ptr);
-    count = g->count;
-    idx1  = g->idx1;
-    e     = g->elmsz;
-    cap   = g->cap1;
-    wrote = g->wrote1;
-    CUMO_INIT_COUNTER(lp, i);
-    CUMO_INIT_PTR_BIT_IDX(lp, 0, a, p, s, idx);
-    if (bit_where_on_device(g, i)) {
-        // idx1 stays put: the device-side cursor in the scratch orders the
-        // writes of successive calls instead.
-        cumo_bit_where_kernel_launch(a,p,s,idx,i,0,idx1,e,cap,count,g->scratch);
-        g->count = count + i;
-        g->used_kernel = 1;
-        return;
-    }
-
-    CUMO_SHOW_SYNCHRONIZE_FIXME_WARNING_ONCE("<%=name%>", "<%=type_name%>");
-    cumo_cuda_runtime_device_synchronize();
-    idx = cumo_na_ndloop_host_index(lp, 0);
-
-    if (idx) {
-        for (; i--;) {
-            CUMO_LOAD_BIT(a, p+*idx, x);
-            idx++;
-            if (x!=0) {
-                if (wrote < cap) {
-                    STORE_INT(idx1,e,count);
-                    idx1 += e;
-                }
-                wrote++;
-            }
-            count++;
-        }
-    } else {
-        for (; i--;) {
-            CUMO_LOAD_BIT(a, p, x);
-            p+=s;
-            if (x!=0) {
-                if (wrote < cap) {
-                    STORE_INT(idx1,e,count);
-                    idx1 += e;
-                }
-                wrote++;
-            }
-            count++;
-        }
-    }
-    g->count  = count;
-    g->idx1   = idx1;
-    g->wrote1 = wrote;
+    cumo_bit_where_kernel_launch(a,p,n,0,g->idx1,g->elmsz,g->cap1,g->scratch);
+    g->used_kernel = 1;
 }
 
 /*
@@ -199,18 +164,18 @@ static void
 static VALUE
 <%=c_func(0)%>(VALUE self)
 {
-    volatile VALUE idx_1;
+    volatile VALUE idx_1, bits;
     size_t size, n_1;
     where_opt_t *g;
     where_run_t r;
 
     cumo_ndfunc_arg_in_t ain[1] = {{cT,0}};
-    cumo_ndfunc_t ndf = { <%=c_iter%>, CUMO_FULL_LOOP, 1, 0, ain, 0 };
+    cumo_ndfunc_t ndf = { <%=c_iter%>, CUMO_FULL_LOOP|CUMO_NDF_INDEXER_LOOP, 1, 0, ain, 0 };
 
     n_1 = bit_where_count_true(self);
-    size = CUMO_RNARRAY_SIZE(self);
+    bits = bit_where_pack(self);
+    size = CUMO_RNARRAY_SIZE(bits);
     g = ALLOCA_N(where_opt_t,1);
-    g->count = 0;
     if (cumo_na_positions_need_int64(size)) {
         idx_1 = cumo_na_new(cumo_cInt64, 1, &n_1);
         g->elmsz = 8;
@@ -218,27 +183,23 @@ static VALUE
         idx_1 = cumo_na_new(cumo_cInt32, 1, &n_1);
         g->elmsz = 4;
     }
-    g->wrote1 = 0;
     g->idx0 = NULL;
     g->cap0 = 0;
-    g->wrote0 = 0;
     g->size = size;
     g->scratch = NULL;
     g->used_kernel = 0;
     r.ndf = &ndf;
     r.g = g;
-    r.args[0] = self;
+    r.args[0] = bits;
     r.nargs = 1;
-    r.ncur = 1;
+    r.nout = 1;
     r.st = cudaSuccess;
     r.out[0] = idx_1;
-    r.sized = 1;
     if (size > 0) {
         g->scratch = cumo_bit_where_scratch_new();
     }
     rb_ensure(bit_where_run, (VALUE)&r, bit_where_release, (VALUE)&r);
     cumo_cuda_runtime_check_status(r.st);
-    if (g->used_kernel) { g->wrote1 += (size_t)r.cur[0]; }
-    bit_where_check(g->wrote1, g->cap1);
+    bit_where_check(g->used_kernel ? (size_t)r.total[0] : 0, g->cap1);
     return idx_1;
 }

@@ -1,9 +1,9 @@
 // The compaction is where's: the same partial count and block scan put every
-// block's output at the right offset, and the cursor in the scratch carries
-// that offset from one loop segment to the next on the device. Only the
-// scatter differs -- it writes the position of the masked array's element
-// rather than the flat index, so the result indexes that array's data.
-__global__ void cumo_bit_mask_scatter_kernel(CUMO_BIT_DIGIT *a, size_t p, ssize_t s, size_t *idx, uint64_t n, uint64_t nw, int contiguous, uint64_t nchunks, uint64_t cpb, size_t *out, size_t p2, ssize_t s2, size_t *idx2, uint64_t cap, uint64_t *block_sums)
+// block's output at the right offset. Only the scatter differs -- it writes the
+// position of the masked array's element rather than the flat index, so the
+// result indexes that array's data.
+<% ((0..opt_indexer_ndim).to_a << '').each do |idim| %>
+__global__ void <%="cumo_bit_mask_scatter_kernel_dim#{idim}"%>(CUMO_BIT_DIGIT *a, size_t p, uint64_t n, uint64_t nchunks, uint64_t cpb, size_t *out, cumo_na_bit_iarray_stridx_t val, cumo_na_indexer_t indexer, uint64_t cap, uint64_t *block_sums)
 {
     uint64_t startc = blockIdx.x * cpb;
     uint64_t endc = (nchunks - startc < cpb) ? nchunks : startc + cpb;
@@ -20,33 +20,26 @@ __global__ void cumo_bit_mask_scatter_kernel(CUMO_BIT_DIGIT *a, size_t p, ssize_
         uint64_t pre;
 
         if (i < end) {
-            CUMO_LOAD_BIT(a, cumo_bit_pos(p, s, idx, i), x);
+            CUMO_LOAD_BIT(a, p + i, x);
         }
         pre = cumo_bit_block_exscan(x, &total);
         if (x && off + pre < cap) {
-            out[off + pre] = idx2 ? p2 + idx2[i] : (size_t)((ssize_t)p2 + (ssize_t)i * s2);
+            cumo_na_indexer_set_dim<%=idim%>(&indexer, i);
+            out[off + pre] = cumo_na_bit_iarray_stridx_at_dim<%=idim%>(&val, &indexer);
         }
         off += total;
         __syncthreads();
     }
 }
+<% end %>
 
-void cumo_bit_mask_kernel_launch(CUMO_BIT_DIGIT *a, size_t p, ssize_t s, size_t *idx, uint64_t n, size_t *out, size_t p2, ssize_t s2, size_t *idx2, uint64_t cap, char *scratch)
+void cumo_bit_mask_kernel_launch(CUMO_BIT_DIGIT *a, size_t p, uint64_t n, size_t *out, cumo_na_bit_iarray_stridx_t *val, cumo_na_indexer_t *indexer, uint64_t cap, char *scratch)
 {
-    uint64_t nchunks = (n + CUMO_NB - 1) / CUMO_NB;
-    int contiguous = (idx == NULL && s == 1);
-    // A grid of no blocks is an invalid launch configuration.
-    if (n == 0) return;
-    uint64_t nw = contiguous ? (p + n + CUMO_NB - 1) / CUMO_NB : 0;
-    uint64_t nblocks = (nchunks + CUMO_BIT_CHUNK_BLOCK - 1) / CUMO_BIT_CHUNK_BLOCK;
-    uint64_t *running = (uint64_t*)scratch;
-    uint64_t *block_sums = (uint64_t*)scratch + 2;
-    uint64_t cpb;
+    uint64_t *block_sums = (uint64_t*)scratch + CUMO_BIT_WHERE_TOTALS;
+    uint64_t nchunks, cpb;
+    uint64_t grid_dim = cumo_bit_where_count_launch(a, p, n, 0, scratch, &nchunks, &cpb);
+    size_t block_dim = CUMO_BIT_CHUNK_BLOCK;
 
-    if (nblocks > CUMO_BIT_WHERE_MAX_BLOCKS) nblocks = CUMO_BIT_WHERE_MAX_BLOCKS;
-    cpb = (nchunks + nblocks - 1) / nblocks;
-    cumo_bit_where_partial_kernel<<<nblocks, CUMO_BIT_CHUNK_BLOCK, 0, cumo_cuda_stream()>>>(a,p,s,idx,n,nw,contiguous,0,nchunks,cpb,block_sums);
-    cumo_bit_where_scan_kernel<<<1, CUMO_BIT_CHUNK_BLOCK, 0, cumo_cuda_stream()>>>(block_sums,nblocks,running);
-    cumo_bit_mask_scatter_kernel<<<nblocks, CUMO_BIT_CHUNK_BLOCK, 0, cumo_cuda_stream()>>>(a,p,s,idx,n,nw,contiguous,nchunks,cpb,out,p2,s2,idx2,cap,block_sums);
+    <%= indexer_switch("cumo_bit_mask_scatter_kernel", "a,p,n,nchunks,cpb,out,*val,*indexer,cap,block_sums") %>
     cumo_cuda_runtime_check_kernel_launch();
 }

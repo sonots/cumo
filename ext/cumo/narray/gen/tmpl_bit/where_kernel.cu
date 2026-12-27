@@ -1,15 +1,18 @@
-// Compacts the indices of the one (or, inverted, zero) bits, in ascending
-// order: each block counts the hits of a contiguous range of chunks, one scan
-// block turns the counts into output positions, and each block scatters its
-// range from its position. *running carries the output cursor from one ndloop
-// iteration to the next entirely on the device, and the caller reads it back
-// once at the end to see whether the walk filled the room it was given.
+// Compacts the indices of the one (or, inverted, zero) bits of the n that start
+// at bit p of a, in ascending order: each block counts the hits of a contiguous
+// range of chunks, one scan block turns the counts into output positions, and
+// each block scatters its range from its position. The scan leaves the total in
+// the scratch, and the caller reads it back to see whether the walk filled the
+// room it was given.
 
 // The scan kernel is one block, so it bounds the scratch the caller allocates
 // and the sequential work it does itself.
 #define CUMO_BIT_WHERE_MAX_BLOCKS 1024
 
-__global__ void cumo_bit_where_partial_kernel(CUMO_BIT_DIGIT *a, size_t p, ssize_t s, size_t *idx, uint64_t n, uint64_t nw, int contiguous, int invert, uint64_t nchunks, uint64_t cpb, uint64_t *block_sums)
+// The scratch holds the totals of the ones and of the zeros, then the blocks'.
+#define CUMO_BIT_WHERE_TOTALS 2
+
+__global__ void cumo_bit_where_partial_kernel(CUMO_BIT_DIGIT *a, size_t p, uint64_t n, int invert, uint64_t nchunks, uint64_t cpb, uint64_t *block_sums)
 {
     uint64_t start = blockIdx.x * cpb;
     uint64_t end = (nchunks - start < cpb) ? nchunks : start + cpb;
@@ -20,7 +23,7 @@ __global__ void cumo_bit_where_partial_kernel(CUMO_BIT_DIGIT *a, size_t p, ssize
     for (c0 = start; c0 < end; c0 += blockDim.x) {
         uint64_t c = c0 + threadIdx.x;
         if (c < end) {
-            cnt += (uint64_t)__popc(cumo_bit_chunk(a, p, s, idx, n, nw, c, contiguous, invert));
+            cnt += (uint64_t)__popc(cumo_bit_chunk(a, p, n, c, invert));
         }
     }
     cumo_bit_block_exscan(cnt, &total);
@@ -29,9 +32,9 @@ __global__ void cumo_bit_where_partial_kernel(CUMO_BIT_DIGIT *a, size_t p, ssize
     }
 }
 
-__global__ void cumo_bit_where_scan_kernel(uint64_t *block_sums, uint64_t nblocks, uint64_t *running)
+__global__ void cumo_bit_where_scan_kernel(uint64_t *block_sums, uint64_t nblocks, uint64_t *total_out)
 {
-    uint64_t acc = *running;
+    uint64_t acc = 0;
     uint64_t t0;
 
     for (t0 = 0; t0 < nblocks; t0 += blockDim.x) {
@@ -46,14 +49,14 @@ __global__ void cumo_bit_where_scan_kernel(uint64_t *block_sums, uint64_t nblock
         __syncthreads();
     }
     if (threadIdx.x == 0) {
-        *running = acc;
+        *total_out = acc;
     }
 }
 
 // The scatter takes an element per lane rather than a chunk, so that the lanes
 // that do write land next to each other. A thread that owned a whole chunk wrote
 // a run of its own, which put the lanes of a warp a run apart.
-__global__ void cumo_bit_where_scatter_kernel(CUMO_BIT_DIGIT *a, size_t p, ssize_t s, size_t *idx, uint64_t n, uint64_t nw, int contiguous, int invert, uint64_t nchunks, uint64_t cpb, char *out, size_t elmsz, uint64_t cap, uint64_t count, uint64_t *block_sums)
+__global__ void cumo_bit_where_scatter_kernel(CUMO_BIT_DIGIT *a, size_t p, uint64_t n, int invert, uint64_t nchunks, uint64_t cpb, char *out, size_t elmsz, uint64_t cap, uint64_t *block_sums)
 {
     uint64_t startc = blockIdx.x * cpb;
     uint64_t endc = (nchunks - startc < cpb) ? nchunks : startc + cpb;
@@ -70,12 +73,12 @@ __global__ void cumo_bit_where_scatter_kernel(CUMO_BIT_DIGIT *a, size_t p, ssize
         uint64_t pre;
 
         if (i < end) {
-            CUMO_LOAD_BIT(a, cumo_bit_pos(p, s, idx, i), x);
+            CUMO_LOAD_BIT(a, p + i, x);
             if (invert) x = !x;
         }
         pre = cumo_bit_block_exscan(x, &total);
         if (x && off + pre < cap) {
-            cumo_bit_store_index(out, elmsz, off + pre, count + i);
+            cumo_bit_store_index(out, elmsz, off + pre, i);
         }
         off += total;
         __syncthreads();
@@ -84,25 +87,33 @@ __global__ void cumo_bit_where_scatter_kernel(CUMO_BIT_DIGIT *a, size_t p, ssize
 
 char *cumo_bit_where_scratch_new(void)
 {
-    char *scratch = cumo_cuda_runtime_malloc((2 + CUMO_BIT_WHERE_MAX_BLOCKS) * sizeof(uint64_t));
-    cumo_check_status_holding(cudaMemsetAsync(scratch, 0, 2 * sizeof(uint64_t), cumo_cuda_stream()), scratch);
-    return scratch;
+    return cumo_cuda_runtime_malloc((CUMO_BIT_WHERE_TOTALS + CUMO_BIT_WHERE_MAX_BLOCKS) * sizeof(uint64_t));
 }
 
-void cumo_bit_where_kernel_launch(CUMO_BIT_DIGIT *a, size_t p, ssize_t s, size_t *idx, uint64_t n, int invert, char *out, size_t elmsz, uint64_t cap, uint64_t count, char *scratch)
+// Launches the count and the scan, and says how the scatter after them has to
+// split the bits: into how many blocks, and how many chunks each takes.
+static uint64_t
+cumo_bit_where_count_launch(CUMO_BIT_DIGIT *a, size_t p, uint64_t n, int invert, char *scratch, uint64_t *nchunks, uint64_t *cpb)
 {
-    uint64_t nchunks = (n + CUMO_NB - 1) / CUMO_NB;
-    int contiguous = (idx == NULL && s == 1);
-    uint64_t nw = contiguous ? (p + n + CUMO_NB - 1) / CUMO_NB : 0;
-    uint64_t nblocks = (nchunks + CUMO_BIT_CHUNK_BLOCK - 1) / CUMO_BIT_CHUNK_BLOCK;
-    uint64_t *running = (uint64_t*)scratch + (invert ? 1 : 0);
-    uint64_t *block_sums = (uint64_t*)scratch + 2;
-    uint64_t cpb;
+    uint64_t *totals = (uint64_t*)scratch;
+    uint64_t *block_sums = totals + CUMO_BIT_WHERE_TOTALS;
+    uint64_t nblocks;
 
+    *nchunks = (n + CUMO_NB - 1) / CUMO_NB;
+    nblocks = (*nchunks + CUMO_BIT_CHUNK_BLOCK - 1) / CUMO_BIT_CHUNK_BLOCK;
     if (nblocks > CUMO_BIT_WHERE_MAX_BLOCKS) nblocks = CUMO_BIT_WHERE_MAX_BLOCKS;
-    cpb = (nchunks + nblocks - 1) / nblocks;
-    cumo_bit_where_partial_kernel<<<nblocks, CUMO_BIT_CHUNK_BLOCK, 0, cumo_cuda_stream()>>>(a,p,s,idx,n,nw,contiguous,invert,nchunks,cpb,block_sums);
-    cumo_bit_where_scan_kernel<<<1, CUMO_BIT_CHUNK_BLOCK, 0, cumo_cuda_stream()>>>(block_sums,nblocks,running);
-    cumo_bit_where_scatter_kernel<<<nblocks, CUMO_BIT_CHUNK_BLOCK, 0, cumo_cuda_stream()>>>(a,p,s,idx,n,nw,contiguous,invert,nchunks,cpb,out,elmsz,cap,count,block_sums);
+    *cpb = (*nchunks + nblocks - 1) / nblocks;
+    cumo_bit_where_partial_kernel<<<nblocks, CUMO_BIT_CHUNK_BLOCK, 0, cumo_cuda_stream()>>>(a,p,n,invert,*nchunks,*cpb,block_sums);
+    cumo_bit_where_scan_kernel<<<1, CUMO_BIT_CHUNK_BLOCK, 0, cumo_cuda_stream()>>>(block_sums,nblocks,totals+invert);
+    return nblocks;
+}
+
+void cumo_bit_where_kernel_launch(CUMO_BIT_DIGIT *a, size_t p, uint64_t n, int invert, char *out, size_t elmsz, uint64_t cap, char *scratch)
+{
+    uint64_t *block_sums = (uint64_t*)scratch + CUMO_BIT_WHERE_TOTALS;
+    uint64_t nchunks, cpb;
+    uint64_t nblocks = cumo_bit_where_count_launch(a, p, n, invert, scratch, &nchunks, &cpb);
+
+    cumo_bit_where_scatter_kernel<<<nblocks, CUMO_BIT_CHUNK_BLOCK, 0, cumo_cuda_stream()>>>(a,p,n,invert,nchunks,cpb,out,elmsz,cap,block_sums);
     cumo_cuda_runtime_check_kernel_launch();
 }

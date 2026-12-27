@@ -1,84 +1,14 @@
 static void
 <%=c_iter%>(cumo_na_loop_t *const lp)
 {
-    size_t  i;
+    where_opt_t *g = (where_opt_t*)(lp->opt_ptr);
     CUMO_BIT_DIGIT *a;
-    size_t  p;
-    ssize_t s;
-    size_t *idx;
-    CUMO_BIT_DIGIT x=0;
-    char   *idx0, *idx1;
-    size_t  count;
-    size_t  e, cap1, cap0, wrote1, wrote0;
-    where_opt_t *g;
+    size_t p;
+    size_t n = bit_where_bits(&lp->args[0], &a, &p);
 
-    g = (where_opt_t*)(lp->opt_ptr);
-    count = g->count;
-    idx0  = g->idx0;
-    idx1  = g->idx1;
-    e     = g->elmsz;
-    cap1  = g->cap1;
-    cap0  = g->cap0;
-    wrote1 = g->wrote1;
-    wrote0 = g->wrote0;
-    CUMO_INIT_COUNTER(lp, i);
-    CUMO_INIT_PTR_BIT_IDX(lp, 0, a, p, s, idx);
-    if (bit_where_on_device(g, i)) {
-        cumo_bit_where_kernel_launch(a,p,s,idx,i,0,idx1,e,cap1,count,g->scratch);
-        cumo_bit_where_kernel_launch(a,p,s,idx,i,1,idx0,e,cap0,count,g->scratch);
-        g->count = count + i;
-        g->used_kernel = 1;
-        return;
-    }
-
-    CUMO_SHOW_SYNCHRONIZE_FIXME_WARNING_ONCE("<%=name%>", "<%=type_name%>");
-    cumo_cuda_runtime_device_synchronize();
-    idx = cumo_na_ndloop_host_index(lp, 0);
-
-    if (idx) {
-        for (; i--;) {
-            CUMO_LOAD_BIT(a, p+*idx, x);
-            idx++;
-            if (x==0) {
-                if (wrote0 < cap0) {
-                    STORE_INT(idx0,e,count);
-                    idx0 += e;
-                }
-                wrote0++;
-            } else {
-                if (wrote1 < cap1) {
-                    STORE_INT(idx1,e,count);
-                    idx1 += e;
-                }
-                wrote1++;
-            }
-            count++;
-        }
-    } else {
-        for (; i--;) {
-            CUMO_LOAD_BIT(a, p, x);
-            p+=s;
-            if (x==0) {
-                if (wrote0 < cap0) {
-                    STORE_INT(idx0,e,count);
-                    idx0 += e;
-                }
-                wrote0++;
-            } else {
-                if (wrote1 < cap1) {
-                    STORE_INT(idx1,e,count);
-                    idx1 += e;
-                }
-                wrote1++;
-            }
-            count++;
-        }
-    }
-    g->count  = count;
-    g->idx0   = idx0;
-    g->idx1   = idx1;
-    g->wrote0 = wrote0;
-    g->wrote1 = wrote1;
+    cumo_bit_where_kernel_launch(a,p,n,0,g->idx1,g->elmsz,g->cap1,g->scratch);
+    cumo_bit_where_kernel_launch(a,p,n,1,g->idx0,g->elmsz,g->cap0,g->scratch);
+    g->used_kernel = 1;
 }
 
 /*
@@ -91,19 +21,19 @@ static void
 static VALUE
 <%=c_func(0)%>(VALUE self)
 {
-    volatile VALUE idx_1, idx_0;
+    volatile VALUE idx_1, idx_0, bits;
     size_t size, n_1, n_0;
     where_opt_t *g;
     where_run_t r;
 
     cumo_ndfunc_arg_in_t ain[1] = {{cT,0}};
-    cumo_ndfunc_t ndf = { <%=c_iter%>, CUMO_FULL_LOOP, 1, 0, ain, 0 };
+    cumo_ndfunc_t ndf = { <%=c_iter%>, CUMO_FULL_LOOP|CUMO_NDF_INDEXER_LOOP, 1, 0, ain, 0 };
 
     n_1 = bit_where_count_true(self);
-    size = CUMO_RNARRAY_SIZE(self);
+    bits = bit_where_pack(self);
+    size = CUMO_RNARRAY_SIZE(bits);
     n_0 = size - n_1;
     g = ALLOCA_N(where_opt_t,1);
-    g->count = 0;
     if (cumo_na_positions_need_int64(size)) {
         idx_1 = cumo_na_new(cumo_cInt64, 1, &n_1);
         idx_0 = cumo_na_new(cumo_cInt64, 1, &n_0);
@@ -113,30 +43,23 @@ static VALUE
         idx_0 = cumo_na_new(cumo_cInt32, 1, &n_0);
         g->elmsz = 4;
     }
-    g->wrote1 = 0;
-    g->wrote0 = 0;
     g->size = size;
     g->scratch = NULL;
     g->used_kernel = 0;
     r.ndf = &ndf;
     r.g = g;
-    r.args[0] = self;
+    r.args[0] = bits;
     r.nargs = 1;
-    r.ncur = 2;
+    r.nout = 2;
     r.st = cudaSuccess;
     r.out[0] = idx_1;
     r.out[1] = idx_0;
-    r.sized = 1;
     if (size > 0) {
         g->scratch = cumo_bit_where_scratch_new();
     }
     rb_ensure(bit_where_run, (VALUE)&r, bit_where_release, (VALUE)&r);
     cumo_cuda_runtime_check_status(r.st);
-    if (g->used_kernel) {
-        g->wrote1 += (size_t)r.cur[0];
-        g->wrote0 += (size_t)r.cur[1];
-    }
-    bit_where_check(g->wrote1, g->cap1);
-    bit_where_check(g->wrote0, g->cap0);
+    bit_where_check(g->used_kernel ? (size_t)r.total[0] : 0, g->cap1);
+    bit_where_check(g->used_kernel ? (size_t)r.total[1] : 0, g->cap0);
     return rb_assoc_new(idx_1,idx_0);
 }

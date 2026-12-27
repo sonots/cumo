@@ -34,13 +34,6 @@ typedef CUMO_BIT_DIGIT rtype;
 #define m_count_true(x)  ((x)!=0)
 #define m_count_false(x) ((x)==0)
 
-// Bit position of element i of an operand that is either indexed or strided.
-__device__ static inline size_t
-cumo_bit_pos(size_t p, ssize_t s, const size_t *idx, uint64_t i)
-{
-    return idx ? (p + idx[i]) : (p + i * s);
-}
-
 // The CUMO_NB bits starting o bits after word w of a, so a contiguous bit loop
 // can give a whole word to each thread. nw bounds the operand, and a shift that
 // would reach past it yields zeroes; those bits are outside the store mask.
@@ -94,29 +87,17 @@ cumo_bit_block_exscan(uint64_t v, uint64_t *total)
     return warp_sum[warp] + x - v;
 }
 
-// Elements [c*CUMO_NB, c*CUMO_NB+CUMO_NB) of a loop over n elements, as one word
-// whose bit k is element c*CUMO_NB+k. A contiguous loop straddles two words of
-// the operand, which cumo_bit_gather_word recombines; any other loop gathers
-// its bits one element at a time. invert answers the complement, masked to the
-// elements the loop covers.
+// Elements [c*CUMO_NB, c*CUMO_NB+CUMO_NB) of the n bits that start at bit p of
+// the word a, as one word whose bit k is element c*CUMO_NB+k. invert answers
+// the complement, masked to the elements there are.
 __device__ static inline CUMO_BIT_DIGIT
-cumo_bit_chunk(const CUMO_BIT_DIGIT *a, size_t p, ssize_t s, const size_t *idx, uint64_t n, uint64_t nw, uint64_t c, int contiguous, int invert)
+cumo_bit_chunk(const CUMO_BIT_DIGIT *a, size_t p, uint64_t n, uint64_t c, int invert)
 {
     uint64_t base = c * CUMO_NB;
     uint64_t kend = (n - base < CUMO_NB) ? (n - base) : CUMO_NB;
-    CUMO_BIT_DIGIT z;
+    uint64_t nw = (p + n + CUMO_NB - 1) / CUMO_NB;
+    CUMO_BIT_DIGIT z = cumo_bit_gather_word(a, (ssize_t)p, nw, c);
 
-    if (contiguous) {
-        z = cumo_bit_gather_word(a, (ssize_t)p, nw, c);
-    } else {
-        uint64_t k;
-        z = 0;
-        for (k = 0; k < kend; ++k) {
-            CUMO_BIT_DIGIT x;
-            CUMO_LOAD_BIT(a, cumo_bit_pos(p, s, idx, base + k), x);
-            z |= x << k;
-        }
-    }
     if (invert) z = ~z;
     return z & CUMO_SLB(kend);
 }
