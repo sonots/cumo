@@ -1,8 +1,8 @@
 #include <ruby.h>
-#include <sys/mman.h>
 #include "cumo.h"
 #include "cumo/indexer.h"
 #include "cumo/narray.h"
+#include "cumo/vmem.h"
 #include "cumo/cuda/memory_pool.h"
 #include "cumo/cuda/runtime.h"
 
@@ -2219,6 +2219,15 @@ ndloop_stage_was_written(cumo_na_host_stage_t *hs)
     return 1;
 }
 
+static void
+ndloop_stage_copy(cumo_na_md_loop_t *lp, int j, size_t min, size_t len)
+{
+    char *host = LARG(lp,j).ptr + min;
+
+    if (cumo_vmem_commit(host, len)) rb_memerror();
+    cumo_cuda_runtime_check_status(cumo_cuda_runtime_memcpy_to_host(host, lp->hs->ptr[j] + min, len));
+}
+
 // Has len bytes from min of argument j in the host's copy. The blocks they lie
 // in are copied, or right after a write only the bytes themselves, so that a
 // block of Ruby writing at every element costs an element each time.
@@ -2226,14 +2235,13 @@ static void
 ndloop_stage_blocks(cumo_na_md_loop_t *lp, int j, size_t min, size_t len, int written)
 {
     cumo_na_host_stage_t *hs = lp->hs;
-    char *host = LARG(lp,j).ptr, *device = hs->ptr[j];
     size_t *made = hs->blocks->args[j].made;
     size_t beg = min - hs->min[j];
     size_t k = beg / CUMO_NA_STAGE_BLOCK;
     size_t end = (beg + len - 1) / CUMO_NA_STAGE_BLOCK + 1;
 
     if (written) {
-        cumo_cuda_runtime_check_status(cumo_cuda_runtime_memcpy_to_host(host + min, device + min, len));
+        ndloop_stage_copy(lp, j, min, len);
         return;
     }
     while (k < end) {
@@ -2245,7 +2253,7 @@ ndloop_stage_blocks(cumo_na_md_loop_t *lp, int j, size_t min, size_t len, int wr
             size_t to = hs->min[j] + k * CUMO_NA_STAGE_BLOCK;
 
             if (k * CUMO_NA_STAGE_BLOCK > hs->len[j]) to = hs->min[j] + hs->len[j];
-            cumo_cuda_runtime_check_status(cumo_cuda_runtime_memcpy_to_host(host + at, device + at, to - at));
+            ndloop_stage_copy(lp, j, at, to - at);
         } else {
             k++;
         }
@@ -2298,7 +2306,7 @@ ndloop_host_stage_free(void *ptr)
     cumo_cuda_runtime_stage_free(&hs->stage);
     if (blocks) {
         for (j=0; j<blocks->narg; j++) {
-            if (blocks->args[j].ptr) munmap(blocks->args[j].ptr, blocks->args[j].len);
+            if (blocks->args[j].ptr) cumo_vmem_release(blocks->args[j].ptr, blocks->args[j].len);
             free(blocks->args[j].made);
         }
         free(blocks);
@@ -2339,8 +2347,8 @@ ndloop_stage_by_blocks(cumo_na_md_loop_t *lp)
         blocks->args[j].made = made;
         // Not malloc, which fails for a range larger than the host has memory
         // for, however little of it the loop reads.
-        ptr = mmap(NULL, len, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE, -1, 0);
-        if (ptr == MAP_FAILED) rb_memerror();
+        ptr = cumo_vmem_reserve(len);
+        if (ptr == NULL) rb_memerror();
         blocks->args[j].ptr = ptr;
         blocks->args[j].len = len;
     }
