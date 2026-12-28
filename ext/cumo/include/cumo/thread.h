@@ -12,12 +12,8 @@
 
 #ifdef _WIN32
 
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
+// The order ruby.h needs, whichever of the two is read first.
+#include <winsock2.h>
 #include <windows.h>
 
 typedef SRWLOCK cumo_mutex_t;
@@ -60,7 +56,8 @@ cumo_once(cumo_once_t *once, void (*func)(void))
 }
 
 // Fiber local storage, since a plain TLS index has no function to call when a
-// thread ends. The fibers of Ruby are not fibers to Windows.
+// thread ends. The fibers of Ruby are not fibers to Windows. The cast is
+// safe, since 64-bit Windows has a single calling convention.
 static inline int
 cumo_thread_key_create(cumo_thread_key_t *key, void (*on_exit)(void *value))
 {
@@ -86,7 +83,7 @@ static inline int
 cumo_thread_process_exiting(void)
 {
     typedef BOOLEAN (NTAPI *in_progress_t)(void);
-    in_progress_t in_progress = (in_progress_t)GetProcAddress(GetModuleHandleA("ntdll.dll"), "RtlDllShutdownInProgress");
+    in_progress_t in_progress = (in_progress_t)(void (*)(void))GetProcAddress(GetModuleHandleA("ntdll.dll"), "RtlDllShutdownInProgress");
     return in_progress != NULL && in_progress();
 }
 
