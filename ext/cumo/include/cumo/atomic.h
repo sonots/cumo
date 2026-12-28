@@ -7,9 +7,12 @@
 // there arrived after the oldest Ruby cumo builds with, and this header is
 // read without ruby.h as well.
 
-#ifdef _WIN32
+#ifdef _MSC_VER
 
 #include <intrin.h>
+
+// A volatile read is enough to load: MSVC keeps the order around one on x64,
+// and the writes below are locked instructions.
 
 static inline size_t
 cumo_atomic_size_fetch_add(size_t *var, size_t n)
@@ -20,7 +23,7 @@ cumo_atomic_size_fetch_add(size_t *var, size_t n)
 static inline size_t
 cumo_atomic_size_load(const size_t *var)
 {
-    return (size_t)_InterlockedOr64((volatile __int64*)var, 0);
+    return *(const volatile size_t*)var;
 }
 
 static inline void
@@ -44,7 +47,7 @@ cumo_atomic_uint_fetch_sub(unsigned int *var, unsigned int n)
 static inline unsigned int
 cumo_atomic_uint_load(const unsigned int *var)
 {
-    return (unsigned int)_InterlockedOr((volatile long*)var, 0);
+    return *(const volatile unsigned int*)var;
 }
 
 #else
