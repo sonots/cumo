@@ -42,7 +42,11 @@ load_cufft(void)
     char soname[32];
     void *lib;
 
+#ifdef _WIN32
+    snprintf(soname, sizeof(soname), "cufft64_%d.dll", CUFFT_VER_MAJOR);
+#else
     snprintf(soname, sizeof(soname), "libcufft.so.%d", CUFFT_VER_MAJOR);
+#endif
     lib = dlopen(soname, RTLD_NOW | RTLD_LOCAL);
     if (lib == NULL) {
         snprintf(cufft_error, sizeof(cufft_error), "cannot load %s: %s", soname, dl_error());
