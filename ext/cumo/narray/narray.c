@@ -936,6 +936,32 @@ cumo_na_free_data_ptr(VALUE self, void *ptr, size_t byte_size)
     }
 }
 
+// These return nonzero if the result does not fit. Written out, since MSVC has
+// no builtin for them.
+static int
+na_mul_overflow(size_t count, ssize_t step, ssize_t *product)
+{
+    size_t limit = step < 0 ? (size_t)SSIZE_MAX + 1 : (size_t)SSIZE_MAX;
+    size_t distance = step < 0 ? 0 - (size_t)step : (size_t)step;
+
+    if (distance != 0 && count > limit / distance) {
+        return 1;
+    }
+    distance *= count;
+    *product = (ssize_t)(step < 0 ? 0 - distance : distance);
+    return 0;
+}
+
+static int
+na_add_overflow(ssize_t a, ssize_t b, ssize_t *sum)
+{
+    if (b < 0 ? a < -SSIZE_MAX - 1 - b : a > SSIZE_MAX - b) {
+        return 1;
+    }
+    *sum = a + b;
+    return 0;
+}
+
 // One past the furthest position self can reach, in the units its offset and
 // strides are in. A view is laid out against the shape its base had when it
 // was made, and it reads the data through the base's pointer, so a base that
@@ -974,7 +1000,7 @@ cumo_na_view_reach_end(cumo_narray_view_t *nv, size_t unit)
             ssize_t stride = CUMO_SDX_GET_STRIDE(nv->stridx[i]);
             ssize_t span;
 
-            if (__builtin_mul_overflow(n - 1, stride, &span)) {
+            if (na_mul_overflow(n - 1, stride, &span)) {
                 goto unbounded;
             }
             min_step = span < 0 ? span : 0;
@@ -997,8 +1023,8 @@ cumo_na_view_reach_end(cumo_narray_view_t *nv, size_t unit)
                 }
             }
         }
-        if (__builtin_add_overflow(lo, min_step, &lo) ||
-            __builtin_add_overflow(hi, max_step, &hi)) {
+        if (na_add_overflow(lo, min_step, &lo) ||
+            na_add_overflow(hi, max_step, &hi)) {
             goto unbounded;
         }
     }
