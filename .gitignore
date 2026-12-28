@@ -11,6 +11,11 @@
 *.so
 *.o
 *.a
+*.obj
+*.def
+*.exp
+*.lib
+*.pdb
 mkmf.log
 test.rb
 ext/cumo/narray/types/*.c
