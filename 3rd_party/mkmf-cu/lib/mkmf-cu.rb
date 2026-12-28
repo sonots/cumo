@@ -8,8 +8,8 @@ module MakeMakefileCuda
   class << self
     # @params [cxx] Treat .cu files as C++ files
     def install!(cxx: false)
-      MakeMakefile::CONFIG["CC"]  = "#{BIN_PATH} --mkmf-cu-ext=c"
-      MakeMakefile::CONFIG["CXX"] = "#{BIN_PATH} --mkmf-cu-ext=cxx"
+      MakeMakefile::CONFIG["CC"]  = "#{command} --mkmf-cu-ext=c"
+      MakeMakefile::CONFIG["CXX"] = "#{command} --mkmf-cu-ext=cxx"
       if cxx
         MakeMakefile::CXX_EXT << "cu"
       else
@@ -17,6 +17,12 @@ module MakeMakefileCuda
       end
       MakeMakefile::SRC_EXT << "cu"
       @installed = true
+    end
+
+    # nmake runs programs only, not a script by its first line.
+    def command
+      return BIN_PATH unless RUBY_PLATFORM.include?("mswin")
+      [RbConfig.ruby.tr("/", "\\"), BIN_PATH].quote.join(" ")
     end
 
     def installed?

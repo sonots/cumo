@@ -1,16 +1,18 @@
 # frozen_string_literal: true
 
 require "English"
-require "mkmf"
 require "open3"
+require "rbconfig"
+require_relative "cl"
 require_relative "nvcc"
 
 module MakeMakefileCuda
   class CLI
     attr_reader :argv
 
-    def initialize(argv)
+    def initialize(argv, mswin: RUBY_PLATFORM.include?("mswin"))
       @argv = argv.map { |e| e.dup }
+      @mswin = mswin
     end
 
     def run
@@ -31,24 +33,22 @@ module MakeMakefileCuda
     def run_command!(*args)
       command = args.join(' ')
       puts colorize(:green, command)
-      system(command)
+      # cl and nvcc take the spaces of a path as they are, without a shell.
+      @mswin ? system(*args) : system(command)
       exit($CHILD_STATUS.exitstatus)
     end
 
     # TODO(sonots): Make it possible to configure "nvcc" and additional arguments
     def nvcc_command
-      s = MakeMakefileCuda::Nvcc.generate(argv)
-      cmd = "nvcc #{s} -Xfatbin=-compress-all"
+      options = @mswin ? MakeMakefileCuda::Cl.to_nvcc(argv) : [MakeMakefileCuda::Nvcc.generate(argv).strip]
+      ["nvcc", *options, "-Xfatbin=-compress-all", *generate_code.map { |code| "--generate-code=#{code}" }]
+    end
+
+    def generate_code
       if ENV['CUMO_NVCC_GENERATE_CODE']
-        ENV['CUMO_NVCC_GENERATE_CODE'].split.each do |code|
-          cmd << " --generate-code=#{code}"
-        end
+        ENV['CUMO_NVCC_GENERATE_CODE'].split
       else
-        capability = nil
-        if find_executable('nvidia-smi')
-          arch_version = `nvidia-smi --query-gpu=compute_cap --format=csv,noheader`.strip
-          capability = [(arch_version.to_f * 10).to_i] unless arch_version.empty?
-        end
+        capability = gpu_capability
         unless capability
           # Ref. https://en.wikipedia.org/wiki/CUDA
           if cuda_version >= Gem::Version.new("13.0")
@@ -72,19 +72,29 @@ module MakeMakefileCuda
           end
         end
 
-        capability.each do |arch|
-          cmd << " --generate-code=arch=compute_#{arch},code=sm_#{arch}"
-        end
+        capability.map { |arch| "arch=compute_#{arch},code=sm_#{arch}" }
       end
-      cmd
+    end
+
+    # Not find_executable, which writes to mkmf.log. Compilers running at once
+    # would share it.
+    def gpu_capability
+      arch_version, status = Open3.capture2("nvidia-smi", "--query-gpu=compute_cap", "--format=csv,noheader")
+      [(arch_version.to_f * 10).to_i] if status.success? && !arch_version.strip.empty?
+    rescue Errno::ENOENT
+      nil
     end
 
     def c_command
-      [RbConfig::CONFIG["CC"], *argv[1..-1]]
+      [*compiler("CC"), *argv[1..-1]]
     end
 
     def cxx_command
-      [RbConfig::CONFIG["CXX"], *argv[1..-1]]
+      [*compiler("CXX"), *argv[1..-1]]
+    end
+
+    def compiler(name)
+      @mswin ? RbConfig::CONFIG[name].split : RbConfig::CONFIG[name]
     end
 
     def src_file

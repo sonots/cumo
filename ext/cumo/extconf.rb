@@ -27,13 +27,21 @@ rm_f d('include/cumo/extconf.h')
 
 MakeMakefileCuda.install!(cxx: true)
 
-if ENV['DEBUG']
+if $mswin
+  # -Z7 leaves the debug information in each object. With -Zi, compilers
+  # running at once would write it to the same file.
+  $CFLAGS = $CFLAGS.sub("-Zi", "-Z7")
+  $CXXFLAGS = $CXXFLAGS.sub("-Zi", "-Z7") + " -EHsc -Zc:preprocessor -DNOMINMAX"
+  # mkmf drops the directories from the names of the objects, so make has to be
+  # told where the sources are.
+  $VPATH.push("$(srcdir)/narray", "$(srcdir)/cuda", "narray/types")
+elsif ENV['DEBUG']
   $CFLAGS << " -g -O0 -Wall"
   $CXXFLAGS << " -g -O0 -Wall"
 else
   $CXXFLAGS << " #{RbConfig::CONFIG['optflags']}"
 end
-$CXXFLAGS << " -std=c++17"
+$CXXFLAGS << ($mswin ? " -std:c++17" : " -std=c++17")
 #$CFLAGS=" $(cflags) -O3 -m64 -msse2 -funroll-loops"
 #$CFLAGS=" $(cflags) -O3"
 $INCFLAGS = "-I$(srcdir)/include -I$(srcdir)/narray -I$(srcdir)/cuda #{$INCFLAGS}"
@@ -71,9 +79,13 @@ cuda/cusolver
 cuda/cufft
 cuda/cub
 )
+generated = []
 %w[bit int8 int16 int32 int64 uint8 uint16 uint32 uint64 hfloat bfloat sfloat dfloat scomplex dcomplex robject].each do |type_name|
+  kernels = kernel_parts_of(type_name).map { |part| "narray/types/" + kernel_part_basename(type_name, part) }
   srcs << "narray/types/#{type_name}"
-  srcs.concat(kernel_parts_of(type_name).map { |part| "narray/types/" + kernel_part_basename(type_name, part) })
+  srcs.concat(kernels)
+  generated << "narray/types/#{type_name}.c"
+  generated.concat(kernels.map { |kernel| "#{kernel}.cu" })
 end
 
 $objs = srcs.map { |src| "#{src}.o" }
@@ -134,6 +146,13 @@ create_depend
 
 HEADER_DIRS = (ENV['CPATH'] || '').split(File::PATH_SEPARATOR)
 LIB_DIRS = (ENV['LIBRARY_PATH'] || '').split(File::PATH_SEPARATOR)
+# The installer of CUDA for Windows puts nvcc in PATH and sets neither of those.
+if $mswin
+  nvcc = find_executable('nvcc') or abort 'nvcc is not in PATH. Install the CUDA Toolkit first.'
+  cuda = File.expand_path('../..', nvcc)
+  HEADER_DIRS << "#{cuda}/include"
+  LIB_DIRS << "#{cuda}/lib/x64"
+end
 dir_config('cumo', HEADER_DIRS, LIB_DIRS)
 
 have_library('cuda')
@@ -214,7 +233,22 @@ end
 
 have_library('stdc++')
 
-create_makefile('cumo')
+$cleanfiles << '$(GENERATED)' if $nmake
+
+create_makefile('cumo') do |conf|
+  next conf unless $nmake
+
+  # nmake makes the first target it reads, and one at a time.
+  conf << <<~MAKEFILE
+    GENERATED = #{generated.join(' ')}
+    parallel:
+    \t$(RUBY) "#{d('parallel_nmake.rb')}" $(GENERATED)
+    \t$(RUBY) "#{d('parallel_nmake.rb')}" #{$objs.join(' ')}
+    \tnmake -nologo all
+
+  MAKEFILE
+  conf.concat(generated.map { |source| "#{File.basename(source, '.*')}.#{$OBJEXT}: #{source}\n" })
+end
 
 begin
   require 'extconf_compile_commands_json'
