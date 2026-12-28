@@ -3,8 +3,8 @@
 
 #include "cumo/narray.h"
 #include "cumo/atomic.h"
+#include "cumo/thread.h"
 #include "cumo/cuda/memory_pool.h"
-#include <pthread.h>
 #include <cuda_runtime.h>
 
 #if defined(__cplusplus)
@@ -177,9 +177,9 @@ void cumo_cuda_runtime_memcpy_from_host(void *dst, const void *src, size_t bytes
 int cumo_cuda_runtime_host_shares_memory(void);
 
 typedef struct {
-    pthread_key_t key;
+    cumo_thread_key_t key;
     size_t entry_size;
-    pthread_mutex_t lock;
+    cumo_mutex_t lock;
     void *spare;
     void (*release)(void *entry);
 } cumo_cuda_thread_local_t;

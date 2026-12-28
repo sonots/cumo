@@ -3,10 +3,10 @@
 #include <assert.h>
 #include <limits.h>
 #include <cuda.h>
-#include <dlfcn.h>
-#include <pthread.h>
 #include <stdio.h>
 #include <nvrtc.h>
+#include "cumo/dl.h"
+#include "cumo/thread.h"
 #include "cumo/cuda/nvrtc.h"
 #include "cumo/cuda/handle.h"
 
@@ -27,15 +27,8 @@ static struct {
     NVRTC_FUNCTIONS(NVRTC_POINTER)
 #undef NVRTC_POINTER
 } nvrtc_functions;
-static pthread_once_t nvrtc_once = PTHREAD_ONCE_INIT;
+static cumo_once_t nvrtc_once = CUMO_ONCE_INIT;
 static char nvrtc_error[256];
-
-static const char*
-dl_error(void)
-{
-    const char *e = dlerror();
-    return e ? e : "unknown error";
-}
 
 static void
 load_nvrtc(void)
@@ -56,17 +49,17 @@ load_nvrtc(void)
         snprintf(soname, sizeof(soname), "libnvrtc.so.%d.%d", major, minor);
     }
 #endif
-    lib = dlopen(soname, RTLD_NOW | RTLD_LOCAL);
+    lib = cumo_dl_open(soname);
     if (lib == NULL) {
-        snprintf(nvrtc_error, sizeof(nvrtc_error), "cannot load %s: %s", soname, dl_error());
+        snprintf(nvrtc_error, sizeof(nvrtc_error), "cannot load %s: %s", soname, cumo_dl_error());
         return;
     }
-#define NVRTC_RESOLVE(f)                                                                      \
-    nvrtc_functions.f = (__typeof__(&f))dlsym(lib, #f);                                        \
-    if (nvrtc_functions.f == NULL) {                                                           \
-        snprintf(nvrtc_error, sizeof(nvrtc_error), "%s has no %s: %s", soname, #f, dl_error()); \
-        dlclose(lib);                                                                          \
-        return;                                                                                \
+#define NVRTC_RESOLVE(f)                                                                             \
+    nvrtc_functions.f = (__typeof__(&f))cumo_dl_symbol(lib, #f);                                     \
+    if (nvrtc_functions.f == NULL) {                                                                 \
+        snprintf(nvrtc_error, sizeof(nvrtc_error), "%s has no %s: %s", soname, #f, cumo_dl_error()); \
+        cumo_dl_close(lib);                                                                          \
+        return;                                                                                      \
     }
     NVRTC_FUNCTIONS(NVRTC_RESOLVE)
 #undef NVRTC_RESOLVE
@@ -75,7 +68,7 @@ load_nvrtc(void)
 static const __typeof__(nvrtc_functions)*
 nvrtc(void)
 {
-    pthread_once(&nvrtc_once, load_nvrtc);
+    cumo_once(&nvrtc_once, load_nvrtc);
     if (nvrtc_error[0] != '\0') {
         rb_raise(cumo_cuda_eNVRTCError, "%s", nvrtc_error);
     }
