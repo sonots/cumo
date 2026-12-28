@@ -30,8 +30,8 @@ MakeMakefileCuda.install!(cxx: true)
 if $mswin
   # -Z7 leaves the debug information in each object. With -Zi, compilers
   # running at once would write it to the same file.
-  $CFLAGS = $CFLAGS.sub("-Zi", "-Z7")
-  $CXXFLAGS = $CXXFLAGS.sub("-Zi", "-Z7") + " -EHsc -Zc:preprocessor -DNOMINMAX"
+  [$CFLAGS, $CXXFLAGS].each { |flags| flags.gsub!(/(?<!\S)-Zi(?!\S)/, "-Z7") }
+  $CXXFLAGS << " -EHsc -Zc:preprocessor -DNOMINMAX"
   # mkmf drops the directories from the names of the objects, so make has to be
   # told where the sources are.
   $VPATH.push("$(srcdir)/narray", "$(srcdir)/cuda", "narray/types")
@@ -233,17 +233,18 @@ end
 
 have_library('stdc++')
 
-$cleanfiles << '$(GENERATED)' if $nmake
+$cleanfiles.push('narray/types/*.c', 'narray/types/*_kernel*.cu') if $nmake
 
 create_makefile('cumo') do |conf|
   next conf unless $nmake
 
-  # nmake makes the first target it reads, and one at a time.
+  # nmake makes the first target it reads, and one at a time. Its commands have
+  # a limit of 2048 characters, so the script reads the targets from here.
   conf << <<~MAKEFILE
     GENERATED = #{generated.join(' ')}
     parallel:
-    \t$(RUBY) "#{d('parallel_nmake.rb')}" $(GENERATED)
-    \t$(RUBY) "#{d('parallel_nmake.rb')}" #{$objs.join(' ')}
+    \t$(RUBY) "#{d('parallel_nmake.rb')}" GENERATED
+    \t$(RUBY) "#{d('parallel_nmake.rb')}" OBJS
     \tnmake -nologo all
 
   MAKEFILE

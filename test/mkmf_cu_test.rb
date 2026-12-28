@@ -57,13 +57,16 @@ class MkmfCuTest < Test::Unit::TestCase
   private
 
   def parallel_nmake(targets)
+    omit("The nmake of this test is a shell script.") if Gem.win_platform?
     Dir.mktmpdir do |dir|
+      FileUtils.touch("#{dir}/made")
+      File.write("#{dir}/Makefile", "SRCS = a.c\nOBJS = #{targets.join(' ')}\n")
       File.write("#{dir}/nmake", <<~SH, perm: 0o755)
         #!/bin/sh
-        test "$2" != bad && echo "$2" >> #{dir}/made
+        test "$2" != bad && echo "$2" >> made
       SH
       script = File.expand_path("../ext/cumo/parallel_nmake.rb", __dir__)
-      system({ "PATH" => "#{dir}:#{ENV.fetch('PATH')}" }, RbConfig.ruby, script, *targets)
+      system({ "PATH" => "#{dir}:#{ENV.fetch('PATH')}" }, RbConfig.ruby, script, "OBJS", chdir: dir)
       [Process.last_status, File.readlines("#{dir}/made", chomp: true)]
     end
   end

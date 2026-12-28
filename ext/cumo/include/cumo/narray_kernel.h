@@ -17,7 +17,8 @@
 # include <sys/types.h>
 #endif
 
-#ifdef _MSC_VER
+// Ruby for mswin has a macro of this name.
+#if defined(_MSC_VER) && !defined(ssize_t)
 typedef ptrdiff_t ssize_t;
 #endif
 

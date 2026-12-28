@@ -1,3 +1,4 @@
+<% ruby = $nmake ? '$(RUBY)' : 'ruby' %>
 <% unless $nmake %>
 MAKEFLAGS = <%= ENV.fetch('MAKEFLAGS', "-j#{Etc.nprocessors}") %>
 <% end %>
@@ -33,7 +34,7 @@ list_type_rb.each do |type_rb|
 %>
 <%=type_c%>: <%=type_rb%> $(C_DEPENDS)
 	$(MAKEDIRS) narray/types types
-	$(RUBY) $(C_COGEN) -l -o $@ <%=type_rb%>
+	<%= ruby %> $(C_COGEN) -l -o $@ <%=type_rb%>
 <% end %>
 
 <%
@@ -47,7 +48,7 @@ list_type_rb.each do |type_rb|
 %>
 <%=type_cu%>: <%=type_rb%> $(CU_DEPENDS)
 	$(MAKEDIRS) narray/types types
-	$(RUBY) $(CU_COGEN) -l -p <%=part%> -o $@ <%=type_rb%>
+	<%= ruby %> $(CU_COGEN) -l -p <%=part%> -o $@ <%=type_rb%>
 <%
   end
 end

@@ -8,7 +8,7 @@ module MakeMakefileCuda
     def self.to_nvcc(argv)
       options = argv.flat_map do |arg|
         case arg
-        when "-c", /\A-[ID]/ then [arg]
+        when "-c", /\A-[IDU]/ then [arg]
         when /\A-Fo/ then ["-o", arg.delete_prefix("-Fo")]
         when /\A-T[cp]/ then [arg[3..]]
         when /\A-std:/ then ["-std=#{arg.delete_prefix('-std:')}"]

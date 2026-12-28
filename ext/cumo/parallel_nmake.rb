@@ -1,14 +1,14 @@
 # frozen_string_literal: true
 
-# nmake makes one target at a time. This runs an nmake for each target, as many
-# at once as there are processors.
+# nmake makes one target at a time. This runs an nmake for each target that a
+# macro of the Makefile lists, as many at once as there are processors.
 #
-#   ruby parallel_nmake.rb TARGET...
+#   ruby parallel_nmake.rb MACRO
 
 require "etc"
 
 queue = Queue.new
-ARGV.each { |target| queue << target }
+File.read("Makefile")[/^#{ARGV[0]} = (.*)/, 1].split.each { |target| queue << target }
 queue.close
 
 threads = Array.new(Etc.nprocessors) do
