@@ -1,9 +1,9 @@
 #include "cumo/cuda/cufft.h"
 
 #include <ruby.h>
-#include <dlfcn.h>
-#include <pthread.h>
 #include <stdio.h>
+#include "cumo/dl.h"
+#include "cumo/thread.h"
 #include "cumo/narray.h"
 #include "cumo/intern.h"
 #include "cumo/cuda/memory_pool.h"
@@ -26,15 +26,8 @@ static struct {
     CUFFT_FUNCTIONS(CUFFT_POINTER)
 #undef CUFFT_POINTER
 } cufft_functions;
-static pthread_once_t cufft_once = PTHREAD_ONCE_INIT;
+static cumo_once_t cufft_once = CUMO_ONCE_INIT;
 static char cufft_error[256];
-
-static const char*
-dl_error(void)
-{
-    const char *e = dlerror();
-    return e ? e : "unknown error";
-}
 
 static void
 load_cufft(void)
@@ -47,17 +40,17 @@ load_cufft(void)
 #else
     snprintf(soname, sizeof(soname), "libcufft.so.%d", CUFFT_VER_MAJOR);
 #endif
-    lib = dlopen(soname, RTLD_NOW | RTLD_LOCAL);
+    lib = cumo_dl_open(soname);
     if (lib == NULL) {
-        snprintf(cufft_error, sizeof(cufft_error), "cannot load %s: %s", soname, dl_error());
+        snprintf(cufft_error, sizeof(cufft_error), "cannot load %s: %s", soname, cumo_dl_error());
         return;
     }
-#define CUFFT_RESOLVE(f)                                                                      \
-    cufft_functions.f = (__typeof__(&f))dlsym(lib, #f);                                        \
-    if (cufft_functions.f == NULL) {                                                           \
-        snprintf(cufft_error, sizeof(cufft_error), "%s has no %s: %s", soname, #f, dl_error()); \
-        dlclose(lib);                                                                          \
-        return;                                                                                \
+#define CUFFT_RESOLVE(f)                                                                             \
+    cufft_functions.f = (__typeof__(&f))cumo_dl_symbol(lib, #f);                                     \
+    if (cufft_functions.f == NULL) {                                                                 \
+        snprintf(cufft_error, sizeof(cufft_error), "%s has no %s: %s", soname, #f, cumo_dl_error()); \
+        cumo_dl_close(lib);                                                                          \
+        return;                                                                                      \
     }
     CUFFT_FUNCTIONS(CUFFT_RESOLVE)
 #undef CUFFT_RESOLVE
@@ -66,7 +59,7 @@ load_cufft(void)
 static const __typeof__(cufft_functions)*
 cufft_api(void)
 {
-    pthread_once(&cufft_once, load_cufft);
+    cumo_once(&cufft_once, load_cufft);
     if (cufft_error[0] != '\0') {
         rb_raise(cumo_cuda_eCufftError, "%s", cufft_error);
     }
@@ -525,7 +518,7 @@ static VALUE
 rb_cufft_available_p(VALUE self)
 {
 #ifdef CUFFT_FOUND
-    pthread_once(&cufft_once, load_cufft);
+    cumo_once(&cufft_once, load_cufft);
     return cufft_error[0] == '\0' ? Qtrue : Qfalse;
 #else
     return Qfalse;

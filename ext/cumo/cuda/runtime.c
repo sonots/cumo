@@ -1,8 +1,8 @@
 #include <ruby.h>
 #include <string.h>
 #include <assert.h>
-#include <pthread.h>
 #include <cuda_runtime.h>
+#include "cumo/thread.h"
 #include "cumo/cuda/runtime.h"
 #include "cumo/cuda/memory_pool.h"
 #include "cumo/template_kernel.h"
@@ -65,11 +65,11 @@ stream_in_use_p(cudaStream_t stream, size_t serial)
 // a native thread under M:N scheduling and one of them may hold an address the
 // other has bound anew. A bind counts toward the epoch for the same reason.
 static size_t stream_bind_epoch = 0;
-static __thread cudaStream_t stream_seen_live = 0;
-static __thread size_t stream_seen_live_epoch = 0;
+static CUMO_THREAD_LOCAL cudaStream_t stream_seen_live = 0;
+static CUMO_THREAD_LOCAL size_t stream_seen_live_epoch = 0;
 // Compared, never followed, so there is nothing here for the GC to mark: a
 // thread that is gone cannot match a binding, which only a bind can set.
-static __thread VALUE stream_seen_live_thread = Qnil;
+static CUMO_THREAD_LOCAL VALUE stream_seen_live_thread = Qnil;
 
 static cudaStream_t
 current_stream_of(VALUE thread)
@@ -176,9 +176,9 @@ typedef struct cumo_cuda_stage_slot {
 
 // Slot 0 grows up to CUMO_CUDA_STAGE_CACHE_MAX, slot 1 stays small for a
 // read nested inside another. The thread lets both go when it ends.
-static __thread stage_slot_t *stage_slots[2];
-static pthread_key_t stage_key;
-static pthread_once_t stage_key_once = PTHREAD_ONCE_INIT;
+static CUMO_THREAD_LOCAL stage_slot_t *stage_slots[2];
+static cumo_thread_key_t stage_key;
+static cumo_once_t stage_key_once = CUMO_ONCE_INIT;
 
 #define STAGE_SMALL (64u << 10)
 #define STAGE_CHUNK (8u << 20)
@@ -199,6 +199,8 @@ stage_thread_exit(void *slots)
 {
     stage_slot_t **s = (stage_slot_t**)slots;
     int i;
+    // CUDA may be gone by then.
+    if (cumo_thread_process_exiting()) { return; }
     for (i=0; i<2; i++) {
         if (s[i]) { stage_slot_release(s[i]); s[i] = NULL; }
     }
@@ -207,7 +209,7 @@ stage_thread_exit(void *slots)
 static void
 stage_key_make(void)
 {
-    pthread_key_create(&stage_key, stage_thread_exit);
+    cumo_thread_key_create(&stage_key, stage_thread_exit);
 }
 
 static bool
@@ -217,8 +219,8 @@ stage_slot_idle(int i)
         stage_slots[i] = calloc(1, sizeof(stage_slot_t));
         if (stage_slots[i] == NULL) { rb_memerror(); }
         stage_slots[i]->refs = 1;
-        pthread_once(&stage_key_once, stage_key_make);
-        pthread_setspecific(stage_key, stage_slots);
+        cumo_once(&stage_key_once, stage_key_make);
+        cumo_thread_key_set(stage_key, stage_slots);
     }
     return cumo_atomic_size_load(&stage_slots[i]->refs) == 1;
 }
@@ -1163,6 +1165,7 @@ thread_table_free(void *ptr)
     thread_table_t *t = (thread_table_t*)ptr;
     cumo_cuda_thread_local_t *local = t->local;
     size_t i;
+    if (cumo_thread_process_exiting()) { return; }
     for (i = 0; i < t->device_count; ++i) {
         char *entry = t->entries + i * local->entry_size;
         spare_entry_t *spare;
@@ -1175,10 +1178,10 @@ thread_table_free(void *ptr)
         if (spare == NULL) { continue; }
         spare->device = i;
         memcpy(spare->entry, entry, local->entry_size);
-        pthread_mutex_lock(&local->lock);
+        cumo_mutex_lock(&local->lock);
         spare->next = (spare_entry_t*)local->spare;
         local->spare = spare;
-        pthread_mutex_unlock(&local->lock);
+        cumo_mutex_unlock(&local->lock);
     }
     free(t);
 }
@@ -1189,7 +1192,7 @@ cumo_cuda_thread_local_init(cumo_cuda_thread_local_t *local, size_t entry_size)
     local->entry_size = entry_size;
     local->spare = NULL;
     local->release = NULL;
-    if (pthread_mutex_init(&local->lock, NULL) != 0 || pthread_key_create(&local->key, thread_table_free) != 0) {
+    if (cumo_mutex_init(&local->lock) != 0 || cumo_thread_key_create(&local->key, thread_table_free) != 0) {
         rb_raise(rb_eRuntimeError, "cannot set up a per-thread table");
     }
 }
@@ -1206,7 +1209,7 @@ take_spare(cumo_cuda_thread_local_t *local, size_t device, char *entry)
     spare_entry_t **link;
     spare_entry_t *found = NULL;
 
-    pthread_mutex_lock(&local->lock);
+    cumo_mutex_lock(&local->lock);
     for (link = (spare_entry_t**)&local->spare; *link; link = &(*link)->next) {
         if ((*link)->device == device) {
             found = *link;
@@ -1214,7 +1217,7 @@ take_spare(cumo_cuda_thread_local_t *local, size_t device, char *entry)
             break;
         }
     }
-    pthread_mutex_unlock(&local->lock);
+    cumo_mutex_unlock(&local->lock);
     if (found == NULL) { return 0; }
     memcpy(entry, found->entry, local->entry_size);
     free(found);
@@ -1224,7 +1227,7 @@ take_spare(cumo_cuda_thread_local_t *local, size_t device, char *entry)
 void *
 cumo_cuda_thread_local_get(cumo_cuda_thread_local_t *local)
 {
-    thread_table_t *t = (thread_table_t*)pthread_getspecific(local->key);
+    thread_table_t *t = (thread_table_t*)cumo_thread_key_get(local->key);
     size_t device = (size_t)cumo_cuda_runtime_get_device();
     char *entry;
 
@@ -1234,7 +1237,7 @@ cumo_cuda_thread_local_get(cumo_cuda_thread_local_t *local)
         if (t == NULL) { rb_memerror(); }
         t->local = local;
         t->device_count = count;
-        if (pthread_setspecific(local->key, t) != 0) {
+        if (cumo_thread_key_set(local->key, t) != 0) {
             free(t);
             rb_memerror();
         }
