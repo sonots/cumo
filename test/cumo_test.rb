@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
+require "fileutils"
+require "tmpdir"
 
 class CumoTest < Test::Unit::TestCase
   include CumoChildProcess
@@ -284,6 +286,40 @@ class CumoTest < Test::Unit::TestCase
     omit("cumo is not loaded as a gem") unless Gem.loaded_specs["cumo"]
     assert_match(/\A(v\d+\.\d+\.\d+(-\d+-g\h+)?|\h+)(-dirty)?\z/, Cumo::REVISION)
     assert_predicate(Cumo::REVISION, :frozen?)
+  end
+
+  # The cumo.so that a child process loads, or the one it fails to find.
+  def cumo_so_of_child(cumo, setup)
+    run_child(<<~RUBY).lines(chomp: true).grep(%r{/cumo[.]so\z})
+      #{setup}
+      begin
+        require #{cumo.dump}
+        puts $LOADED_FEATURES
+      rescue LoadError => e
+        puts "no \#{e.path}"
+      end
+    RUBY
+  end
+
+  test "cumo.so beside cumo.rb comes before the ones in the load path" do
+    lib = File.expand_path("../lib", __dir__)
+    Dir.mktmpdir do |dir|
+      FileUtils.touch("#{dir}/cumo.so")
+      assert_equal(["#{lib}/cumo.so"], cumo_so_of_child("cumo", "$LOAD_PATH.unshift(#{dir.dump})"))
+    end
+  end
+
+  test "cumo.so outside lib is loaded unless another cumo gem is active" do
+    lib = File.expand_path("../lib", __dir__)
+    Dir.mktmpdir do |tmpdir|
+      dir = File.realpath(tmpdir)
+      FileUtils.mkdir("#{dir}/lib")
+      FileUtils.cp_r(["#{lib}/cumo.rb", "#{lib}/cumo"], "#{dir}/lib")
+      active = ->(root) { "Gem.loaded_specs['cumo'] = Struct.new(:full_gem_path, :metadata).new(#{root.dump}, {})" }
+      assert_equal(["#{lib}/cumo.so"], cumo_so_of_child("#{dir}/lib/cumo", "Gem.loaded_specs.delete('cumo')"))
+      assert_equal(["#{lib}/cumo.so"], cumo_so_of_child("#{dir}/lib/cumo", active.call(dir)))
+      assert_equal(["no #{dir}/lib/cumo.so"], cumo_so_of_child("#{dir}/lib/cumo", active.call("#{dir}/other")))
+    end
   end
 
   test "every cumo function the extension calls is defined in it" do
