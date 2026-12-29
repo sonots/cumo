@@ -9,7 +9,7 @@ module Cumo::CUDA
   #
   # Fibers share a thread's current stream.
   class Stream
-    LIVE = ObjectSpace::WeakMap.new
+    LIVE = LiveHandles.new
     private_constant :LIVE
 
     attr_reader :ptr
@@ -32,6 +32,7 @@ module Cumo::CUDA
     def self.finalizer(ptr)
       proc do
         unless LIVE[ptr]
+          LIVE.delete(ptr)
           Runtime.cudaStreamDestroy(ptr) rescue nil
           # Handing it back is what waits, and a program that works on the null
           # stream alone never waits for the device: without this the memory of
@@ -148,7 +149,7 @@ module Cumo::CUDA
     # Lets go of the handle, which is no longer this object's to destroy.
     def forget
       ObjectSpace.undefine_finalizer(self)
-      LIVE.delete(@ptr) if LIVE.respond_to?(:delete)
+      LIVE.delete(@ptr) if LIVE[@ptr].equal?(self)
       @ptr = nil
     end
   end

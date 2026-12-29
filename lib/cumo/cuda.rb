@@ -11,6 +11,7 @@ end
 require_relative 'cuda/compile_error'
 require_relative 'cuda/compiler'
 require_relative 'cuda/device'
+require_relative 'cuda/live_handles'
 require_relative 'cuda/stream'
 require_relative 'cuda/event'
 require_relative 'cuda/pinned_memory'

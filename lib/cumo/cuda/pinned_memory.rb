@@ -11,7 +11,7 @@ module Cumo::CUDA
   # A copy in flight keeps the array alive and is waited for by read, write,
   # free and the next copy, so the bytes read are the copy's.
   class PinnedMemory
-    LIVE = ObjectSpace::WeakMap.new
+    LIVE = LiveHandles.new
     private_constant :LIVE
 
     attr_reader :bytesize
@@ -28,7 +28,10 @@ module Cumo::CUDA
       proc do
         ptr, event = state
         event.synchronize rescue nil if event
-        Runtime.cudaFreeHost(ptr) rescue nil unless LIVE[ptr]
+        unless LIVE[ptr]
+          LIVE.delete(ptr)
+          Runtime.cudaFreeHost(ptr) rescue nil
+        end
       end
     end
 
@@ -80,6 +83,7 @@ module Cumo::CUDA
     def free
       return if @ptr.nil?
       synchronize
+      LIVE.delete(@ptr)
       Runtime.cudaFreeHost(@ptr)
       ObjectSpace.undefine_finalizer(self)
       @ptr = nil

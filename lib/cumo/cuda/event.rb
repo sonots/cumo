@@ -9,7 +9,7 @@ module Cumo::CUDA
   #   stop.synchronize
   #   Cumo::CUDA.get_elapsed_time(start, stop)   # => milliseconds
   class Event
-    LIVE = ObjectSpace::WeakMap.new
+    LIVE = LiveHandles.new
     private_constant :LIVE
 
     attr_reader :ptr
@@ -18,7 +18,12 @@ module Cumo::CUDA
     # still owned by a live object is not the one this finalizer was for.
     # @private
     def self.finalizer(ptr)
-      proc { Runtime.cudaEventDestroy(ptr) rescue nil unless LIVE[ptr] }
+      proc do
+        unless LIVE[ptr]
+          LIVE.delete(ptr)
+          Runtime.cudaEventDestroy(ptr) rescue nil
+        end
+      end
     end
 
     # blocking: makes synchronize sleep rather than spin; timing: false
@@ -63,6 +68,7 @@ module Cumo::CUDA
     # Destroys the event. Calling it again does nothing.
     def destroy
       return if @ptr.nil?
+      LIVE.delete(@ptr)
       Runtime.cudaEventDestroy(@ptr)
       ObjectSpace.undefine_finalizer(self)
       @ptr = nil
