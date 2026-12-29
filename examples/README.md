@@ -4,11 +4,14 @@ Ports of the examples in the CuPy repository ([cupy/examples](https://github.com
 
 Every file keeps the directory and name of its CuPy original, with `.py` replaced by `.rb`. Command line options, printed lines and the CPU/GPU structure are kept where Cumo can express them. Where the CPU side of an example uses NumPy, the port uses Numo, and the same method runs on either library, as `cupy.get_array_module` lets it in the original.
 
+`movie` is the exception. It holds examples of Cumo's own, and [its README](movie/README.md) tells how to run them.
+
 ## Requirements
 
 * Ruby 3.0 or later
 * `numo-narray` or `numo-narray-alt`, for the CPU side of the comparisons
-* `cumo` 0.10.0 or later, for the GPU side (only loaded with `GPU=1`). `stream/cusolver.rb` needs 0.12.0 or later built with cuSOLVER, and `stream/cufft.rb` needs 0.14.0 or later built with cuFFT
+* `cumo` 0.10.0 or later, for the GPU side (only loaded with `GPU=1`). `stream/cusolver.rb` needs 0.12.0 or later built with cuSOLVER, `stream/cufft.rb` needs 0.14.0 or later built with cuFFT, and `movie` needs 0.16.0 or later
+* `ffmpeg` with `libx264`, for `movie`
 * `numo-linalg` or `numo-linalg-alt`, optional, for BLAS `dot` in `cg` and `gmm` (without it their CPU side is about ten times slower)
 
 ## Running
@@ -20,7 +23,7 @@ ruby cg/cg.rb           # CPU side only, no CUDA needed
 GPU=1 ruby cg/cg.rb     # CPU side on Numo, then GPU side on Cumo, as the CuPy original
 ```
 
-Without `GPU=1` the ported examples run their CPU arm and print `Skipping GPU (set GPU=1 to run it on Cumo)` where the GPU arm would be, so they run on a machine without CUDA. The stubs behave the same either way. The examples with no CPU side, which is everything under `jit`, `custom_struct`, `stream` and `peer` plus `finance/monte_carlo*` and `gemm/sgemm`, load Cumo directly and ignore `GPU`. Run an example from its own directory or from the repository root.
+Without `GPU=1` the ported examples run their CPU arm and print `Skipping GPU (set GPU=1 to run it on Cumo)` where the GPU arm would be, so they run on a machine without CUDA. The stubs behave the same either way. The examples with no CPU side, which is everything under `jit`, `custom_struct`, `stream` and `peer` plus `finance/monte_carlo*`, `gemm/sgemm` and `movie/pool`, load Cumo directly and ignore `GPU`. Run an example from its own directory or from the repository root.
 
 ## Status
 

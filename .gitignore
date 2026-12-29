@@ -16,6 +16,7 @@
 *.exp
 *.lib
 *.pdb
+*.mp4
 mkmf.log
 test.rb
 ext/cumo/narray/types/*.c
