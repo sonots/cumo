@@ -1,6 +1,6 @@
 # Cumo on Windows (WSL2)
 
-Cumo runs on Windows through WSL2. Native Windows is not supported yet.
+Cumo runs on Windows through WSL2. It also runs without WSL2, which is newer and less tested. See [windows-native.md](windows-native.md).
 
 These steps were tested on Windows 11 with a GeForce RTX 5070 Ti Laptop GPU, NVIDIA driver 621.47, Ubuntu 26.04, CUDA 13.5.1, cuDNN 9.29.0 and Ruby 4.0.10.
 

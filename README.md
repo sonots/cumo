@@ -14,7 +14,7 @@ Cumo (pronounced "koomo") is a CUDA-aware, GPU-optimized numerical library that 
 
 ## Preparation
 
-On Windows, Cumo runs through WSL2. See [docs/windows-wsl2.md](docs/windows-wsl2.md) for the setup.
+On Windows, Cumo runs through WSL2 ([docs/windows-wsl2.md](docs/windows-wsl2.md)), or natively with a Ruby built with MSVC ([docs/windows-native.md](docs/windows-native.md)).
 
 Install CUDA and set your environment variables as follows:
 
