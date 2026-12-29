@@ -34,7 +34,7 @@ static inline cumo_len_t
 cumo_len(size_t n)
 {
     if (n > (size_t)CUMO_LEN_MAX) {
-        rb_raise(rb_eArgError, "%"PRIuSIZE" is too long for a Ruby object", n);
+        rb_raise(rb_eArgError, "%" PRIuSIZE " is too long for a Ruby object", n);
     }
     return (cumo_len_t)n;
 }
