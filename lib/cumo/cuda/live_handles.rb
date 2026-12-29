@@ -14,9 +14,7 @@ module Cumo::CUDA
     # The owner of the handle, or nil once it has been collected.
     def [](handle)
       key = @keys[handle]
-      owner = @owners[key] if key
-      @keys.delete(handle) unless owner
-      owner
+      @owners[key] if key
     end
 
     def []=(handle, owner)

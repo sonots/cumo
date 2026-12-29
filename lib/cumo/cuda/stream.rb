@@ -32,6 +32,7 @@ module Cumo::CUDA
     def self.finalizer(ptr)
       proc do
         unless LIVE[ptr]
+          LIVE.delete(ptr)
           Runtime.cudaStreamDestroy(ptr) rescue nil
           # Handing it back is what waits, and a program that works on the null
           # stream alone never waits for the device: without this the memory of

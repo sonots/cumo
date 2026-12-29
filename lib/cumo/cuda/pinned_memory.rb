@@ -28,7 +28,10 @@ module Cumo::CUDA
       proc do
         ptr, event = state
         event.synchronize rescue nil if event
-        Runtime.cudaFreeHost(ptr) rescue nil unless LIVE[ptr]
+        unless LIVE[ptr]
+          LIVE.delete(ptr)
+          Runtime.cudaFreeHost(ptr) rescue nil
+        end
       end
     end
 

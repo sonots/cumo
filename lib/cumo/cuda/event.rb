@@ -18,7 +18,12 @@ module Cumo::CUDA
     # still owned by a live object is not the one this finalizer was for.
     # @private
     def self.finalizer(ptr)
-      proc { Runtime.cudaEventDestroy(ptr) rescue nil unless LIVE[ptr] }
+      proc do
+        unless LIVE[ptr]
+          LIVE.delete(ptr)
+          Runtime.cudaEventDestroy(ptr) rescue nil
+        end
+      end
     end
 
     # blocking: makes synchronize sleep rather than spin; timing: false
