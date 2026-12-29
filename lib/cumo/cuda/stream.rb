@@ -149,7 +149,7 @@ module Cumo::CUDA
     # Lets go of the handle, which is no longer this object's to destroy.
     def forget
       ObjectSpace.undefine_finalizer(self)
-      LIVE.delete(@ptr)
+      LIVE.delete(@ptr) if LIVE[@ptr].equal?(self)
       @ptr = nil
     end
   end

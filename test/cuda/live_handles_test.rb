@@ -30,9 +30,12 @@ module Cumo::CUDA
     end
 
     def test_delete
-      @live[handle] = Object.new
+      owner = Object.new
+      @live[handle] = owner
       @live.delete(handle)
       assert_nil(@live[handle])
+      @live[handle] = owner
+      assert_same(owner, @live[handle])
     end
 
     def test_owner_is_not_kept_alive
