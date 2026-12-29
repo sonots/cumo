@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "stringio"
+require "tmpdir"
 require_relative "../test_helper"
 
 module Cumo::CUDA
@@ -28,6 +29,28 @@ module Cumo::CUDA
 
       def test_space
         assert_false(Compiler.valid_kernel_name?("invalid name"))
+      end
+    end
+
+    sub_test_case "cuda_include_dir" do
+      [RbConfig::CONFIG["EXEEXT"], ".exe"].uniq.each { |suffix| data("nvcc#{suffix}", suffix) }
+      def test_from_the_nvcc_on_path(suffix)
+        path, cuda_path = ENV.values_at("PATH", "CUDA_PATH")
+        exeext = RbConfig::CONFIG["EXEEXT"]
+        Dir.mktmpdir do |dir|
+          toolkit = File.realpath(dir)
+          %w[bin include].each { |name| Dir.mkdir(File.join(toolkit, name)) }
+          File.write(File.join(toolkit, "bin", "nvcc#{suffix}"), "", perm: 0o755)
+          File.write(File.join(toolkit, "include", "cuda_fp16.h"), "")
+          RbConfig::CONFIG["EXEEXT"] = suffix
+          ENV["PATH"] = File.join(toolkit, "bin")
+          ENV["CUDA_PATH"] = nil
+          assert_equal(File.join(toolkit, "include"), Compiler.cuda_include_dir)
+        ensure
+          ENV["PATH"] = path
+          ENV["CUDA_PATH"] = cuda_path
+          RbConfig::CONFIG["EXEEXT"] = exeext
+        end
       end
     end
 
