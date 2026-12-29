@@ -9874,7 +9874,7 @@ class NArrayTest < Test::Unit::TestCase
       [Cumo::SFloat, Cumo::DFloat].each do |klass|
         assert_equal([1, -1], (klass[1, -1]**(-(2**30) - 1)).to_a, klass.name)
         [2**31, (2**62) - 1, -(2**62)].each { |e| assert_raise(RangeError) { klass[1]**e } }
-        [2**62, -(2**62) - 1].each { |e| assert_equal([1], (klass[1]**e).to_a) }
+        [2**62, -(2**62) - 1, (2**64) - 1, -(2**64)].each { |e| assert_equal([1], (klass[1]**e).to_a) }
       end
       assert_raise(Cumo::NArray::ValueError) { Cumo::Int8[1]**(-(2**30) - 1) }
       assert_raise(RangeError) { Cumo::UInt8[3]**(2**31) }
