@@ -110,7 +110,9 @@ typedef struct {
 } gemm_shape_t;
 
 typedef struct {
-    <%=scalar_t%> alpha, beta;
+    // cuBLAS takes a DComplex as a cuDoubleComplex, which is aligned to 16
+    // bytes where a dtype is to 8, and crashes on some shapes without that.
+    __align__(16) <%=scalar_t%> alpha, beta;
     int m, n, k, batch;
     gemm_shape_t a_shape, b_shape, c_shape;
 } gemm_args_t;
