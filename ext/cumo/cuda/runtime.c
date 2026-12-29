@@ -979,7 +979,7 @@ rb_pinned_read(VALUE self, VALUE buffer, VALUE offset, VALUE length)
     size_t size, off = NUM2SIZET(offset), len = NUM2SIZET(length);
     char *ptr = pinned_get(buffer, &size, NULL);
     pinned_range(size, off, len);
-    return rb_str_new(ptr + off, (long)len);
+    return rb_str_new(ptr + off, cumo_len(len));
 }
 
 /*

@@ -120,7 +120,7 @@ static void
         // the conversion loop below raises for a value which is not a number,
         // and ndloop has no way to free a buffer it does not know about.
         VALUE  buf;
-        dtype* host_z = RB_ALLOCV_N(dtype, buf, n);
+        dtype* host_z = RB_ALLOCV_N(dtype, buf, cumo_len(n));
         for (i=i1=0; i1<n1 && i<n; i1++) {
             if (!cumo_na_store_rary_fetch(v1, i1, &x, &single)) break;
             if (!single && (rb_obj_is_kind_of(x, rb_cRange) || rb_obj_is_kind_of(x, rb_cArithSeq)))

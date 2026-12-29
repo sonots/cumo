@@ -73,6 +73,13 @@ class CUDNNTest < Test::Unit::TestCase
         assert { @b.shape == @b_shape }
       end
 
+      test "x.conv(w, stride=int) of 2**30 or more #{dtype}" do
+        x = dtype.new(1, 1, 3, 3).seq(1)
+        w = dtype.ones(1, 1, 1, 1)
+        assert_equal(dtype[1].reshape(1, 1, 1, 1), x.conv(w, stride: 2**30))
+        assert_raise(RangeError) { x.conv(w, stride: 2**70) }
+      end
+
       test "x.conv(w, b, stride=array, pad=array) #{dtype}" do
         y = @x.conv(@w, b: @b, stride: [3, 2], pad: [2, 0])
         assert { y.shape == [@batch_size, @out_channels, 5, 3] }

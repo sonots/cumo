@@ -1425,6 +1425,7 @@ static char *
 ndloop_alloc_robject_buffer(cumo_na_md_loop_t *lp, size_t n)
 {
     cumo_na_robject_buffer_t *buf;
+    size_t i;
 
     if (NIL_P(lp->robject_bufs)) {
         // No class, so that ObjectSpace does not hand it out.
@@ -1432,7 +1433,9 @@ ndloop_alloc_robject_buffer(cumo_na_md_loop_t *lp, size_t n)
     }
     buf = xmalloc(sizeof(cumo_na_robject_buffer_t) + sizeof(VALUE) * n);
     buf->n = n;
-    rb_mem_clear(buf->values, n);
+    for (i = 0; i < n; i++) {
+        buf->values[i] = Qnil;
+    }
     buf->next = RTYPEDDATA_DATA(lp->robject_bufs);
     RTYPEDDATA_DATA(lp->robject_bufs) = buf;
     return (char*)buf->values;
@@ -3187,7 +3190,7 @@ loop_narray_to_rarray(cumo_ndfunc_t *nf, cumo_na_md_loop_t *lp)
                 LITER(lp,i+1,0).pos = LITER(lp,i,0).pos + LITER(lp,i,0).step*c[i];
             }
             if (c[i]==0) {
-                a[i+1] = rb_ary_new2(lp->n[i]);
+                a[i+1] = rb_ary_new2(cumo_len(lp->n[i]));
                 rb_ary_push(a[i],a[i+1]);
             }
         }

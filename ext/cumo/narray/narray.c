@@ -2232,7 +2232,7 @@ cumo_na_byte_size(VALUE self)
 
     CumoGetNArray(self,na);
     velmsz = rb_const_get(rb_obj_class(self), cumo_id_element_byte_size);
-    if (FIXNUM_P(velmsz)) {
+    if (RB_INTEGER_TYPE_P(velmsz)) {
         size_t elmsz = NUM2SIZET(velmsz);
         if (elmsz != 0 && na->size > SIZE_MAX / elmsz) {
             rb_raise(rb_eRangeError, "total byte size of data is too large");
@@ -2296,6 +2296,7 @@ cumo_na_s_from_binary(int argc, VALUE *argv, VALUE type)
     if (narg==2) {
         switch(TYPE(vshape)) {
         case T_FIXNUM:
+        case T_BIGNUM:
             nd = 1;
             len = NUM2SIZET(vshape);
             shape = &len;
@@ -2314,7 +2315,7 @@ cumo_na_s_from_binary(int argc, VALUE *argv, VALUE type)
         default:
             rb_raise(rb_eArgError,"second argument must be size or shape");
         }
-        if (FIXNUM_P(velmsz)) {
+        if (RB_INTEGER_TYPE_P(velmsz)) {
             size_t elmsz = NUM2SIZET(velmsz);
             if (elmsz != 0 && len > SIZE_MAX / elmsz) {
                 rb_raise(rb_eArgError, "specified size is too large");
@@ -2331,7 +2332,7 @@ cumo_na_s_from_binary(int argc, VALUE *argv, VALUE type)
         }
     } else {
         nd = 1;
-        if (FIXNUM_P(velmsz)) {
+        if (RB_INTEGER_TYPE_P(velmsz)) {
             len = str_len / NUM2SIZET(velmsz);
             byte_size = len * NUM2SIZET(velmsz);
         } else {
@@ -2417,7 +2418,7 @@ cumo_na_store_binary(int argc, VALUE *argv, VALUE self)
     CumoGetNArray(self,na);
     size = CUMO_NA_SIZE(na);
     velmsz = rb_const_get(rb_obj_class(self), cumo_id_element_byte_size);
-    if (FIXNUM_P(velmsz)) {
+    if (RB_INTEGER_TYPE_P(velmsz)) {
         size_t elmsz = NUM2SIZET(velmsz);
         if (elmsz != 0 && size > SIZE_MAX / elmsz) {
             rb_raise(rb_eArgError, "string is too short to store");
@@ -2507,7 +2508,7 @@ cumo_na_to_binary(VALUE self)
     // Measured after the pointer, since taking one runs allocate, and by the
     // type rather than by byte_size, which asks the class.
     len = cumo_na_type_byte_size(self);
-    str = rb_usascii_str_new(NULL,len);
+    str = rb_usascii_str_new(NULL,cumo_len(len));
     cumo_cuda_runtime_check_status(cumo_cuda_runtime_memcpy_to_host(RSTRING_PTR(str), ptr, len));
     // Elements narrower than a byte leave the rest of the last one holding
     // whatever lies beside them: the base's bits for a view read in place, the
@@ -2563,7 +2564,7 @@ cumo_na_marshal_dump(VALUE self)
         CumoGetNArray(self,na);
         // The elements are in host memory, which a device copy refuses to read
         // where the device cannot access pageable memory.
-        rb_ary_push(a, rb_ary_new4(CUMO_NA_SIZE(na), ptr));
+        rb_ary_push(a, rb_ary_new4(cumo_len(CUMO_NA_SIZE(na)), ptr));
     } else {
         CUMO_SHOW_SYNCHRONIZE_WARNING_ONCE("cumo_na_marshal_dump", "any");
         cumo_cuda_runtime_device_synchronize();
@@ -2624,7 +2625,7 @@ cumo_na_marshal_load(VALUE self, VALUE a)
         if (TYPE(v) != T_ARRAY) {
             rb_raise(rb_eArgError,"RObject content should be array");
         }
-        if (RARRAY_LEN(v) != (long)CUMO_NA_SIZE(na)) {
+        if ((size_t)RARRAY_LEN(v) != CUMO_NA_SIZE(na)) {
             rb_raise(rb_eArgError,"RObject content size mismatch");
         }
         ptr = cumo_na_get_pointer_for_write(self);
@@ -2632,7 +2633,7 @@ cumo_na_marshal_load(VALUE self, VALUE a)
         // method there can reshape the array or empty the content. The check
         // above stays so a payload that never fits is refused before a buffer
         // is taken for it.
-        if (RARRAY_LEN(v) != (long)CUMO_NA_SIZE(na)) {
+        if ((size_t)RARRAY_LEN(v) != CUMO_NA_SIZE(na)) {
             rb_raise(rb_eArgError,"RObject content size mismatch");
         }
         memcpy(ptr, RARRAY_PTR(v), CUMO_NA_SIZE(na)*sizeof(VALUE));
@@ -2753,8 +2754,8 @@ cumo_na_get_reduce_flag_from_axes(VALUE cumo_na_obj, VALUE axes)
     for (i=0; i<narg; i++) {
         v = rb_ary_entry(axes,i);
         //printf("argv[%d]=",i);rb_p(v);
-        if (TYPE(v)==T_FIXNUM) {
-            beg = FIX2INT(v);
+        if (RB_INTEGER_TYPE_P(v)) {
+            beg = NUM2INT(v);
             if (beg<0) beg+=ndim;
             if (beg>=ndim || beg<0) {
                 rb_raise(cumo_na_eDimensionError,"dimension is out of range");

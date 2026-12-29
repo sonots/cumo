@@ -68,7 +68,7 @@ static void
         // and ndloop has no way to free a buffer it does not know about.
         VALUE  buf;
         uint64_t nw = (n + CUMO_NB - 1) / CUMO_NB;
-        CUMO_BIT_DIGIT* host_z = RB_ALLOCV_N(CUMO_BIT_DIGIT, buf, nw ? nw : 1);
+        CUMO_BIT_DIGIT* host_z = RB_ALLOCV_N(CUMO_BIT_DIGIT, buf, cumo_len(nw ? nw : 1));
 
         memset(host_z, 0, sizeof(CUMO_BIT_DIGIT) * (nw ? nw : 1));
         for (i=i1=0; i1<n1 && i<n; i1++) {
