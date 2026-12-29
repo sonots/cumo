@@ -54,7 +54,8 @@ class CumoTest < Test::Unit::TestCase
     require "cumo"
     require "fiddle"
     mode = Fiddle::Pointer.malloc(4)
-    Fiddle::Function.new(Fiddle.dlopen("libcuda.so.1")["cuModuleGetLoadingMode"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_INT).call(mode)
+    driver = RUBY_PLATFORM.include?("mswin") ? "nvcuda.dll" : "libcuda.so.1"
+    Fiddle::Function.new(Fiddle.dlopen(driver)["cuModuleGetLoadingMode"], [Fiddle::TYPE_VOIDP], Fiddle::TYPE_INT).call(mode)
     print [ENV["CUDA_MODULE_LOADING"], mode[0, 4].unpack1("l")].inspect
   RUBY
 
@@ -81,6 +82,7 @@ class CumoTest < Test::Unit::TestCase
   RUBY
 
   test "NVRTC is loaded the first time a user kernel is built, not on require" do
+    omit "needs /proc/self/maps" unless File.readable?("/proc/self/maps")
     so = $LOADED_FEATURES.grep(%r{/cumo\.so\z}).first
     cublas = IO.popen(["ldd", so], &:read)[%r{=> (\S*/libcublas\.so\S*)}, 1]
     omit("cuBLAS loads NVRTC on its own") if run_child(CUBLAS_NVRTC_SCRIPT, env: { "CUMO_TEST_CUBLAS" => cublas }).lines.last == "true"

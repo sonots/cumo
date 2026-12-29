@@ -3895,7 +3895,11 @@ class NArrayTest < Test::Unit::TestCase
   test "at frees its index array once when a launch raises" do
     require "fiddle"
     so = $LOADED_FEATURES.grep(%r{/cumo\.so\z}).first
-    set_device = Fiddle::Function.new(Fiddle.dlopen(so)["cudaSetDevice"], [Fiddle::TYPE_INT], Fiddle::TYPE_INT)
+    begin
+      set_device = Fiddle::Function.new(Fiddle.dlopen(so)["cudaSetDevice"], [Fiddle::TYPE_INT], Fiddle::TYPE_INT)
+    rescue Fiddle::DLError
+      omit "cumo.so does not export the CUDA runtime here"
+    end
     a = Cumo::DFloat.new(3, 3).seq
 
     [a, a.transpose, a.reverse, a[[0, 1, 2], [0, 1, 2]]].each do |x|
@@ -5897,7 +5901,8 @@ class NArrayTest < Test::Unit::TestCase
         assert_equal(float_tags(expected.map(&:first)), float_tags(frac.to_a), "#{dtype} #{what} frac")
         assert_equal(float_tags(expected.map(&:last)), float_tags(whole.to_a), "#{dtype} #{what} whole")
 
-        split = src.map { |x| Math.frexp(x) }
+        # C leaves the exponent of the others open, and the C library picks it
+        split = src.map { |x| x.finite? ? Math.frexp(x) : [x, 0] }
         mantissa, exponent = dtype::Math.frexp(view)
         assert_kind_of(Cumo::Int32, exponent)
         assert_equal(float_tags(split.map(&:first)), float_tags(mantissa.to_a), "#{dtype} #{what} mantissa")
@@ -11126,6 +11131,7 @@ class NArrayTest < Test::Unit::TestCase
   # rejected subscript kept its buffer. Runs in a child process because the
   # measurement is of the process itself.
   test "a rejected Array subscript does not keep its staging buffer" do
+    omit "needs /proc/self/status" unless File.readable?("/proc/self/status")
     script = <<~RUBY
       require "cumo/narray"
 
