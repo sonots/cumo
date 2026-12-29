@@ -21,7 +21,7 @@ module MakeMakefileCuda
 
     # nmake runs programs only, not a script by its first line.
     def command
-      return BIN_PATH unless RUBY_PLATFORM.include?("mswin")
+      return BIN_PATH.quote unless RUBY_PLATFORM.include?("mswin")
       [RbConfig.ruby.tr("/", "\\"), BIN_PATH].quote.join(" ")
     end
 

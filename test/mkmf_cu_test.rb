@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
+require "fileutils"
+require "open3"
 require "tmpdir"
 require_relative "../3rd_party/mkmf-cu/lib/mkmf-cu/cli"
 
@@ -54,7 +56,28 @@ class MkmfCuTest < Test::Unit::TestCase
     assert_operator(made.size, :<, 5000)
   end
 
+  def test_build_in_a_path_with_spaces
+    omit("This test runs make, not nmake.") if Gem.win_platform?
+    Dir.mktmpdir do |tmpdir|
+      dir = "#{tmpdir}/path with spaces"
+      copy_sources(dir)
+      [[RbConfig.ruby, "extconf.rb"], %w[make cumo.o narray/types/bit.c narray/types/bit_kernel.cu]].each do |command|
+        log, status = Open3.capture2e({ "DTYPE" => nil }, *command, chdir: "#{dir}/ext/cumo")
+        assert(status.success?, log)
+      end
+    end
+  end
+
   private
+
+  def copy_sources(dir)
+    root = File.expand_path("..", __dir__)
+    files, = Open3.capture2("git", "ls-files", "-z", "ext", "3rd_party", chdir: root)
+    files.split("\0").each do |file|
+      FileUtils.mkdir_p(File.dirname("#{dir}/#{file}"))
+      FileUtils.cp("#{root}/#{file}", "#{dir}/#{file}")
+    end
+  end
 
   def parallel_nmake(targets)
     omit("The nmake of this test is a shell script.") if Gem.win_platform?
