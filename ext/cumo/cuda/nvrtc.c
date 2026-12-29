@@ -5,6 +5,7 @@
 #include <cuda.h>
 #include <stdio.h>
 #include <nvrtc.h>
+#include "cumo/compat.h"
 #include "cumo/dl.h"
 #include "cumo/thread.h"
 #include "cumo/cuda/nvrtc.h"
@@ -375,7 +376,7 @@ rb_nvrtcGetPTX(VALUE self, VALUE prog)
     status = nvrtc()->nvrtcGetPTXSize(_prog, &_ptxSizeRet);
     check_status(status);
 
-    ptx = rb_str_new(NULL, _ptxSizeRet);
+    ptx = rb_str_new(NULL, cumo_len(_ptxSizeRet));
     _ptx = RSTRING_PTR(ptx);
     status = nvrtc()->nvrtcGetPTX(_prog, _ptx);
     check_status(status);
@@ -445,7 +446,7 @@ rb_nvrtcGetProgramLog(VALUE self, VALUE prog)
     status = nvrtc()->nvrtcGetProgramLogSize(_prog, &_logSizeRet);
     check_status(status);
 
-    log = rb_str_new(NULL, _logSizeRet);
+    log = rb_str_new(NULL, cumo_len(_logSizeRet));
     _log = RSTRING_PTR(log);
     status = nvrtc()->nvrtcGetProgramLog(_prog, _log);
     check_status(status);

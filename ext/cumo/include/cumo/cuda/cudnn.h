@@ -171,7 +171,7 @@ cumo_cuda_cudnn_get_int_ary(int* int_ary, VALUE ary, size_t ndim, int default_va
         for (size_t idim = 0; idim < ndim; ++idim) {
             int_ary[idim] = default_value;
         }
-    } else if (TYPE(ary) == T_FIXNUM) {
+    } else if (RB_INTEGER_TYPE_P(ary)) {
         for (size_t idim = 0; idim < ndim; ++idim) {
             int_ary[idim] = NUM2INT(ary);
         }

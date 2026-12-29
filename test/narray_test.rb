@@ -9863,6 +9863,66 @@ class NArrayTest < Test::Unit::TestCase
     assert_equal([1, 0], (Cumo::UInt64[1, 2]**(2**63)).to_a)
   end
 
+  # Ruby on Windows makes a Bignum of an Integer of 2**30 or more.
+  sub_test_case "an Integer of 2**30 or more" do
+    test "is an exponent like a smaller one" do
+      [Cumo::Int8, Cumo::Int32, Cumo::Int64, Cumo::SFloat, Cumo::DFloat, Cumo::DComplex].each do |klass|
+        assert_equal(klass[0, 1, 1], klass[0, 1, -1]**(2**30), klass.name)
+        assert_equal(klass[0, 1, -1], klass[0, 1, -1]**((2**31) - 1), klass.name)
+      end
+      assert_equal([0, 1, 3.pow(2**30, 2**8)], (Cumo::UInt8[0, 1, 3]**(2**30)).to_a)
+      [Cumo::SFloat, Cumo::DFloat].each do |klass|
+        assert_equal([1, -1], (klass[1, -1]**(-(2**30) - 1)).to_a, klass.name)
+        [2**31, (2**62) - 1, -(2**62)].each { |e| assert_raise(RangeError) { klass[1]**e } }
+        [2**62, -(2**62) - 1].each { |e| assert_equal([1], (klass[1]**e).to_a) }
+      end
+      assert_raise(Cumo::NArray::ValueError) { Cumo::Int8[1]**(-(2**30) - 1) }
+      assert_raise(RangeError) { Cumo::UInt8[3]**(2**31) }
+    end
+
+    test "is refused as the offset of a diagonal past the end" do
+      a = Cumo::DFloat.new(3, 3).seq
+      [2**30, 2**40, -(2**30) - 1, -(2**63)].each { |k| assert_raise(ArgumentError) { a.diagonal(k) } }
+      assert_raise_message("offset is given twice") { a.diagonal(0, 2**30) }
+      assert_raise(RangeError) { a.diagonal(2**70) }
+    end
+
+    test "zeroes all or nothing as the diagonal of triu and tril" do
+      [2**31, 2**40].each do |k|
+        [Cumo::DFloat, Cumo::Bit].each do |klass|
+          a = klass.ones(3, 3)
+          none = klass.zeros(3, 3)
+          assert_equal([none, a, a, none], [a.triu(k), a.tril(k), a.triu(-k), a.tril(-k)], "#{klass} #{k}")
+        end
+      end
+    end
+
+    test "is a length for reshape and from_binary" do
+      a = Cumo::DFloat.new(3, 3).seq
+      assert_raise_message("Total size must be same") { a.reshape(2**30) }
+      assert_raise_message("Total size size must be divisor") { a.reshape(2**30, nil) }
+      assert_raise_message("specified size is too large") { Cumo::Int8.from_binary("abc", 2**30) }
+      assert_raise_message("size must be non-negative") { a.reshape(-(2**30) - 1) }
+      assert_raise(RangeError) { a.reshape(2**70) }
+      assert_raise(RangeError) { Cumo::Int8.from_binary("abc", 2**70) }
+    end
+
+    test "is refused as an axis" do
+      a = Cumo::DFloat.new(3, 3).seq
+      assert_raise_message("dimension is out of range") { a.sum(axis: 2**30) }
+      assert_raise_message("out of dimension range") { a.transpose(2**30) }
+      assert_raise(RangeError) { a.sum(axis: 2**40) }
+      assert_raise(RangeError) { a.transpose(2**40) }
+    end
+  end
+
+  test "marshal_load rejects an RObject shape longer than its content" do
+    [[], [1, 2]].each do |content|
+      data = [1, [(2**32) + content.size], 0, content]
+      assert_raise(ArgumentError) { Cumo::RObject.allocate.marshal_load(data) }
+    end
+  end
+
   test "a negative float power of an integer array goes to DFloat" do
     b = Cumo::Int32[1, 2, 3, 4]**-0.5
     assert_kind_of(Cumo::DFloat, b)

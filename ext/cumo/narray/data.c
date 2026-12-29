@@ -407,10 +407,10 @@ cumo_na_transpose(int argc, VALUE *argv, VALUE self)
     }
     is_positive = is_negative = 0;
     for (i=0; i < argc; i++) {
-	if (TYPE(argv[i]) != T_FIXNUM) {
+	if (!RB_INTEGER_TYPE_P(argv[i])) {
             rb_raise(rb_eArgError, "invalid argument");
         }
-        d = FIX2INT(argv[i]);
+        d = NUM2INT(argv[i]);
         if (d >= 0) {
             if (d >= argc) {
                 rb_raise(rb_eArgError, "out of dimension range");
@@ -463,6 +463,7 @@ cumo_na_check_reshape(int argc, VALUE *argv, VALUE self, size_t *shape)
     for (i=0; i<argc; ++i) {
         switch(TYPE(argv[i])) {
         case T_FIXNUM:
+        case T_BIGNUM:
             {
                 ssize_t x = NUM2SSIZET(argv[i]);
                 if (x < 0) {
@@ -804,6 +805,7 @@ cumo_na_diagonal(int argc, VALUE *argv, VALUE self)
     for (i=0; i<argc; i++) {
         switch(TYPE(argv[i])) {
         case T_FIXNUM:
+        case T_BIGNUM:
             if (vofs) {
                 rb_raise(rb_eArgError,"offset is given twice");
             }
@@ -858,7 +860,7 @@ cumo_na_diagonal(int argc, VALUE *argv, VALUE self)
                      "last dimension size(%"SZF"d)",kofs,na->shape[ax[1]]);
         }
     } else {
-        k0 = -kofs;
+        k0 = 0 - (size_t)kofs;
         k1 = 0;
         if (k0 >= na->shape[ax[0]]) {
             rb_raise(rb_eArgError,"invalid diagonal offset(=%"SZF"d) for "
@@ -1054,7 +1056,7 @@ cumo_na_zero_triangle(VALUE self, VALUE vk, int below)
 {
     char *p;
     cumo_narray_t *na;
-    long k = NUM2LONG(vk);
+    ssize_t k = NUM2SSIZET(vk);
     size_t m, n, limit;
 
     if (RTEST(rb_obj_is_kind_of(self, cumo_cBit)) || RTEST(rb_obj_is_kind_of(self, cumo_cRObject))) { return Qfalse; }
@@ -1066,8 +1068,8 @@ cumo_na_zero_triangle(VALUE self, VALUE vk, int below)
     m = na->shape[na->ndim - 2];
     n = na->shape[na->ndim - 1];
     limit = m + n;
-    if (k > (long)limit) { k = (long)limit; }
-    if (k < -(long)limit) { k = -(long)limit; }
+    if (k > (ssize_t)limit) { k = (ssize_t)limit; }
+    if (k < -(ssize_t)limit) { k = -(ssize_t)limit; }
     return cumo_na_zero_triangle_kernel_launch(p, cumo_na_element_stride(self), na->size / n, m, n, k, below) ? Qtrue : Qfalse;
 }
 

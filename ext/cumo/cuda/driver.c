@@ -253,7 +253,7 @@ rb_cuLinkComplete(VALUE self, VALUE state)
     //status = cuLinkComplete(_state, &_cubinOut, &_sizeOut);
 
     check_status(status);
-    return rb_str_new((char *)_cubinOut, _sizeOut);
+    return rb_str_new((char *)_cubinOut, cumo_len(_sizeOut));
 }
 
 struct cuLinkCreateParam {
@@ -423,7 +423,7 @@ rb_cuModuleGetGlobal(VALUE self, VALUE hmod, VALUE name)
     check_status(status);
 
     // _dptr addresses device memory, which the host cannot read directly.
-    ret = rb_str_new(NULL, (long)_bytes);
+    ret = rb_str_new(NULL, cumo_len(_bytes));
     cumo_cuda_runtime_check_status(cumo_cuda_runtime_memcpy_to_host(RSTRING_PTR(ret), (const void*)_dptr, _bytes));
     return ret;
 }

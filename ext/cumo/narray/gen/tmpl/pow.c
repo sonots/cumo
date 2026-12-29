@@ -175,10 +175,10 @@ static VALUE
                 return cumo_na_ndloop3(&ndf_s, &sv, 1, other);
             }
         }
-        if (FIXNUM_P(other)) {
+        if (cumo_fixnum64_p(other)) {
             int32_t sv;
             //<% if is_int %>
-            if (FIX2LONG(other) < 0) {
+            if (NUM2LL(other) < 0) {
                 <%=c_iter%>_negative_exponent();
             }
             //<% end %>

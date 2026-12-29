@@ -9,7 +9,7 @@ static void
 
     CUMO_INIT_COUNTER(lp, i);
     CUMO_INIT_PTR_IDX(lp, 0, p1, s1, idx1);
-    a = rb_ary_new2(i);
+    a = rb_ary_new2(cumo_len(i));
     rb_ary_push(lp->args[1].value, a);
     if (idx1) {
         for (; i--;) {
