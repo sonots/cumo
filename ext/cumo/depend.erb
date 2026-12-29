@@ -1,4 +1,7 @@
+<% ruby = $nmake ? '$(RUBY)' : 'ruby' %>
+<% unless $nmake %>
 MAKEFLAGS = <%= ENV.fetch('MAKEFLAGS', "-j#{Etc.nprocessors}") %>
+<% end %>
 
 TAGSRC = \
  ../../ruby/include/ruby/*.h \
@@ -30,8 +33,8 @@ list_type_rb.each do |type_rb|
   list_type_c << type_c = "narray/types/" + type_name + ".c"
 %>
 <%=type_c%>: <%=type_rb%> $(C_DEPENDS)
-	$(MAKEDIRS) $(@D) types
-	ruby $(C_COGEN) -l -o $@ <%=type_rb%>
+	$(MAKEDIRS) narray/types types
+	<%= ruby %> $(C_COGEN) -l -o $@ <%=type_rb%>
 <% end %>
 
 <%
@@ -44,8 +47,8 @@ list_type_rb.each do |type_rb|
     list_type_cu << type_cu = "narray/types/" + kernel_part_basename(type_name, part) + ".cu"
 %>
 <%=type_cu%>: <%=type_rb%> $(CU_DEPENDS)
-	$(MAKEDIRS) $(@D) types
-	ruby $(CU_COGEN) -l -p <%=part%> -o $@ <%=type_rb%>
+	$(MAKEDIRS) narray/types types
+	<%= ruby %> $(CU_COGEN) -l -p <%=part%> -o $@ <%=type_rb%>
 <%
   end
 end
@@ -68,4 +71,6 @@ run-ctest : <%= __dir__ %>/cuda/memory_pool_impl_test.exe
 <%= __dir__ %>/cuda/memory_pool_impl_test.exe: <%= __dir__ %>/cuda/memory_pool_impl_test.cpp <%= __dir__ %>/cuda/memory_pool_impl.cpp <%= __dir__ %>/cuda/memory_pool_impl.hpp
 	nvcc -std=c++17 <%= ENV['DEBUG'] ? '-g -O0 --compiler-options -Wall' : '' %> -L. -L$(libdir) -I. $(INCFLAGS) -o $@ $< <%= __dir__ %>/cuda/memory_pool_impl.cpp
 
+<% unless $nmake %>
 CLEANOBJS = <%= __dir__ %>/*.o <%= __dir__ %>/*/*.o <%= __dir__ %>/*/*/*.o <%= __dir__ %>/*.bak <%= __dir__ %>/narray/types/*.c <%= __dir__ %>/narray/types/*_kernel*.cu <%= __dir__ %>/*.exe <%= __dir__ %>/*/*.exe
+<% end %>

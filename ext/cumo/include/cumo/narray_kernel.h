@@ -1,17 +1,9 @@
 #ifndef CUMO_NARRAY_KERNEL_H
 #define CUMO_NARRAY_KERNEL_H
 
-#if defined(__cplusplus)
-extern "C" {
-#if 0
-} /* satisfy cc-mode */
-#endif
-#endif
-
+// Outside extern "C", since the ones of MSVC have templates.
 #include <math.h>
-//#include "cumo/compat.h"
-#include "cumo/template_kernel.h"
-//#include "cumo/extconf.h"
+#include <stddef.h>
 
 #ifdef HAVE_STDBOOL_H
 # include <stdbool.h>
@@ -25,26 +17,42 @@ extern "C" {
 # include <sys/types.h>
 #endif
 
-#ifndef HAVE_U_INT8_T
-# ifdef HAVE_UINT8_T
+// Ruby for mswin has a macro of this name.
+#if defined(_MSC_VER) && !defined(ssize_t)
+typedef ptrdiff_t ssize_t;
+#endif
+
+#if defined(__cplusplus)
+extern "C" {
+#if 0
+} /* satisfy cc-mode */
+#endif
+#endif
+
+//#include "cumo/compat.h"
+#include "cumo/template_kernel.h"
+//#include "cumo/extconf.h"
+
+#ifndef HAVE_TYPE_U_INT8_T
+# ifdef HAVE_TYPE_UINT8_T
     typedef uint8_t u_int8_t;
 # endif
 #endif
 
-#ifndef HAVE_U_INT16_T
-# ifdef HAVE_UINT16_T
+#ifndef HAVE_TYPE_U_INT16_T
+# ifdef HAVE_TYPE_UINT16_T
     typedef uint16_t u_int16_t;
 # endif
 #endif
 
-#ifndef HAVE_U_INT32_T
-# ifdef HAVE_UINT32_T
+#ifndef HAVE_TYPE_U_INT32_T
+# ifdef HAVE_TYPE_UINT32_T
     typedef uint32_t u_int32_t;
 # endif
 #endif
 
-#ifndef HAVE_U_INT64_T
-# ifdef HAVE_UINT64_T
+#ifndef HAVE_TYPE_U_INT64_T
+# ifdef HAVE_TYPE_UINT64_T
     typedef uint64_t u_int64_t;
 # endif
 #endif

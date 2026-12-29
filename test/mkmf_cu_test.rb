@@ -1,0 +1,89 @@
+# frozen_string_literal: true
+
+require_relative "test_helper"
+require "tmpdir"
+require_relative "../3rd_party/mkmf-cu/lib/mkmf-cu/cli"
+
+class MkmfCuTest < Test::Unit::TestCase
+  CUDA_INCLUDE = "-IC:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v13.5\\include"
+
+  # What the Makefile of a Ruby for mswin gives.
+  MSWIN_ARGV = (
+    %w[--mkmf-cu-ext=cxx -I. -I./include -MD -Z7 -W2 -wd4100 -we4013 -O2sy- -Zc:inline -Zm600 -std:c++17 -EHsc] +
+    %w[-Zc:preprocessor -DNOMINMAX -DCUFFT_FOUND -DHAVE_STDINT_H] + [CUDA_INCLUDE] +
+    %w[-D_WIN32_WINNT=_WIN32_WINNT_WIN8 -Fobit_kernel.obj -c -Tpnarray/types/bit_kernel.cu]
+  ).freeze
+
+  NVCC_ARGV = (
+    %w[-Xcompiler /utf-8 -I. -I./include -Xcompiler /MD -Xcompiler /O2 -std=c++17 -Xcompiler /EHsc] +
+    %w[-Xcompiler /Zc:preprocessor -DNOMINMAX -DCUFFT_FOUND -DHAVE_STDINT_H] + [CUDA_INCLUDE] +
+    %w[-D_WIN32_WINNT=_WIN32_WINNT_WIN8 -o bit_kernel.obj -c narray/types/bit_kernel.cu]
+  ).freeze
+
+  def test_nvcc_arguments_from_the_ones_of_cl
+    assert_equal(NVCC_ARGV, MakeMakefileCuda::Cl.to_nvcc(MSWIN_ARGV))
+  end
+
+  def test_nvcc_command_on_mswin
+    command = with_generate_code("arch=compute_75,code=sm_75 arch=compute_80,code=sm_80") do
+      MakeMakefileCuda::CLI.new(MSWIN_ARGV, mswin: true).nvcc_command
+    end
+    codes = %w[--generate-code=arch=compute_75,code=sm_75 --generate-code=arch=compute_80,code=sm_80]
+    assert_equal(["nvcc", *NVCC_ARGV, "-Xfatbin=-compress-all", *codes], command)
+  end
+
+  def test_c_and_cxx_commands_on_mswin
+    with_compiler("cl -nologo -source-charset:utf-8") do
+      command = MakeMakefileCuda::CLI.new(["--mkmf-cu-ext=c", "-c", "-Tc./cumo.c"], mswin: true).c_command
+      assert_equal(["cl", "-nologo", "-source-charset:utf-8", "-c", "-Tc./cumo.c"], command)
+      command = MakeMakefileCuda::CLI.new(["--mkmf-cu-ext=cxx", "-c", "-Tp./cuda/driver.cpp"], mswin: true).cxx_command
+      assert_equal(["cl", "-nologo", "-source-charset:utf-8", "-c", "-Tp./cuda/driver.cpp"], command)
+    end
+  end
+
+  def test_parallel_nmake_makes_every_target
+    targets = Array.new(50) { |i| "t#{i}.obj" }
+    status, made = parallel_nmake(targets)
+    assert(status.success?)
+    assert_equal(targets.sort, made.sort)
+  end
+
+  def test_parallel_nmake_stops_at_a_failure
+    status, made = parallel_nmake(["bad", *Array.new(5000) { |i| "t#{i}.obj" }])
+    assert_false(status.success?)
+    assert_operator(made.size, :<, 5000)
+  end
+
+  private
+
+  def parallel_nmake(targets)
+    omit("The nmake of this test is a shell script.") if Gem.win_platform?
+    Dir.mktmpdir do |dir|
+      FileUtils.touch("#{dir}/made")
+      File.write("#{dir}/Makefile", "SRCS = a.c\nOBJS = #{targets.join(' ')}\n")
+      File.write("#{dir}/nmake", <<~SH, perm: 0o755)
+        #!/bin/sh
+        test "$2" != bad && echo "$2" >> made
+      SH
+      script = File.expand_path("../ext/cumo/parallel_nmake.rb", __dir__)
+      system({ "PATH" => "#{dir}:#{ENV.fetch('PATH')}" }, RbConfig.ruby, script, "OBJS", chdir: dir)
+      [Process.last_status, File.readlines("#{dir}/made", chomp: true)]
+    end
+  end
+
+  def with_generate_code(codes)
+    saved = ENV.fetch("CUMO_NVCC_GENERATE_CODE", nil)
+    ENV["CUMO_NVCC_GENERATE_CODE"] = codes
+    yield
+  ensure
+    ENV["CUMO_NVCC_GENERATE_CODE"] = saved
+  end
+
+  def with_compiler(name)
+    saved = RbConfig::CONFIG.slice("CC", "CXX")
+    saved.each_key { |key| RbConfig::CONFIG[key] = name }
+    yield
+  ensure
+    RbConfig::CONFIG.update(saved)
+  end
+end
