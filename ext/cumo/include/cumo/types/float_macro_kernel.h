@@ -8,11 +8,7 @@
 extern double round(double);
 extern double log2(double);
 extern double exp2(double);
-#ifdef HAVE_EXP10
 extern double exp10(double);
-#else
-extern double pow(double, double);
-#endif
 
 #define m_zero 0.0
 #define m_one  1.0
@@ -91,11 +87,7 @@ __host__ __device__ static inline dtype m_floored_mod(dtype x, dtype y) {
 #define m_log10(x)   log10(x)
 #define m_exp(x)     exp(x)
 #define m_exp2(x)    exp2(x)
-#ifdef HAVE_EXP10
 #define m_exp10(x)   exp10(x)
-#else
-#define m_exp10(x)   pow(10, x)
-#endif
 #define m_expm1(x)   expm1(x)
 #define m_log1p(x)   log1p(x)
 

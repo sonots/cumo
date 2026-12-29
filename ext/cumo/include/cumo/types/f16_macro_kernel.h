@@ -98,11 +98,7 @@ __host__ __device__ static inline float cumo_f16_floored_mod(float x, float y)
 #define m_log10(x)   CUMO_F_TO_F16(log10f(CUMO_F16_TO_F(x)))
 #define m_exp(x)     CUMO_F_TO_F16(expf(CUMO_F16_TO_F(x)))
 #define m_exp2(x)    CUMO_F_TO_F16(exp2f(CUMO_F16_TO_F(x)))
-#ifdef HAVE_EXP10
 #define m_exp10(x)   CUMO_F_TO_F16(exp10f(CUMO_F16_TO_F(x)))
-#else
-#define m_exp10(x)   CUMO_F_TO_F16(powf(10.0f,CUMO_F16_TO_F(x)))
-#endif
 #define m_expm1(x)   CUMO_F_TO_F16(expm1f(CUMO_F16_TO_F(x)))
 #define m_log1p(x)   CUMO_F_TO_F16(log1pf(CUMO_F16_TO_F(x)))
 
