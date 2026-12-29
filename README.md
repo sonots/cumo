@@ -974,6 +974,7 @@ Cumo::CUDA::MemoryPool.used_bytes    #=> 4194304
 
 `examples/` holds ports of the examples in the CuPy repository, one Ruby file per original, with a `backend.rb` that runs the CPU side on Numo and the GPU side on Cumo under `GPU=1`.
 `examples/README.md` lists what is ported and how to run them.
+`examples/movie` holds two examples of Cumo's own, which compute and draw the frames of a movie.
 
 ## Documentation
 
