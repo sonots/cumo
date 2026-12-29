@@ -155,6 +155,7 @@ jobs:
     runs-on: windows-2022
     permissions:
       contents: read
+      actions: write # to replace the ccache entry
     strategy:
       fail-fast: false
       matrix:
@@ -199,6 +200,39 @@ jobs:
         working-directory: ext/cumo
         run: ruby extconf.rb
 
+      # extconf.rb takes the nvcc in PATH for the one of the toolkit, so ccache
+      # goes in front of it afterwards.
+      - name: Install ccache
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        env:
+          VERSION: "4.14.4"
+          SHA256: "e3084bd3660319dd27d561edb95e33a926b11ca1617985ea50ed8a2ec24fe80e"
+        run: |
+          curl -fsSL --retry 3 -o ccache.zip "https://github.com/ccache/ccache/releases/download/v$VERSION/ccache-$VERSION-windows-x86_64.zip"
+          echo "$SHA256  ccache.zip" | sha256sum -c -
+          unzip -qj ccache.zip '*/ccache.exe' -d ccache-bin
+          cp ccache-bin/ccache.exe ccache-bin/nvcc.exe
+          cygpath -w "$PWD/ccache-bin" >> "$GITHUB_PATH"
+
+          {
+            # Without this ccache takes its own copy above for the compiler.
+            echo "CCACHE_COMPILER=$(cygpath -w "$PWD/cuda/bin/nvcc.exe")"
+            # The time of nvcc.exe is when it was unpacked.
+            echo "CCACHE_COMPILERCHECK=content"
+            echo "CCACHE_DIR=$(cygpath -w "$PWD/ccache")"
+            echo "CCACHE_MAXSIZE=512M"
+            # The direct mode misses a change of NVCC_APPEND_FLAGS, and a new
+            # header that hides another one.
+            echo "CCACHE_NODIRECT=true"
+          } >> "$GITHUB_ENV"
+
+      - name: Restore ccache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-${{ env.CUDA_VERSION }}-${{ matrix.ruby_version }}
+
       - name: Compile Cumo (Build check)
         working-directory: ext/cumo
         env:
@@ -207,3 +241,28 @@ jobs:
           # much of the time.
           NVCC_APPEND_FLAGS: "-Ofc=max"
         run: nmake
+
+      - name: Report and reset the statistics of ccache
+        run: |
+          ccache -s
+          ccache -z
+
+      - name: Drop the ccache entry being replaced
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY: ccache-${{ env.CUDA_VERSION }}-${{ matrix.ruby_version }}
+        run: |
+          status=$(curl -sS -o /dev/null -w '%{http_code}' -X DELETE \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/caches?key=${KEY}" || echo 000)
+          echo "delete ${KEY} -> HTTP ${status}"
+
+      - name: Save ccache
+        if: github.event_name == 'push'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-${{ env.CUDA_VERSION }}-${{ matrix.ruby_version }}
