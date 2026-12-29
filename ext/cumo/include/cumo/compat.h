@@ -46,10 +46,10 @@ cumo_fixnum64_p(VALUE v)
 {
 #if SIZEOF_LONG < 8
     if (RB_TYPE_P(v, T_BIGNUM)) {
-        const int64_t limit = (int64_t)1 << 62;
-        int64_t x;
-        int sign = rb_integer_pack(v, &x, 1, sizeof(x), 0, INTEGER_PACK_NATIVE_BYTE_ORDER | INTEGER_PACK_2COMP);
-        return -1 <= sign && sign <= 1 && -limit <= x && x < limit;
+        const uint64_t limit = (uint64_t)1 << 62;
+        uint64_t x;
+        int sign = rb_integer_pack(v, &x, 1, sizeof(x), 0, INTEGER_PACK_NATIVE_BYTE_ORDER);
+        return (sign == 1 && x < limit) || (sign == -1 && x <= limit);
     }
 #endif
     return FIXNUM_P(v);
