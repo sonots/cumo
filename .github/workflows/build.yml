@@ -150,3 +150,60 @@ jobs:
         with:
           path: ~/.cache/ccache
           key: ccache-${{ matrix.cuda_version }}
+
+  windows:
+    runs-on: windows-2022
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # Ruby 4.0 is built with cl, and 4.1 with clang-cl. An extension is
+        # compiled with the same one as its Ruby.
+        ruby_version: ["mswin-4.0", "mswin-4.1"]
+    env:
+      CUDA_VERSION: "13.5.1"
+    name: build (CUDA 13.5.1 / Windows / Ruby ${{ matrix.ruby_version }})
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ matrix.ruby_version }}
+
+      # The installer is one download of several GB. These archives are the
+      # parts of it that the build needs.
+      - name: Install the CUDA Toolkit
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          redist=https://developer.download.nvidia.com/compute/cuda/redist
+          curl -fsS --retry 3 -o redist.json "$redist/redistrib_$CUDA_VERSION.json"
+          mkdir cuda
+          for name in cuda_nvcc cuda_crt cuda_cudart cuda_nvrtc libnvvm cccl libcublas libcufft libcurand libcusolver; do
+            path=$(jq -r ".$name[\"windows-x86_64\"].relative_path" redist.json | tr -d '\r')
+            sha256=$(jq -r ".$name[\"windows-x86_64\"].sha256" redist.json | tr -d '\r')
+            curl -fsS --retry 3 -o archive.zip "$redist/$path"
+            echo "$sha256  archive.zip" | sha256sum -c -
+            unzip -q archive.zip
+            cp -r "$name"-windows-*/. cuda/
+            rm -r archive.zip "$name"-windows-*
+          done
+          cygpath -w "$PWD/cuda/bin" >> "$GITHUB_PATH"
+          cygpath -w "$PWD/cuda/bin/x64" >> "$GITHUB_PATH"
+
+      - name: Configure
+        working-directory: ext/cumo
+        run: ruby extconf.rb
+
+      - name: Compile Cumo (Build check)
+        working-directory: ext/cumo
+        env:
+          CUMO_NVCC_GENERATE_CODE: "arch=compute_121,code=sm_121"
+          # Nothing runs what is built here, and optimizing the kernels takes
+          # much of the time.
+          NVCC_APPEND_FLAGS: "-Ofc=max"
+        run: nmake
