@@ -9,7 +9,7 @@ module Cumo::CUDA
   #   stop.synchronize
   #   Cumo::CUDA.get_elapsed_time(start, stop)   # => milliseconds
   class Event
-    LIVE = ObjectSpace::WeakMap.new
+    LIVE = LiveHandles.new
     private_constant :LIVE
 
     attr_reader :ptr
@@ -63,6 +63,7 @@ module Cumo::CUDA
     # Destroys the event. Calling it again does nothing.
     def destroy
       return if @ptr.nil?
+      LIVE.delete(@ptr)
       Runtime.cudaEventDestroy(@ptr)
       ObjectSpace.undefine_finalizer(self)
       @ptr = nil
