@@ -1,3 +1,41 @@
+# 0.20.0 (2026/12/30)
+
+Breaking changes:
+
+* An Integer that is far too large for a size, an axis or an offset raises another exception. `reshape(2**70)`, `transpose(2**70, 0)` and `from_binary(s, 2**70)` raised `ArgumentError`, `sum(axis: 2**70)` raised `Cumo::NArray::DimensionError`, and `stride:` or `pad:` of the cuDNN methods raised `TypeError`. They raise `RangeError` now. `diagonal` and `trace` ignored an offset of `2**62` or more and answered for the main diagonal. They raise `ArgumentError`, or `RangeError` past 64 bits (PR #787)
+* In the C API, `cumo_na_index_mark_filled`, `cumo_na_index_wait_fill`, `cumo_na_index_mark_derived`, `cumo_cuda_sync_epoch`, `cumo_cuda_sync_epoch_now`, `cumo_na_ndloop_wrote`, `cumo_bit_pos`, `m_count_true_cpu`, `m_count_false_cpu` and `CUMO_BIT_WHERE_MIN_KERNEL_SIZE` are gone. `cumo_bit_chunk` takes contiguous bits only, and `cumo_narray_view_t` and `cumo_cuda_stage_t` have other members. Rebuild every extension that uses the headers. To read the index array of a view on the CPU, use `cumo_na_index_host`, `cumo_na_index_host_at` or `cumo_na_ndloop_host_index`. In place of a write and `cumo_na_ndloop_wrote`, use `cumo_na_ndloop_write_element` (PR #780, PR #776, PR #775, PR #770)
+* On WSL2 and Windows, numeric and `Bit` arrays are in memory that only the GPU can use. An extension has to copy the data before it reads it on the CPU. CUDA manages the memory pool there, so `Cumo::CUDA::MemoryPool.free_all_blocks` with a stream frees what every stream left, and `n_free_blocks` is only 0 or 1. On Linux nothing changes (PR #781)
+
+Enhancements:
+
+* Cumo runs on Windows without WSL2, with an mswin build of Ruby. Ruby 4.0 builds it with `cl`, and Ruby 4.1 needs `clang-cl`. RubyInstaller is not supported, because `nvcc` does not work with its compiler. This is new. Nearly all of the test suite has passed there with both, but on one PC only, and cuDNN has not been tried. See [docs/windows-native.md](docs/windows-native.md). Do not run 0.19.1 or older on Windows (PR #796, PR #794, PR #793, PR #792, PR #791, PR #789, PR #787, PR #785, PR #784, PR #783, PR #782)
+* Add a guide to set up Cumo on Windows through WSL2, in [docs/windows-wsl2.md](docs/windows-wsl2.md). Update from 0.19.1 or older if you use WSL2. Those versions sometimes touch managed memory from the CPU while the GPU is running, as `map` does when another stream is busy, and WSL2 does not allow that (PR #774, PR #772, PR #771)
+
+Fixes:
+
+* Fix the comparisons of `Cumo::RObject` arrays, such as `eq` and `gt`, answering wrong when a kernel queued earlier writes to the same memory after them (PR #768)
+* Fix storing an array with missing rows, such as `[]` or `[nil, nil]`, into a view of a `Cumo::RObject` array made with an index array. It could leave old values where zeros belong (PR #769)
+* Fix a view such as `a[[3, 1, 5], true]` giving the wrong rows or crashing while another Ractor waits for the GPU (PR #770)
+* Fix comparisons, `isnan` and the like, `argmin` and the like, and conversions of `Cumo::RObject` arrays when a method of an element starts a kernel. Storing such an array into a numeric or `Bit` array now writes nothing until every element is converted, so a conversion that raises no longer leaves a part of the values behind (PR #771)
+* Fix an Enumerator that is dropped before its end keeping its copy of the array until the process exits (PR #780)
+* Fix the memory pool reusing the memory of a freed array while a copy of it to a `Cumo::CUDA::PinnedMemory` still runs on a stream that was collected (PR #781)
+* Fix `mask` and `a[bits]` returning a view that repeats one element when a custom `allocate` changes the shape of the values during the call. They raise `Cumo::NArray::ShapeError` (PR #776)
+* Fix `Marshal.dump` of `Cumo::RObject` raising `invalid argument` on WSL2 (PR #773)
+* Fix `gemm` of `Cumo::DComplex` crashing when Cumo is built with clang and the result has one element (PR #790)
+* Fix `gem install cumo` failing when the path of the gems has a space in it (PR #788)
+* Fix `require "cumo"` raising `LoadError` when RubyGems leaves `cumo.so` out of `lib`. The setting `install_extension_in_lib: false` does that today, and RubyGems plans to make it the default in 4.2 (PR #799)
+
+Changes:
+
+* Speed up `==`, `!=`, `count_true_cpu` and `count_false_cpu`, more than 20 times for 100,000 elements. The GPU counts now, where the CPU counted one bit at a time (PR #775)
+* Speed up `where`, `where2` and `mask`, and so `a[bits]`, when the `Bit` is transposed or sliced. `where` on a transposed 1000x1000 mask is more than 10 times faster (PR #776)
+* Speed up reading an array over 64 MB from Ruby. `to_a` of 4.3 million rows of 2 `DFloat` takes 0.35 seconds where it took 24. In return, `each` and the like keep the part they have read in CPU memory until the end. Converting a flat array of 72 MB to `Cumo::RObject` takes 1.3 to 1.8 times as long, and `each` over a view that picks scattered elements of an array that large about twice as long (PR #779)
+* Speed up `map` and `map_with_index` by about 5 times for 100,000 elements. `inplace.map` still writes one element at a time and is not faster. `each` and `map` of a `Cumo::RObject` array of 200,000 elements are about 4 to 6 times faster (PR #780, PR #772)
+* Speed up using an array on the GPU after it is loaded with `from_binary`, `store_binary`, `Marshal.load`, `Cumo::NArray.from_numo` or `set` with a String. Loading 1,000,000 `DFloat` and adding 1 is at least 5 times faster (PR #778)
+* Speed up converting a numeric or `Bit` array to `Cumo::RObject` when the GPU has just written it (PR #777)
+* These copies cost 6 to 7 microseconds per call, which shows on a small array that the GPU does not use. `from_binary` of 100 elements alone takes 7 microseconds where it took less than 1, but `from_binary` and an addition together are faster than before (PR #780, PR #778, PR #777)
+* On WSL2, a wait for the GPU no longer takes longer the more memory the process holds. An array that does not fit in the memory of the GPU may not raise there. Windows can put the rest in the memory of the PC, where the GPU is several times slower. Cumo frees unused memory and runs the GC before it lets that happen (PR #781)
+
 # 0.19.1 (2026/12/26)
 
 Fixes:
