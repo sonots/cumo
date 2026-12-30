@@ -1231,6 +1231,9 @@ cumo_na_arg_pointer(VALUE a, int mode, const char *name, size_t size)
     if (p == NULL && size > 0) {
         rb_raise(rb_eRuntimeError, "%s lost its buffer before the call", name);
     }
+    if (!(mode & CUMO_NA_ARG_WRITE)) {
+        cumo_cuda_memory_before_use(p, false);
+    }
     return p == NULL ? NULL : p + cumo_na_get_offset(a);
 }
 

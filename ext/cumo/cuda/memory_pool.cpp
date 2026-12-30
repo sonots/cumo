@@ -97,24 +97,26 @@ static cudaError_t
 wait_for_devices(const cumo::internal::DeviceSet& devices)
 {
     int current;
-    cudaError_t status;
 
     if (devices.none()) {
         return cudaSuccess;
     }
-    status = cudaGetDevice(&current);
-    if (status != cudaSuccess) {
-        return status;
+    cudaError_t failed = cudaGetDevice(&current);
+    if (failed != cudaSuccess) {
+        return failed;
     }
-    for (int id = 0; id < device_count.load(std::memory_order_relaxed) && status == cudaSuccess; ++id) {
-        if (!devices.test(id)) { continue; }
-        status = cudaSetDevice(id);
-        if (status == cudaSuccess) {
-            status = cudaDeviceSynchronize();
+    // One that fails does not answer for the others, so they are waited for too.
+    auto check = [&failed](cudaError_t status) {
+        if (failed == cudaSuccess) { failed = status; }
+        return status == cudaSuccess;
+    };
+    for (int id = 0; id < device_count.load(std::memory_order_relaxed); ++id) {
+        if (devices.test(id) && check(cudaSetDevice(id))) {
+            check(cudaDeviceSynchronize());
         }
     }
-    cudaError_t restored = cudaSetDevice(current);
-    return status == cudaSuccess ? restored : status;
+    check(cudaSetDevice(current));
+    return failed;
 }
 
 static cudaError_t

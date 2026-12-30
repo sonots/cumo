@@ -941,6 +941,23 @@ Cumo::CUDA::Runtime.cudaSetDevice(id)
 
 where `id` is an integer.
 
+### Use more than one GPU
+
+`Cumo::CUDA::Device#with` runs a block on another GPU, and an array can be used on a GPU other than the one it was made on.
+
+```ruby
+a = Cumo::SFloat.new(1000).rand
+b = Cumo::CUDA::Device.new(1).with { a * 2 }
+a + b
+```
+
+The GPUs work at the same time.
+One waits for another only when it reads what the other writes, or writes what the other uses, so two of them can read the same array without waiting.
+
+An array given to `Function#launch`, or as a `raw` argument to `ElementwiseKernel`, counts as written even if the kernel only reads it.
+Two GPUs that are given the same one take turns.
+To have them work at the same time, give each a copy of its own, such as `Cumo::CUDA::Device.new(1).with { a.dup }`.
+
 ### Disable GPU Memory Pool
 
 GPU memory pool is enabled by default. To disable it, set `CUMO_MEMORY_POOL=OFF`, or:

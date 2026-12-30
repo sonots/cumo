@@ -2151,6 +2151,7 @@ ndloop_stage_bytes(cumo_na_md_loop_t *lp, int j, ssize_t lo, ssize_t hi, size_t 
 static void
 ndloop_stage_dma(cumo_na_md_loop_t *lp, int j, size_t min, size_t len)
 {
+    cumo_cuda_memory_before_use(lp->hs->ptr[j], false);
     cumo_cuda_runtime_check_status(
         cumo_cuda_runtime_memcpy_to_pinned(LARG(lp,j).ptr + min, lp->hs->ptr[j] + min, len));
 }
@@ -2228,6 +2229,7 @@ ndloop_stage_copy(cumo_na_md_loop_t *lp, int j, size_t min, size_t len)
     char *host = LARG(lp,j).ptr + min;
 
     if (cumo_vmem_commit(host, len)) rb_memerror();
+    cumo_cuda_memory_before_use(lp->hs->ptr[j], false);
     cumo_cuda_runtime_check_status(cumo_cuda_runtime_memcpy_to_host(host, lp->hs->ptr[j] + min, len));
 }
 
@@ -2500,8 +2502,7 @@ cumo_na_ndloop_refresh_next(cumo_na_loop_t *user, const void *next, size_t bytes
         char *base = hs->stage.ptr + hs->off[j];
         if (hs->ptr[j] == NULL) continue;
         if ((const char*)next >= base && (const char*)next + bytes <= base + hs->len[j]) {
-            cumo_cuda_runtime_check_status(cumo_cuda_runtime_memcpy_to_pinned(
-                (void*)next, hs->ptr[j] + ((const char*)next - LARG(lp,j).ptr), bytes));
+            ndloop_stage_dma(lp, j, (const char*)next - LARG(lp,j).ptr, bytes);
             hs->row_debt += CUMO_NA_STAGE_COPY_COST + bytes;
             hs->range_debt += CUMO_NA_STAGE_COPY_COST + bytes;
             return;
@@ -2521,7 +2522,15 @@ cumo_na_ndloop_write_element(cumo_na_loop_t *user, void *dst, const void *src, s
     cumo_na_md_loop_t *lp = ndloop_of_user(user);
     cumo_na_host_stage_t *hs = lp->hs;
     size_t before = cumo_cuda_launch_epoch_now();
+    int j;
 
+    // The block ran since the pointer was taken, and can have used the array
+    // on another device.
+    for (j=0; j<lp->narg; j++) {
+        if (lp->xargs[j].flag & CUMO_NDL_WRITE) {
+            cumo_cuda_memory_before_use(LARG(lp,j).ptr, true);
+        }
+    }
     if (lp->host_shares) {
         cumo_cuda_runtime_sync_if_busy();
         memcpy(dst, src, bytes);

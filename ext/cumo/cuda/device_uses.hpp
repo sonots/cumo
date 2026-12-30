@@ -13,7 +13,9 @@ using DeviceSet = std::bitset<256>;
 
 // Which devices may still be working on the memory that has been handed out.
 // A device runs its own work in order, but does not wait for another one, so
-// what this answers has to be waited for by the caller.
+// what this answers has to be waited for by the caller. That wait does not
+// clear the other memory the device used: a use is noted before its kernel is
+// launched, and a wait from another Ractor can come between the two.
 class DeviceUses {
 private:
     struct Use {

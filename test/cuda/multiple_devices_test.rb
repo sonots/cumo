@@ -25,6 +25,13 @@ class Cumo::CUDA::MultipleDevicesTest < Test::Unit::TestCase
     [0, 1].each { |id| on(id) { Cumo::CUDA::Runtime.cudaDeviceSynchronize } }
   end
 
+  # Without the pool, allocating and freeing wait for every device.
+  def assert_still_busy(id)
+    return unless Cumo::CUDA::MemoryPool.enabled?
+
+    assert_false(on(id) { Cumo::CUDA::Runtime.cudaStreamQuery(0) })
+  end
+
   def ints(value, size = 1000)
     Cumo::Int32.new(size).fill(value)
   end
@@ -67,38 +74,79 @@ class Cumo::CUDA::MultipleDevicesTest < Test::Unit::TestCase
     end
   end
 
+  INDEX = (0...200).to_a.sample(30, random: Random.new(1))
+  private_constant :INDEX
+
   {
-    a_kernel: lambda(&:-@),
-    indices_of_a_view: ->(v) { v[(0...30).to_a.reverse, true] },
-    a_range_of_a_view: ->(v) { v[(1..-1) % 2, true] },
-    at: ->(v) { v.at((0...30).to_a.reverse, (0...30).to_a) },
-    at_with_a_range: ->(v) { v.at(0...30, (0...30).to_a) },
-    reverse: ->(v) { v.reverse(0) },
-    flatten: lambda(&:flatten),
-    diagonal: lambda(&:diagonal),
-    diagonal_of_a_step: ->(v) { v[true, (0...30).step(1)].diagonal }
-  }.each do |name, derive|
+    a_kernel: [[INDEX, INDEX], :-@.to_proc],
+    indices_of_a_view: [[INDEX, INDEX], ->(v) { v[(0...30).to_a.reverse, true] }],
+    a_range_of_a_view: [[INDEX, INDEX], ->(v) { v[(1..-1) % 2, true] }],
+    at: [[INDEX, INDEX], ->(v) { v.at((0...30).to_a.reverse, (0...30).to_a) }],
+    at_with_a_range: [[INDEX, INDEX], ->(v) { v.at(0...30, (0...30).to_a) }],
+    reverse_of_the_rows: [[INDEX, INDEX], ->(v) { v.reverse(0) }],
+    reverse_of_the_columns: [[INDEX, INDEX], ->(v) { v.reverse(1) }],
+    flatten: [[INDEX, INDEX], :flatten.to_proc],
+    diagonal_of_chosen_rows: [[INDEX, true], :diagonal.to_proc],
+    diagonal_of_chosen_columns: [[true, INDEX], :diagonal.to_proc],
+    diagonals_of_chosen_matrices: [[INDEX, INDEX, true], ->(v) { v.diagonal([1, 2]) }]
+  }.each do |name, (subscripts, derive)|
     test "#{name} on one device reads the indices of a view after the other made them" do
-      a = on(0) { Cumo::Int32.new(200, 200).seq }
-      order = (0...200).to_a.sample(30, random: Random.new(1))
-      make = -> { a[order, order.reverse] }
-      expected = on(0) { derive.call(make.call).to_a }
+      a = on(0) { Cumo::Int32.new(*[200] * subscripts.size).seq }
+      expected = on(0) { derive.call(a[*subscripts]).to_a }
       ROUNDS.times do
         wait_for_both
         busy_on(1)
-        view = on(1, &make)
+        view = on(1) { a[*subscripts] }
         assert_equal(expected, on(0) { derive.call(view).to_a })
       end
     end
   end
 
+  [20, 20_000_000].each do |size|
+    test "each over #{size} elements sees what its block writes on the other device" do
+      a = on(0) { ints(1, size) }
+      b = on(1) { ints(7, size) }
+      wait_for_both
+      seen = []
+      on(0) do
+        a.each do |v|
+          seen << v
+          if seen.size == 1
+            busy_on(1)
+            on(1) { a.store(b) }
+          end
+          break if seen.size == 4
+        end
+      end
+      assert_equal([1, 7, 7, 7], seen)
+    end
+  end
+
+  test "an inplace map writes after what its block reads on the other device" do
+    a = on(0) { ints(1, 4) }
+    copy = on(1) { ints(-2, 4) }
+    wait_for_both
+    on(0) do
+      a.inplace.map_with_index do |v, i|
+        if i == 1
+          busy_on(1)
+          on(1) { copy.store(a) }
+        end
+        v + 10
+      end
+    end
+    assert_equal([11, 1, 1, 1], on(1) { copy.to_a })
+    assert_equal([11] * 4, on(0) { a.to_a })
+  end
+
   test "memory the other device still reads is not handed out again" do
-    ROUNDS.times do |i|
+    (ROUNDS * 2).times do |i|
       a = on(0) { ints(i, 100_000) }
       copy = on(1) { ints(-2, 100_000) }
       wait_for_both
       busy_on(1)
       on(1) { copy.store(a) }
+      a.free if i.even?
       a = nil
       GC.start
       on(0) { 20.times.map { ints(-1, 100_000) } }
@@ -113,17 +161,23 @@ class Cumo::CUDA::MultipleDevicesTest < Test::Unit::TestCase
     busy_on(1)
     on(1) { b + b }
     on(0) { 10.times { (a + a).to_a } }
-    assert_false(on(1) { Cumo::CUDA::Runtime.cudaStreamQuery(0) })
+    assert_still_busy(1)
   end
 
-  test "reading one array on both devices does not wait" do
-    a = on(0) { ints(1) }
-    wait_for_both
-    on(1) { -a }
-    busy_on(1)
-    on(1) { -a }
-    on(0) { assert_equal([-1], (-a).to_a.uniq) }
-    assert_false(on(1) { Cumo::CUDA::Runtime.cudaStreamQuery(0) })
+  twice = Cumo::CUDA::ElementwiseKernel.new("T x", "T y", "y = x * 2", "twice")
+  {
+    a_kernel: ->(a) { a * 2 },
+    a_kernel_of_ones_own: ->(a) { twice.call(a) }
+  }.each do |name, double|
+    test "#{name} that reads the same array on both devices does not wait" do
+      a = on(0) { ints(1) }
+      [0, 1].each { |id| on(id) { double.call(a) } }
+      wait_for_both
+      busy_on(1)
+      on(1) { double.call(a) }
+      assert_equal([2], on(0) { double.call(a).to_a.uniq })
+      assert_still_busy(1)
+    end
   end
 
   test "the current device stays the same after a wait for the other" do
