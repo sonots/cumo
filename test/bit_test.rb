@@ -1269,7 +1269,7 @@ class BitTest < Test::Unit::TestCase
       end
     end
     a = Cumo::DFloat.new(2, 3).seq
-    index << range.new(0, 1)
+    index << [] << range.new(0, 1)
     assert_raise(Cumo::NArray::ShapeError) { a[index] }
     assert_equal(6, index.size)
     index.replace([[range.new(0, 1)]])
