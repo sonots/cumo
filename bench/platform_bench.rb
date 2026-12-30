@@ -27,7 +27,6 @@
 require 'json'
 require 'open3'
 require 'rbconfig'
-require 'stringio'
 
 def now
   Process.clock_gettime(Process::CLOCK_MONOTONIC)
@@ -39,6 +38,8 @@ def elapsed
   now - start
 end
 
+saved = JSON.parse(File.read(ENV['BASE']), symbolize_names: true) if ENV['BASE']
+
 # The version comes from the files that are about to be loaded, before they start
 # to use the GPU.
 find_lib = -> { $LOAD_PATH.find { |dir| File.exist?(File.join(dir, 'cumo/narray.rb')) } }
@@ -47,8 +48,8 @@ version_file = File.expand_path('cumo/version.rb', lib)
 abort "This needs Cumo 0.14.0 or later, and #{version_file} does not exist." unless File.exist?(version_file)
 require version_file
 
-windows = RUBY_PLATFORM.match?(/mswin|mingw/) ||
-          (File.exist?('/proc/version') && File.read('/proc/version').match?(/microsoft/i))
+# WSL2 reaches the GPU through /dev/dxg.
+windows = RUBY_PLATFORM.match?(/mswin|mingw/) || File.exist?('/dev/dxg')
 if windows && Gem::Version.new(Cumo::VERSION) < Gem::Version.new('0.20.0')
   abort 'Cumo older than 0.20.0 can freeze Windows, so this does not run it there.'
 end
@@ -116,7 +117,7 @@ matrix = SF.new(3_000, 3_000).rand
 indices = Array.new(100) { |i| i * 7 }
 floats = Array.new(100_000) { |i| i * 0.5 }
 bytes = Random.bytes(100_000_000)
-loaded = SF.from_binary(bytes) + 1
+loaded = SF.from_binary(bytes)
 
 # Times runs of the block for a second, each of so many calls and a wait for the
 # GPU, and answers the microseconds a call takes.
@@ -143,21 +144,20 @@ end
 
 # The clocks of the GPU take a while to go up, and go down again when it rests.
 keep_busy(matrix, 2.0)
-gpu =
-  begin
-    IO.popen(%w[nvidia-smi --query-gpu=name,driver_version,clocks.sm,clocks.mem --format=csv,noheader])
-  rescue SystemCallError
-    StringIO.new('unknown GPU, no nvidia-smi')
-  end
+gpu = Thread.new do
+  IO.popen(%w[nvidia-smi --query-gpu=name,driver_version,clocks.sm,clocks.mem --format=csv,noheader], &:read).strip
+rescue SystemCallError
+  'unknown GPU, no nvidia-smi'
+end
 keep_busy(matrix, 0.5)
-gpu = gpu.read.strip
+gpu = gpu.value
 
 results = [
   { name: 'require', best: require_time * 1e6, median: require_time * 1e6 },
   { name: 'first kernels', best: first_time * 1e6, median: first_time * 1e6 },
   measure('model step') { model.step },
-  measure('a + b of 1,000, launch only', 200) { (small + small).free },
-  measure('a + b of 1,000, wait for each', 50) do
+  measure('a + b of 1,000, a wait for 200', 200) { (small + small).free },
+  measure('a + b of 1,000, a wait for each', 50) do
     (small + small).free
     wait
   end,
@@ -168,9 +168,9 @@ results = [
   measure('sum of 10,000,000', 20) { large.sum.free },
   measure('sort of 10,000,000', 2) { large.sort.free },
   measure('dot of 3,000 x 3,000', 5) { matrix.dot(matrix).free },
-  # With a use on the GPU, since some versions send the bytes only then.
-  measure('from_binary of 100 MB, + 1') { (SF.from_binary(bytes) + 1).free },
-  measure('to_binary of 100 MB') { loaded.to_binary },
+  # With a use on the GPU, since some versions move the bytes only then.
+  measure('from_binary of 100 MB, then + 1') { (SF.from_binary(bytes) + 1).free },
+  measure('+ 1, then to_binary of 100 MB') { (loaded + 1).to_binary },
   measure('cast of an Array of 100,000', 2) { SF.cast(floats).free },
   measure('to_a of 100,000', 2) { medium.to_a }
 ]
@@ -180,18 +180,18 @@ results = [
 SCRIPTS = [
   [['transformer block'], 'transformer_bench.rb', { ITER: 60 }, ->(out) { [Float(out[/^gemm +: ([\d.]+)/, 1]) / Float(out[/^throughput: ([\d.]+)/, 1])] }],
   [['k-means'], 'kmeans_bench.rb', { ITERS: 300 }, ->(out) { [Float(out[/^total +: ([\d.]+) s/, 1]) / 300] }],
-  [['Ising model'], 'ising_bench.rb', { SWEEPS: 2000, TEMPS: 2.269, L: 1024 }, ->(out) { [1024 * 1024 / Float(out[/^ +2\.269 .* ([\d.]+)$/, 1]) / 1e9] }],
+  [['Ising model'], 'ising_bench.rb', { SWEEPS: 2000, TEMPS: 2.269, L: 1024 }, ->(out) { [1024 * 1024 / Float(out[/^ +2\.269 .* ([\d.]+)\s*$/, 1]) / 1e9] }],
   [['particles'], 'particle_bench.rb', { STEPS: 1000 }, ->(out) { [Float(out[/time +: ([\d.]+) s/, 1]) / 1000] }],
   [['conjugate gradient'], 'cg_bench.rb', { REPEAT: 10 }, ->(out) { [Float(out[%r{([\d.]+) us/iter}, 1]) / 1e6] }],
   [['conjugate gradient, few waits'], 'cg_bench.rb', { REPEAT: 10, SCALAR: 'device', CHECK: 20 }, ->(out) { [Float(out[%r{([\d.]+) us/iter}, 1]) / 1e6] }],
-  [%w[mandelbrot diffusion n-body], 'bench.rb', { ITER: 20, PGM: 0 }, ->(out) { out.scan(/([\d.]+) s total/).first(3).map { |(total)| Float(total) / 20 } }]
+  [['mandelbrot', 'diffusion', 'n-body', 'Monte Carlo'], 'bench.rb', { ITER: 20, PGM: 0 }, ->(out) { out.scan(/([\d.]+) s total/).map { |(total)| Float(total) / 20 } }]
 ].freeze
 
 # Runs a script with the settings given, and its defaults for all others.
 def run_script(file, settings)
   path = File.join(__dir__, file)
   env = File.read(path).scan(/ENV\['(\w+)'\]/).to_h { |(name)| [name, nil] }
-  settings = { GPU: 1, DETAIL: 0, RUBYLIB: $LOAD_PATH.join(File::PATH_SEPARATOR), **settings }
+  settings = { GPU: 1, DETAIL: 0, RUBYOPT: nil, RUBYLIB: $LOAD_PATH.join(File::PATH_SEPARATOR), **settings }
   env.merge!(settings.to_h { |name, value| [name.to_s, value.to_s] })
   out, status = Open3.capture2e(env, RbConfig.ruby, path)
   raise "#{file} failed:\n#{out}" unless status.success?
@@ -210,8 +210,7 @@ end
 
 puts "Cumo #{Cumo::VERSION}, #{$LOADED_FEATURES.grep(/cumo\.so\z/).join(' ')}", RUBY_DESCRIPTION, gpu, ''
 
-if ENV['BASE']
-  saved = JSON.parse(File.read(ENV['BASE']), symbolize_names: true)
+if saved
   base = saved[:results].to_h { |row| [row[:name], row[:best]] }
   puts "base: Cumo #{saved[:cumo]}, #{saved[:ruby]}", ''
 end
