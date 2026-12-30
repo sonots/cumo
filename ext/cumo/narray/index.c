@@ -282,6 +282,17 @@ cumo_na_last_of_repeated(VALUE self, VALUE values)
     return repeated ? cumo_na_aref_main(na->ndim, idx, values, 1, na->ndim, 0) : values;
 }
 
+// The index array of a dimension, for a kernel to read. Another device may have
+// made it, as part of the view.
+size_t *
+cumo_na_index_to_read(cumo_stridx_t sdx)
+{
+    size_t *idx = CUMO_SDX_GET_INDEX(sdx);
+
+    cumo_cuda_memory_before_use(idx, false);
+    return idx;
+}
+
 // Entry k of idx, an index array of nv. A long array gives up the first entry
 // asked for on its own, since many a view is only ever asked for one.
 size_t
@@ -993,7 +1004,7 @@ cumo_na_index_aref_naview(cumo_narray_view_t *na1, cumo_narray_view_t *na2,
         else if (q[i].idx != NULL && CUMO_SDX_IS_INDEX(sdx1)) {
             // index <- index
             size_t *index = q[i].idx;
-            size_t *index1 = CUMO_SDX_GET_INDEX(sdx1);
+            size_t *index1 = cumo_na_index_to_read(sdx1);
             cumo_na_index_own(na2,j,index,size);
             q[i].idx = NULL;
             cumo_na_index_aref_naview_index_index_kernel_launch(index, index1, size);
@@ -1025,8 +1036,8 @@ cumo_na_index_aref_naview(cumo_narray_view_t *na1, cumo_narray_view_t *na2,
             size_t beg  = q[i].beg;
             ssize_t step = q[i].step;
             // size_t *index = ALLOC_N(size_t, size);
+            size_t *index1 = cumo_na_index_to_read(sdx1);
             size_t *index = (size_t*)cumo_cuda_runtime_malloc(sizeof(size_t)*size);
-            size_t *index1 = CUMO_SDX_GET_INDEX(sdx1);
             cumo_na_index_own(na2,j,index,size);
             cumo_na_index_aref_naview_index_index_beg_step_kernel_launch(index, index1, beg, step, size);
         }
@@ -1146,7 +1157,7 @@ cumo_na_index_at_naview(cumo_narray_view_t *na1, cumo_narray_view_t *na2,
 
         if (idx != NULL && CUMO_SDX_IS_INDEX(sdx1)) {
             // index <- index
-            size_t *index1 = CUMO_SDX_GET_INDEX(sdx1);
+            size_t *index1 = cumo_na_index_to_read(sdx1);
             if (i==ndim-1) {
                 cumo_na_index_aref_naview_index_index_kernel_launch(index, index1, size);
             } else {
@@ -1157,7 +1168,7 @@ cumo_na_index_at_naview(cumo_narray_view_t *na1, cumo_narray_view_t *na2,
             // step <- index
             size_t beg  = q[i].beg;
             ssize_t step = q[i].step;
-            size_t *index1 = CUMO_SDX_GET_INDEX(sdx1);
+            size_t *index1 = cumo_na_index_to_read(sdx1);
             if (i==ndim-1) {
                 cumo_na_index_aref_naview_index_index_beg_step_kernel_launch(index, index1, beg, step, size);
             } else {

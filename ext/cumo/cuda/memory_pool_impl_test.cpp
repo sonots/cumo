@@ -1,3 +1,4 @@
+#include "device_uses.hpp"
 #include "memory_pool_impl.hpp"
 
 #include <atomic>
@@ -1489,6 +1490,90 @@ private:
 };
 
 // Resets the CUDA device, so it has to run after every other test.
+class TestDeviceUses {
+private:
+    static const intptr_t kPtr = 0x1000;
+
+    static DeviceSet Of(std::initializer_list<int> devices) {
+        DeviceSet set;
+        for (int device : devices) { set.set(device); }
+        return set;
+    }
+
+    static DeviceSet Use(DeviceUses& uses, int device, bool write) {
+        DeviceSet pending = uses.Pending(kPtr, device, write);
+        uses.Used(kPtr, device, write, pending);
+        return pending;
+    }
+
+public:
+    void Run() {
+        TestOneDeviceWaitsForNone();
+        TestNewMemoryIsStillOfItsOwner();
+        TestReadersDoNotWaitForEachOther();
+        TestAWriteWaitsForEveryReader();
+        TestFreeWaitsForAllButTheOwner();
+        TestMemoryFromElsewhere();
+    }
+
+    void TestOneDeviceWaitsForNone() {
+        DeviceUses uses;
+        uses.Allocated(kPtr, 1);
+        assert(Use(uses, 1, true).none());
+        assert(Use(uses, 1, false).none());
+        assert(Use(uses, 1, true).none());
+        assert(uses.Freed(kPtr).none());
+    }
+
+    void TestNewMemoryIsStillOfItsOwner() {
+        DeviceUses uses;
+        uses.Allocated(kPtr, 0);
+        assert(Use(uses, 1, true) == Of({0}));
+        assert(Use(uses, 1, true).none());
+    }
+
+    void TestReadersDoNotWaitForEachOther() {
+        DeviceUses uses;
+        uses.Allocated(kPtr, 0);
+        assert(Use(uses, 1, false) == Of({0}));
+        assert(Use(uses, 0, false).none());
+        assert(Use(uses, 2, false).none());
+        assert(Use(uses, 1, false).none());
+    }
+
+    void TestAWriteWaitsForEveryReader() {
+        DeviceUses uses;
+        uses.Allocated(kPtr, 0);
+        Use(uses, 0, false);
+        Use(uses, 1, false);
+        Use(uses, 2, false);
+        assert(Use(uses, 1, true) == Of({0, 2}));
+        assert(Use(uses, 0, false) == Of({1}));
+        assert(Use(uses, 2, true) == Of({0}));
+    }
+
+    void TestFreeWaitsForAllButTheOwner() {
+        DeviceUses uses;
+        uses.Allocated(kPtr, 0);
+        Use(uses, 0, false);
+        Use(uses, 1, false);
+        Use(uses, 2, false);
+        assert(uses.Freed(kPtr) == Of({1, 2}));
+        assert(uses.Freed(kPtr).none());
+        uses.Allocated(kPtr, 1);
+        assert(Use(uses, 1, true).none());
+        assert(Use(uses, 0, true) == Of({1}));
+        assert(uses.Freed(kPtr) == Of({0}));
+    }
+
+    void TestMemoryFromElsewhere() {
+        DeviceUses uses;
+        assert(Use(uses, 1, true).none());
+        assert(Use(uses, 0, true).none());
+        assert(uses.Freed(kPtr).none());
+    }
+};
+
 class TestMemoryAllocation {
 public:
     void Run() {
@@ -1535,6 +1620,7 @@ public:
 }  // namespace cumo
 
 int main() {
+    cumo::internal::TestDeviceUses{}.Run();
     cumo::internal::TestChunk{}.Run();
     cumo::internal::TestSingleDeviceMemoryPool{}.Run();
     cumo::internal::TestMemoryPool{}.Run();

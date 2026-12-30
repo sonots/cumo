@@ -72,7 +72,7 @@ build-ctest : $(srcdir)/cuda/memory_pool_impl_test.exe
 run-ctest : $(srcdir)/cuda/memory_pool_impl_test.exe
 	$<
 
-$(srcdir)/cuda/memory_pool_impl_test.exe: $(srcdir)/cuda/memory_pool_impl_test.cpp $(srcdir)/cuda/memory_pool_impl.cpp $(srcdir)/cuda/memory_pool_impl.hpp
+$(srcdir)/cuda/memory_pool_impl_test.exe: $(srcdir)/cuda/memory_pool_impl_test.cpp $(srcdir)/cuda/memory_pool_impl.cpp $(srcdir)/cuda/memory_pool_impl.hpp $(srcdir)/cuda/device_uses.hpp
 	nvcc -std=c++17 <%= ENV['DEBUG'] ? '-g -O0 --compiler-options -Wall' : '' %> -L. -L$(libdir) -I. $(INCFLAGS) -o $@ $< $(srcdir)/cuda/memory_pool_impl.cpp
 
 <% unless $nmake %>

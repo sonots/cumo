@@ -801,7 +801,7 @@ ndloop_set_stepidx(cumo_na_md_loop_t *lp, int j, VALUE vna, int *dim_map, int rw
                 i = dim_map[k];
                 if (CUMO_SDX_IS_INDEX(sdx)) {
                     LITER(lp,i,j).step = 0;
-                    LITER(lp,i,j).idx = CUMO_SDX_GET_INDEX(sdx);
+                    LITER(lp,i,j).idx = cumo_na_index_to_read(sdx);
                 } else {
                     LITER(lp,i,j).step = CUMO_SDX_GET_STRIDE(sdx);
                     //LITER(lp,i,j).idx = NULL;

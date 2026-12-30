@@ -1080,7 +1080,7 @@ cumo_na_get_pointer_for_rw(VALUE self, int flag)
                 }
             }
         }
-        return ptr;
+        break;
     case CUMO_NARRAY_VIEW_T:
         obj = CUMO_NA_VIEW_DATA(na);
         if ((flag & WRITE) && OBJ_FROZEN(obj)) {
@@ -1126,15 +1126,19 @@ cumo_na_get_pointer_for_rw(VALUE self, int flag)
                     }
                 }
             }
-            return ptr;
+            break;
         default:
             rb_raise(rb_eRuntimeError,"invalid CUMO_NA_TYPE of view: %d",CUMO_NA_TYPE(na));
         }
+        break;
     default:
         rb_raise(rb_eRuntimeError,"invalid CUMO_NA_TYPE: %d",CUMO_NA_TYPE(na));
     }
 
-    return NULL;
+    if (flag & (READ|WRITE)) {
+        cumo_cuda_memory_before_use(ptr, (flag & WRITE) != 0);
+    }
+    return ptr;
 }
 
 char *
@@ -2146,12 +2150,12 @@ cumo_na_reverse(int argc, VALUE *argv, VALUE self)
                     na2->stridx[i] = na1->stridx[i];
                     cumo_na_index_borrow(na2, self);
                 } else if (cumo_na_test_reduce(reduce,i)) {
-                    idx1 = CUMO_SDX_GET_INDEX(na1->stridx[i]);
+                    idx1 = cumo_na_index_to_read(na1->stridx[i]);
                     idx2 = (size_t*)cumo_cuda_runtime_malloc(sizeof(size_t)*n);
                     cumo_na_index_own(na2,i,idx2,n);
                     cumo_na_index_reverse_kernel_launch(idx2,idx1,n);
                 } else {
-                    idx1 = CUMO_SDX_GET_INDEX(na1->stridx[i]);
+                    idx1 = cumo_na_index_to_read(na1->stridx[i]);
                     idx2 = (size_t*)cumo_cuda_runtime_malloc(sizeof(size_t)*n);
                     cumo_na_index_own(na2,i,idx2,n);
                     cumo_cuda_runtime_check_status(cudaMemcpyAsync(idx2,idx1,sizeof(size_t)*n,cudaMemcpyDeviceToDevice,cumo_cuda_stream()));

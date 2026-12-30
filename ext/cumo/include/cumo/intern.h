@@ -135,6 +135,7 @@ void cumo_na_index_check_stray(cumo_narray_view_t *nv);
 size_t *cumo_na_index_host(cumo_narray_view_t *nv, size_t *idx);
 VALUE cumo_na_last_of_repeated(VALUE self, VALUE values);
 size_t cumo_na_index_host_at(cumo_narray_view_t *nv, size_t *idx, size_t k);
+size_t *cumo_na_index_to_read(cumo_stridx_t sdx);
 void cumo_na_index_host_free(cumo_narray_view_t *nv);
 size_t cumo_na_index_host_memsize(const cumo_narray_view_t *nv);
 VALUE cumo_na_aref_main(int nidx, VALUE *idx, VALUE self, int keep_dim, int result_nd, size_t pos);

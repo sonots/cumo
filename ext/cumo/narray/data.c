@@ -713,6 +713,9 @@ cumo_na_flatten_dim(VALUE self, int sd)
             for (i=0; i<fd; i++) {
                 indexer.shape[i] = na1->base.shape[i+sd];
                 iarray.stridx[i] = na1->stridx[i+sd];
+                if (CUMO_SDX_IS_INDEX(iarray.stridx[i])) {
+                    cumo_na_index_to_read(iarray.stridx[i]);
+                }
             }
             cumo_na_flatten_index_kernel_launch(idx2, &iarray, &indexer);
         }
@@ -925,7 +928,7 @@ cumo_na_diagonal(int argc, VALUE *argv, VALUE self)
                         cumo_na_index_borrow(na2, self);
                     }
                 } else {
-                    idx0 = CUMO_SDX_GET_INDEX(na1->stridx[i]);
+                    idx0 = cumo_na_index_to_read(na1->stridx[i]);
                     idx1 = (size_t*)cumo_cuda_runtime_malloc(sizeof(size_t)*na->shape[i]);
                     cumo_na_index_own(na2,k,idx1,na->shape[i]);
                     cumo_cuda_runtime_check_status(cudaMemcpyAsync(idx1,idx0,sizeof(size_t)*na->shape[i],cudaMemcpyDeviceToDevice,cumo_cuda_stream()));
@@ -935,12 +938,12 @@ cumo_na_diagonal(int argc, VALUE *argv, VALUE self)
             }
         }
         if (CUMO_SDX_IS_INDEX(na1->stridx[ax[0]])) {
-            idx0 = CUMO_SDX_GET_INDEX(na1->stridx[ax[0]]);
+            idx0 = cumo_na_index_to_read(na1->stridx[ax[0]]);
             // diag_idx = ALLOC_N(size_t, diag_size);
             diag_idx = (size_t*)cumo_cuda_runtime_malloc(sizeof(size_t)*diag_size);
             cumo_na_index_own(na2,nd-2,diag_idx,diag_size);
             if (CUMO_SDX_IS_INDEX(na1->stridx[ax[1]])) {
-                idx1 = CUMO_SDX_GET_INDEX(na1->stridx[ax[1]]);
+                idx1 = cumo_na_index_to_read(na1->stridx[ax[1]]);
                 cumo_na_diagonal_index_index_kernel_launch(diag_idx, idx0, idx1, k0, k1, diag_size);
             } else {
                 stride1 = CUMO_SDX_GET_STRIDE(na1->stridx[ax[1]]);
@@ -949,7 +952,7 @@ cumo_na_diagonal(int argc, VALUE *argv, VALUE self)
         } else {
             stride0 = CUMO_SDX_GET_STRIDE(na1->stridx[ax[0]]);
             if (CUMO_SDX_IS_INDEX(na1->stridx[ax[1]])) {
-                idx1 = CUMO_SDX_GET_INDEX(na1->stridx[ax[1]]);
+                idx1 = cumo_na_index_to_read(na1->stridx[ax[1]]);
                 // diag_idx = ALLOC_N(size_t, diag_size);
                 diag_idx = (size_t*)cumo_cuda_runtime_malloc(sizeof(size_t)*diag_size);
                 cumo_na_index_own(na2,nd-2,diag_idx,diag_size);
