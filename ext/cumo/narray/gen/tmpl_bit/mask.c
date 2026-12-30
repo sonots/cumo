@@ -53,6 +53,7 @@ static VALUE
     n = CUMO_RNARRAY_SIZE(r.out[0]);
 
     view = cumo_na_s_allocate_view(rb_obj_class(val));
+    cumo_na_copy_flags(val, view);
     CumoGetNArrayView(view, nv);
     cumo_na_setup_shape((cumo_narray_t*)nv, 1, &n);
 

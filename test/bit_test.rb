@@ -884,6 +884,25 @@ class BitTest < Test::Unit::TestCase
     end
   end
 
+  test "a masked view keeps the byte order of the values" do
+    flags = [[true, false, true], [false, true, true]]
+    mask = Cumo::Bit[[1, 0, 1], [0, 1, 1]]
+    [Cumo::Int16, Cumo::Int32, Cumo::DFloat, Cumo::DComplex].each do |klass|
+      a = klass.new(2, 3).seq
+      swapped = a.swap_byte
+      { "[]" => swapped[mask], "mask" => mask.mask(swapped), "[] with an Array" => swapped[flags] }.each do |name, view|
+        assert_equal([true, [0, 2, 4, 5]], [view.byte_swapped?, view.to_host.to_a], "#{name} of #{klass}")
+        assert_equal([0, 2, 4, 5], Marshal.load(Marshal.dump(view)).to_a, "Marshal, #{name} of #{klass}")
+      end
+      view = klass.new(2, 3).seq.reverse.inplace.swap_byte
+      assert_equal([5, 3, 1, 0], view[mask].to_host.to_a, "a view of #{klass} that alone is swapped")
+      assert_equal([false, [0, 2, 4, 5]], [a[mask].byte_swapped?, a[mask].to_a], "#{klass} in the order of the host")
+    end
+    view = Cumo::Bit[[1, 0, 0], [1, 1, 0]].swap_byte[mask]
+    assert_equal([true, [1, 0, 1, 0]], [view.byte_swapped?, view.to_host.to_a])
+    assert { !Cumo::Int32.new(2, 3).seq[mask.swap_byte].byte_swapped? }
+  end
+
   test "count_true_cpu and count_false_cpu over views, along any axis" do
     a = Cumo::Bit.cast(bits.call(6 * 70)).reshape(6, 70)
     cols = [69, 0, 33, 31, 32, 5]
