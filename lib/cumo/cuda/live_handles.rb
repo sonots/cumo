@@ -68,10 +68,15 @@ module Cumo::CUDA
       return if @owners[handle] || !@entries[handle].equal?(entry)
       destroyer = entry.delete_at(1)
       return if destroyer.nil?
-      if destroyer.call == false
-        entry << destroyer
-      elsif @entries[handle].equal?(entry)
-        @entries.delete(handle)
+      begin
+        refused = destroyer.call == false
+      ensure
+        # Not after an Interrupt, which can come once the handle is destroyed.
+        if refused
+          entry << destroyer
+        elsif @entries[handle].equal?(entry)
+          @entries.delete(handle)
+        end
       end
     end
   end

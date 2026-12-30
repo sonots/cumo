@@ -50,7 +50,7 @@ module Cumo::CUDA
       called = Hash.new(0)
       owner = Object.new
       @live.own(handle, owner, proc { called[0] += 1 })
-      Array.new(100) { |i| @live.own(handle(i + 1), Object.new, proc { called[i + 1] += 1 }) }.clear
+      Array.new(100) { |i| @live.own(handle(i + 1), Object.new, proc { (called[i + 1] += 1) && nil }) }.clear
       3.times do
         GC.start
         @live.sweep
@@ -68,8 +68,27 @@ module Cumo::CUDA
         GC.start
         @live.sweep
       end
+      assert_operator(50, :<, called.values.count(3))
+      assert_operator(3, :>=, called.values.max)
+    end
+
+    # Nothing tells whether the handle was destroyed before the Interrupt, and
+    # by the next call it may be another one's.
+    def test_a_destroyer_that_was_interrupted_is_not_called_again
+      called = Hash.new(0)
+      destroyer = ->(i) { proc { (called[i] += 1) && raise(Interrupt) } }
+      Array.new(100) { |i| @live.own(handle(i), Object.new, destroyer.call(i)) }.clear
+      capture_output do
+        200.times do
+          GC.start
+          @live.sweep
+        rescue Interrupt
+          next
+        end
+      end
       assert_operator(50, :<, called.size)
-      assert_equal([3], called.values.uniq)
+      assert_equal([1], called.values.uniq)
+      assert_operator(50, :>, @live.instance_variable_get(:@entries).size)
     end
 
     def test_a_destroyer_is_not_called_for_a_deleted_handle
