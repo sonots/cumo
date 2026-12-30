@@ -48,7 +48,7 @@ static VALUE
 {
     int nd;
     size_t pos = 0;
-    VALUE a, mask, idx = Qnil, *indices = argv;
+    VALUE a, mask = Qnil, idx = Qnil, *indices = argv;
 
     argc--;
     if (argc==0) {
@@ -77,13 +77,14 @@ static VALUE
                     }
                 }
             }
-            // Converting the Array again could make something else of it. argv
-            // may be the arguments an Enumerator keeps, so it is not written to.
-            if (rb_obj_is_kind_of(idx, cumo_cBit) && CUMO_RNARRAY_NDIM(idx) > 1) {
+            if (!CumoIsNArray(idx) || CUMO_RNARRAY_NDIM(idx) <= 1) {
+                idx = Qnil;
+            } else if (rb_obj_is_kind_of(idx, cumo_cBit)) {
+                // Converting the Array again could make something else of it.
+                // argv may be the arguments an Enumerator keeps, so it is not
+                // written to.
                 mask = idx;
                 indices = &mask;
-            }
-            if (!CumoIsNArray(idx) || rb_obj_is_kind_of(idx, cumo_cBit) || CUMO_RNARRAY_NDIM(idx) <= 1) {
                 idx = Qnil;
             }
         }

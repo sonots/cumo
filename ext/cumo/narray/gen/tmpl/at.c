@@ -4,7 +4,7 @@
   Similar to numpy's tuple indexing, i.e., `a[[1,2,..],[3,4,..]]`
   @overload at(*indices)
     @param [Array,Range,Enumerator::ArithmeticSequence,Cumo::NArray,true] indices  Multi-dimensional Index Arrays. A Numeric index raises IndexError.
-    @return [Cumo::<%=class_name%>] one-dimensional NArray view, or a copy for index arrays of two or more dimensions.
+    @return [Cumo::<%=class_name%>] one-dimensional NArray view, or a copy for an integer index array of two or more dimensions.
     @raise [ArgumentError] if the only index is a Cumo::Bit of two or more dimensions, or a nested Array of true and false.
 
   @example

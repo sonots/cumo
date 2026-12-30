@@ -1188,6 +1188,29 @@ class BitTest < Test::Unit::TestCase
     end
   end
 
+  test "add_at takes a nested Array of true and false as a mask" do
+    a = Cumo::DFloat.new(2, 3).seq
+    a.add_at([[false, true, false], [true, false, true]], [10, 20, 30])
+    assert_equal([[0, 11, 2], [23, 4, 35]], a.to_a)
+    a.add_at([[false] * 3] * 2, 99)
+    assert_equal([[0, 11, 2], [23, 4, 35]], a.to_a)
+    assert_raise(Cumo::NArray::ShapeError) { a.add_at([[true, false], [false, false], [false, false]], 1) }
+  end
+
+  test "an Array of 0-dimensional bits stays an index array" do
+    flags = Cumo::Bit[0, 1]
+    index = [flags[1], flags[0]]
+    a = Cumo::DFloat[10, 20]
+    a[index] = [100, 200]
+    assert_equal([200, 100], a.to_a)
+    a.add_at(index, [1, 2])
+    assert_equal([202, 101], a.to_a)
+    b = Cumo::Bit[0, 0]
+    b[index] = [1, 0]
+    assert_equal([0, 1], b.to_a)
+    assert_raise(TypeError) { a.add_at([true, false], 1) }
+  end
+
   test "[]= leaves a nested Array an Enumerator keeps as it is" do
     [Cumo::DFloat, Cumo::Bit].each do |type|
       a = type.zeros(1, 2)
