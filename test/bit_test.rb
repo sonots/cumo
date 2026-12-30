@@ -1208,7 +1208,51 @@ class BitTest < Test::Unit::TestCase
     b = Cumo::Bit[0, 0]
     b[index] = [1, 0]
     assert_equal([0, 1], b.to_a)
-    assert_raise(TypeError) { a.add_at([true, false], 1) }
+  end
+
+  test "an Array of true and false selects as the Bit it makes" do
+    mask = [true, false, true]
+    [Cumo::DFloat, Cumo::Bit, Cumo::RObject].each do |type|
+      a = type.cast([1, 1, 0])
+      assert_equal([1, 0], a[mask].to_a, type.to_s)
+      assert_equal([1, 0], a.at(mask).to_a, type.to_s)
+      assert_equal([], a[[false] * 3].to_a, type.to_s)
+      a[mask] = [0, 1]
+      assert_equal([0, 1, 1], a.to_a, type.to_s)
+      a[[false, false, true]].store(0)
+      assert_equal([0, 1, 0], a.to_a, type.to_s)
+    end
+    a = Cumo::DFloat[10, 20, 30]
+    a.add_at(mask, [1, 2])
+    assert_equal([11, 20, 32], a.to_a)
+    assert_equal([20], a.delete(mask).to_a)
+  end
+
+  test "an Array of true and false selects along its axis" do
+    mask = [true, false, true]
+    a = Cumo::DFloat.new(2, 3).seq
+    assert_equal([[0, 2], [3, 5]], a[true, mask].to_a)
+    assert_equal([3, 5], a[1, mask].to_a)
+    assert_equal([[3, 5]], a[[false, true], mask].to_a)
+    assert_equal([[3], [5]], a.transpose[mask, 1..1].to_a)
+    assert_equal([0, 5], a.at([true, true], mask).to_a)
+    a[true, mask] = 9
+    assert_equal([[9, 1, 9], [9, 4, 9]], a.to_a)
+    a.add_at(1, mask, [1, 2])
+    assert_equal([[9, 1, 9], [10, 4, 11]], a.to_a)
+  end
+
+  test "an Array of true and false has to be of the shape it selects from" do
+    a = Cumo::DFloat.new(2, 3).seq
+    [[true], [true] * 4].each do |mask|
+      assert_raise(Cumo::NArray::ShapeError) { a[0, true][mask] }
+      assert_raise(Cumo::NArray::ShapeError) { a[0, true][mask] = 1 }
+      assert_raise(IndexError) { a[0, mask] }
+    end
+    assert_raise(Cumo::NArray::ShapeError) { a[[true] * 6] }
+    assert_raise(Cumo::NArray::ShapeError) { Cumo::DFloat.cast(1)[[true]] }
+    assert_raise(TypeError) { a[0, [true, 1, false]] }
+    assert_raise(TypeError) { a[0, [true, nil, false]] }
   end
 
   test "[]= leaves a nested Array an Enumerator keeps as it is" do

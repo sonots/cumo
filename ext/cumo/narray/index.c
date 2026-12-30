@@ -332,6 +332,39 @@ cumo_na_index_host_memsize(const cumo_narray_view_t *nv)
     return size;
 }
 
+// whether a is an Array of true and false alone
+static int
+cumo_na_is_mask_array(VALUE a)
+{
+    long i;
+
+    if (!RB_TYPE_P(a, T_ARRAY)) {
+        return 0;
+    }
+    for (i = 0; i < RARRAY_LEN(a); ++i) {
+        VALUE v = RARRAY_AREF(a, i);
+        if (v != Qtrue && v != Qfalse) {
+            return 0;
+        }
+    }
+    return i > 0;
+}
+
+// where the elements of a mask array are true
+static VALUE
+cumo_na_mask_array_where(VALUE mask)
+{
+    long i;
+    VALUE idx = rb_ary_new();
+
+    for (i = 0; i < RARRAY_LEN(mask); ++i) {
+        if (RARRAY_AREF(mask, i) == Qtrue) {
+            rb_ary_push(idx, LONG2NUM(i));
+        }
+    }
+    return idx;
+}
+
 // copy ruby array to idx
 static void
 cumo_na_parse_array(VALUE ary, int orig_dim, ssize_t size, cumo_na_index_arg_t *q, int at_mode)
@@ -339,7 +372,17 @@ cumo_na_parse_array(VALUE ary, int orig_dim, ssize_t size, cumo_na_index_arg_t *
     int k;
     VALUE buf;
     cudaError_t status;
-    int n = RARRAY_LEN(ary);
+    int n;
+
+    // Found here, the places need no wait for the device, which a Cumo::Bit
+    // would take to count them.
+    if (cumo_na_is_mask_array(ary)) {
+        if (RARRAY_LEN(ary) != size) {
+            rb_raise(rb_eIndexError, "mask size mismatch");
+        }
+        ary = cumo_na_mask_array_where(ary);
+    }
+    n = RARRAY_LEN(ary);
 
     if (n == 0) {
         cumo_na_index_set_step(q, orig_dim, 0, 0, 1);
@@ -1360,7 +1403,9 @@ cumo_na_aref_md(int argc, VALUE *argv, VALUE self, int keep_dim, int result_nd, 
 
     if (argc == 1 && result_nd == 1) {
         idx = argv[0];
-        if (rb_obj_is_kind_of(idx, rb_cArray)) {
+        // A mask array has one dimension, and making a Cumo::Bit of it to find
+        // that out would wait for the device.
+        if (rb_obj_is_kind_of(idx, rb_cArray) && !cumo_na_is_mask_array(idx)) {
             idx = rb_apply(cumo_cNArray,cumo_id_bracket,idx);
         }
         if (rb_obj_is_kind_of(idx, cumo_cNArray)) {
@@ -1427,6 +1472,13 @@ cumo_na_aref_main(int nidx, VALUE *idx, VALUE self, int keep_dim, int result_nd,
     if (nidx==1) {
         if (rb_obj_is_kind_of(*idx, cumo_cBit)) {
             return cumo_bit_mask(*idx, self);
+        }
+        if (cumo_na_is_mask_array(*idx)) {
+            cumo_narray_t *na;
+            CumoGetNArray(self, na);
+            if (na->ndim != 1 || na->shape[0] != (size_t)RARRAY_LEN(*idx)) {
+                rb_raise(cumo_na_eShapeError, "mask and masked arrays must have the same shape");
+            }
         }
     }
     return cumo_na_aref_md(nidx, idx, self, keep_dim, result_nd, pos, 0);
