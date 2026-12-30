@@ -6,6 +6,10 @@ module Cumo::CUDA
   # another Integer object each time, so the first one is kept as the key.
   # @private
   class LiveHandles
+    # Made here, since a proc made in a method would hold the owner it was given.
+    NOTHING = proc {}
+    private_constant :NOTHING
+
     def initialize
       @entries = {}
       @owners = ObjectSpace::WeakMap.new
@@ -19,7 +23,7 @@ module Cumo::CUDA
     end
 
     def []=(handle, owner)
-      key, = (@entries[handle] ||= [handle, nil])
+      key, = (@entries[handle] ||= [handle, NOTHING])
       @owners[key] = owner
     end
 
@@ -30,7 +34,16 @@ module Cumo::CUDA
       @owners[handle] = owner
       @entries[handle] = entry
       ObjectSpace.define_finalizer(owner, finalizer(entry))
-      sweep
+    end
+
+    # Goes before the driver makes another handle, which can need what the
+    # collected ones still hold.
+    def sweep
+      count = GC.count
+      return if count == @swept_at
+      @swept_at = count
+      entries = @entries.values
+      entries.each { |entry| release(entry) }
     end
 
     def delete(handle)
@@ -44,14 +57,6 @@ module Cumo::CUDA
     # its threads have current, so any other leaves the handle to a sweep.
     def finalizer(entry)
       proc { release(entry) if Ractor.current == Ractor.main }
-    end
-
-    def sweep
-      count = GC.count
-      return if count == @swept_at
-      @swept_at = count
-      entries = @entries.values
-      entries.each { |entry| release(entry) }
     end
 
     # A finalizer can come after a sweep has destroyed the handle, and the

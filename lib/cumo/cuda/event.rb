@@ -25,6 +25,7 @@ module Cumo::CUDA
       flags = Runtime::CUDA_EVENT_DEFAULT
       flags |= Runtime::CUDA_EVENT_BLOCKING_SYNC if blocking
       flags |= Runtime::CUDA_EVENT_DISABLE_TIMING unless timing
+      LIVE.sweep
       @ptr = Runtime.cudaEventCreateWithFlags(flags)
       LIVE.own(@ptr, self, self.class.destroyer(@ptr))
     end

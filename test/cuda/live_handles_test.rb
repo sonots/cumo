@@ -51,9 +51,9 @@ module Cumo::CUDA
       owner = Object.new
       @live.own(handle, owner, proc { called[0] += 1 })
       Array.new(100) { |i| @live.own(handle(i + 1), Object.new, proc { called[i + 1] += 1 }) }.clear
-      3.times do |i|
+      3.times do
         GC.start
-        @live.own(handle(101 + i), owner, proc {})
+        @live.sweep
       end
       assert_operator(50, :<, called.size)
       assert_equal([1], called.values.uniq)
@@ -63,13 +63,36 @@ module Cumo::CUDA
 
     def test_a_destroyer_is_not_called_for_a_deleted_handle
       called = 0
+      destroyer = proc { called += 1 }
       owners = Array.new(100) { Object.new }
-      owners.each_with_index { |owner, i| @live.own(handle(i), owner, proc { called += 1 }) }
+      owners.each_with_index { |owner, i| @live.own(handle(i), owner, destroyer) }
       100.times { |i| @live.delete(handle(i)) }
       owners.clear
       GC.start
-      @live.own(handle(100), self, proc {})
+      @live.sweep
       assert_equal(0, called)
+    end
+
+    def test_a_handle_given_out_again_is_not_destroyed_for_the_first_owner
+      called = 0
+      destroyer = proc { called += 1 }
+      first = Array.new(100) { Object.new }
+      second = Array.new(100) { Object.new }
+      [first, second].each do |owners|
+        owners.each_with_index { |owner, i| @live.own(handle(i), owner, destroyer) }
+      end
+      first.clear
+      GC.start
+      @live.sweep
+      assert_equal(0, called)
+      assert_equal(second, Array.new(100) { |i| @live[handle(i)] })
+    end
+
+    def test_sweep_forgets_a_collected_owner_that_has_no_destroyer
+      Array.new(100) { |i| @live[handle(i)] = Object.new }.clear
+      GC.start
+      @live.sweep
+      assert_operator(50, :>, @live.instance_variable_get(:@entries).size)
     end
 
     # A Timeout can end a destroy before the driver is called.
@@ -107,12 +130,6 @@ module Cumo::CUDA
         print left.all? { |n| n < 10 } ? "ok" : left
       RUBY
       assert_equal("ok", out)
-    end
-
-    # A finalizer that came after a sweep took the new owner of the handle for
-    # the one that was collected.
-    def test_an_event_outlives_the_finalizers_of_those_that_had_its_handle
-      assert_nothing_raised { 100_000.times { Event.new.done? } }
     end
   end
 end

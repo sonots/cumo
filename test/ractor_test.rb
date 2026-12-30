@@ -134,8 +134,15 @@ class NArrayRactorTest < CumoTestBase
         handles = makers.map { |make| Thread.new { Array.new(20) { make.call.handle } }.value }
         r = Ractor.new { GC.start }
         r.respond_to?(:value) ? r.value : r.take
-        GC.start # from Ruby 4.1 on, only this one finds what the main Ractor made
-        makers.each(&:call)
+        GC.start if RUBY_VERSION >= "4.1" # where a Ractor collects only what it made
+        cuda::Stream.new
+        cuda::Event.new
+        begin
+          cuda::PinnedMemory.new(4096, flags: 1 << 20)
+          print "not refused "
+        rescue cuda::RuntimeError
+          # The one that fails may be the one that needed the memory.
+        end
         left = queries.zip(handles).map do |query, list|
           list.count do |handle|
             cuda::Runtime.public_send(query, handle)

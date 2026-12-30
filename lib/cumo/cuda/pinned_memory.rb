@@ -39,6 +39,7 @@ module Cumo::CUDA
     # @raise [ArgumentError] when bytesize is zero
     # @raise [Cumo::CUDA::RuntimeError] when cudaHostAlloc fails
     def initialize(bytesize, flags: Runtime::CUDA_HOST_ALLOC_DEFAULT)
+      LIVE.sweep
       @ptr = Runtime.cudaHostAlloc(bytesize, flags)
       @bytesize = bytesize
       @state = [@ptr, nil]
