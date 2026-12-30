@@ -304,6 +304,24 @@ module Cumo::CUDA
       assert_equal("[true, true]", run_child(script))
     end
 
+    # What the kernels queued before it still read has gone back to the pool.
+    test "making the first stream waits for the device" do
+      script = <<~RUBY
+        require "cumo"
+        include Cumo::CUDA
+        slow = ElementwiseKernel.new("T x, int32 spins", "T y",
+                                     "T acc = x; for (int k = 0; k < spins; k++) { acc = acc * 1.0000001f + 1e-7f; } y = acc", "slow")
+        x = Cumo::SFloat.new(1000).fill(1)
+        slow.call(x, 1)
+        print(Array.new(2) do
+          slow.call(x, 20_000_000)
+          Stream.new(non_blocking: true)
+          Stream.null.done?
+        end)
+      RUBY
+      assert_equal("[true, false]", run_child(script))
+    end
+
     # cudaDevAttrConcurrentManagedAccess
     def host_may_touch_memory_while_a_kernel_runs?
       Runtime.cudaDeviceGetAttributes(89, Runtime.cudaGetDevice) == 1

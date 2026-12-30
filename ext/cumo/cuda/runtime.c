@@ -584,9 +584,13 @@ rb_cudaStreamCreateWithFlags(VALUE self, VALUE flags)
     unsigned int _flags = NUM2UINT(flags);
     int concurrent = cumo_cuda_runtime_host_shares_memory();
 
+    // Until a stream is made, scratch that kernels still read goes back to the
+    // pool, and what takes it could be written on this one ahead of them.
+    if (cumo_atomic_size_fetch_add(&cumo_cuda_streams_made, 1) == 0) {
+        cumo_cuda_runtime_device_synchronize();
+    }
     check_status(cudaStreamCreateWithFlags(&stream, _flags));
     cumo_cuda_handle_set_add(&streams, (size_t)stream);
-    cumo_atomic_size_fetch_add(&cumo_cuda_streams_made, 1);
     if (!concurrent) {
         cumo_atomic_size_fetch_add(&cumo_cuda_streams_bar_host, 1);
     }
