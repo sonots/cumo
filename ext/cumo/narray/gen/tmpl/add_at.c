@@ -163,7 +163,9 @@ static VALUE
         idx = RB_TYPE_P(sub, T_ARRAY) ? rb_apply(cumo_cNArray, rb_intern("[]"), sub) : sub;
         // An index array of more than one dimension selects into a new array
         // rather than a view, so it goes in flattened, and the values with it.
-        if (CumoIsNArray(idx) && !rb_obj_is_kind_of(idx, cumo_cBit) && CUMO_RNARRAY_NDIM(idx) > 1) {
+        if (rb_obj_is_kind_of(idx, cumo_cBit) && CUMO_RNARRAY_NDIM(idx) > 1) {
+            sub = idx;
+        } else if (CumoIsNArray(idx) && CUMO_RNARRAY_NDIM(idx) > 1) {
             <%=c_func%>_check_shape(idx, values);
             if (CUMO_RNARRAY_NDIM(values) > 0) {
                 VALUE spread = cumo_na_new(cT, CUMO_RNARRAY_NDIM(idx), CUMO_RNARRAY_SHAPE(idx));

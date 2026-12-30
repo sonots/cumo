@@ -1166,7 +1166,26 @@ class BitTest < Test::Unit::TestCase
     assert_equal([1, 3], a.slice([[false, true, false], [true, false, false]]).to_a)
     assert_equal([0, 1, 12, 3, 4, 5], a[[[true] * 3] * 2].to_a)
     assert_equal([1, 5], a[[Cumo::Bit[0, 1, 0], Cumo::Bit[0, 0, 1]]].to_a)
-    assert_raise(Cumo::NArray::ShapeError) { a[[[true, false], [false, false]]] }
+    a[[[true, false, false], [false, false, true]]].store([7, 8])
+    assert_equal([[7, 1, 12], [3, 4, 8]], a.to_a)
+    a.transpose[[[false, true], [false, false], [false, false]]] = 9
+    assert_equal([[7, 1, 12], [9, 4, 8]], a.to_a)
+    assert_raise(Cumo::NArray::ShapeError) { a[[[true, false], [false, false], [false, false]]] }
+  end
+
+  test "[]= and add_at convert a nested Array to a mask once" do
+    ops = [[Cumo::DFloat, :[]=], [Cumo::Bit, :[]=], [Cumo::DFloat, :add_at]]
+    ops.each do |type, op|
+      index = []
+      # What the second conversion would be given.
+      sub = Class.new(Cumo::Bit) do
+        define_singleton_method(:cast) { |ary| super(ary).tap { index.replace([[0, 1]]) } }
+      end
+      index << sub.new(2).store([1, 0])
+      a = type.zeros(1, 2)
+      a.public_send(op, index, 1)
+      assert_equal([[[0, 1]], [[1, 0]]], [index, a.to_a], "#{type}##{op}")
+    end
   end
 
   test "at refuses a mask of more than one dimension" do
@@ -1176,6 +1195,7 @@ class BitTest < Test::Unit::TestCase
       assert_raise(ArgumentError) { a.at(mask) }
     end
     assert_equal([1, 5], a.at(Cumo::Bit[1, 1], Cumo::Bit[0, 1, 1]).to_a)
+    assert_equal([1, 5], a.at(Cumo::Bit[0, 1, 0, 0, 0, 1]).to_a)
     assert_equal([[0, 5]], a.at(Cumo::Int32[[0, 5]]).to_a)
   end
 

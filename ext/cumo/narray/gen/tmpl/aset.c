@@ -6,8 +6,8 @@
     @return [Numeric,Cumo::NArray,Array] returns val (last argument) as given.
 
   --- Replaces the element(s) the indices select, one index, range, array or
-  true for each dimension. Broadcasting mechanism is applied. A single index
-  array of more than one dimension gives a place in the flattened receiver for
+  true for each dimension. Broadcasting mechanism is applied. A single integer
+  index array of more than one dimension gives a place in the flattened receiver for
   each of its elements, and the value goes in as #store puts it into an array
   of the shape of that index array.
 
@@ -76,6 +76,10 @@ static VALUE
                         break;
                     }
                 }
+            }
+            // Converting the Array again could make something else of it.
+            if (rb_obj_is_kind_of(idx, cumo_cBit) && CUMO_RNARRAY_NDIM(idx) > 1) {
+                argv[0] = idx;
             }
             if (!CumoIsNArray(idx) || rb_obj_is_kind_of(idx, cumo_cBit) || CUMO_RNARRAY_NDIM(idx) <= 1) {
                 idx = Qnil;
