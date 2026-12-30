@@ -1146,6 +1146,39 @@ class BitTest < Test::Unit::TestCase
     assert_raise(Cumo::NArray::ShapeError) { a[m1] }
   end
 
+  test "a nested Array of true and false selects as the Bit it makes" do
+    [[Cumo::DFloat, 2], [Cumo::Int8, 2], [Cumo::Bit, 1]].each do |type, val|
+      a = type.zeros(2, 3)
+      a[[[true, false, false], [false, false, false]]] = val
+      assert_equal([[val, 0, 0], [0, 0, 0]], a.to_a)
+      a[[[false, true, false], [true, false, true]]] = [0, val, val]
+      assert_equal([[val, 0, 0], [val, 0, val]], a.to_a)
+      a[[[true] * 3] * 2] = val
+      assert_equal([[val] * 3] * 2, a.to_a)
+      a[[[false] * 3] * 2] = 0
+      assert_equal([[val] * 3] * 2, a.to_a)
+    end
+
+    a = Cumo::DFloat.new(2, 3).seq
+    a.add_at([[false, false, true], [false, false, false]], 10)
+    assert_equal([[0, 1, 12], [3, 4, 5]], a.to_a)
+    assert_equal([12], a[[[false, false, true], [false, false, false]]].to_a)
+    assert_equal([1, 3], a.slice([[false, true, false], [true, false, false]]).to_a)
+    assert_equal([0, 1, 12, 3, 4, 5], a[[[true] * 3] * 2].to_a)
+    assert_equal([1, 5], a[[Cumo::Bit[0, 1, 0], Cumo::Bit[0, 0, 1]]].to_a)
+    assert_raise(Cumo::NArray::ShapeError) { a[[[true, false], [false, false]]] }
+  end
+
+  test "at refuses a mask of more than one dimension" do
+    a = Cumo::DFloat.new(2, 3).seq
+    one = [[false, true, false], [false, false, false]]
+    [Cumo::Bit[*one], Cumo::Bit.ones(3, 2), Class.new(Cumo::Bit).ones(2, 3), one].each do |mask|
+      assert_raise(ArgumentError) { a.at(mask) }
+    end
+    assert_equal([1, 5], a.at(Cumo::Bit[1, 1], Cumo::Bit[0, 1, 1]).to_a)
+    assert_equal([[0, 5]], a.at(Cumo::Int32[[0, 5]]).to_a)
+  end
+
   # What an overridden method answered was written to, or read, whatever its type
   # and size. It raises here, since such a write can stop the GPU for every test.
   test "[]= and add_at write to the receiver when mask is overridden" do

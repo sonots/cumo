@@ -9,6 +9,8 @@ static VALUE
 
   --- With one Numeric index for each dimension, it returns a 0-dimensional view of the element there. With anything else among the indices, e.g., a Range or an Array or true, it returns a NArray View as a sliced array.
 
+  A Cumo::Bit of the shape of self selects the elements where it is one, and so does a nested Array of true and false.
+
   Note that Cumo::NArray always returns NArray and does not return a Ruby numeric object as Numo::NArray does to avoid synchronization between GPU and CPU for performance. Call Cumo.enable_compatible_mode to make this method behave compatibly with Numo, or you can use `aref_cpu(*idx)` method instead.
 
   @see #[]=

@@ -9,6 +9,8 @@
   A single index array of more than one dimension gives a place in the
   flattened receiver for each of its elements, and the value goes in as #store
   puts it into an array of the shape of that index array.
+  A Cumo::Bit of the shape of self selects the elements where it is one, and
+  so does a nested Array of true and false.
 
   @see #[]
 
