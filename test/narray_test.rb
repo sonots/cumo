@@ -4720,14 +4720,17 @@ class NArrayTest < Test::Unit::TestCase
     operations.each do |name, operation|
       test "#{name} does not make an NArray of it" do
         indices = [[3, 1, 1], [-1], [], [0.5, 2], [Cumo::Int32[3].sum, 1]]
-        indices.each do |index|
-          a = Cumo::DFloat.new(4).seq
-          assert_equal(0, conversions.call { operation.call(a, index) }, index.inspect)
+        types = name == "add_at" ? [Cumo::DFloat] : [Cumo::DFloat, Cumo::Bit]
+        types.product(indices) do |type, index|
+          a = type.zeros(4)
+          assert_equal(0, conversions.call { operation.call(a, index) }, "#{type} #{index.inspect}")
         end
         next if name == "at"
 
-        a = Cumo::DFloat.new(4).seq
-        assert_equal(1, conversions.call { operation.call(a, [[3, 1]]) })
+        types.each do |type|
+          a = type.zeros(4)
+          assert_equal(1, conversions.call { operation.call(a, [[3, 1]]) }, type.to_s)
+        end
       end
 
       test "#{name} raises what an axis raises for an element that is not an index" do
