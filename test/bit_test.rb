@@ -1115,12 +1115,11 @@ class BitTest < Test::Unit::TestCase
     end
   end
 
-  # What an overridden method answers was written to, or read, as it was,
-  # whatever its type and size.
+  # What an overridden method answered was written to, or read, whatever its type
+  # and size. It raises here, since such a write can stop the GPU for every test.
   test "[]= and add_at write to the receiver when mask is overridden" do
-    other = Cumo::Int8.zeros(2)
     m = Cumo::Bit[0, 1, 1]
-    m.define_singleton_method(:mask) { |_| other }
+    m.define_singleton_method(:mask) { |_| raise "mask was called" }
 
     a = Cumo::DFloat.zeros(3)
     a[m] = 1
@@ -1130,24 +1129,22 @@ class BitTest < Test::Unit::TestCase
     b = Cumo::Bit.zeros(3)
     b[m] = 1
     assert_equal([0, 1, 1], b.to_a)
-    assert_equal([0, 0], other.to_a)
   end
 
-  test "an overlapping bit array is copied as it is when copy is overridden" do
-    a = Cumo::Bit[1, 0, 0]
-    v = a.reverse
-    v.define_singleton_method(:copy) { Cumo::Int32[0, 0, 0] }
-    assert_equal([1, 0, 1], (a.inplace | v).to_a)
+  test "a bit array is copied as it is when copy is overridden" do
+    overridden = lambda do |x|
+      x.define_singleton_method(:copy) { raise "copy was called" }
+      x
+    end
 
     a = Cumo::Bit[1, 0, 0]
-    v = a.reverse
-    v.define_singleton_method(:copy) { Cumo::Bit[1] }
-    a.store(v)
+    assert_equal([1, 0, 1], (a.inplace | overridden.call(a.reverse)).to_a)
+
+    a = Cumo::Bit[1, 0, 0]
+    a.store(overridden.call(a.reverse))
     assert_equal([0, 0, 1], a.to_a)
 
-    b = Cumo::Bit[1, 0, 1]
-    b.define_singleton_method(:copy) { Cumo::Int32[0, 0, 0] }
-    s = b.swap_byte
+    s = overridden.call(Cumo::Bit[1, 0, 1]).swap_byte
     assert_instance_of(Cumo::Bit, s)
     assert_equal([1, 0, 1], s.to_a)
   end
