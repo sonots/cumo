@@ -28,12 +28,16 @@ module Cumo::CUDA
 
     # @private
     def self.destroyer(ptr)
+      serial = Runtime.stream_serial(ptr)
       proc do
-        Runtime.cudaStreamDestroy(ptr) rescue nil
+        # Not while a thread has the stream current.
+        next false unless Runtime.destroy_collected_stream(ptr, serial)
         # Handing it back is what waits, and a program that works on the null
         # stream alone never waits for the device: without this the memory of
         # a stream nobody destroyed would be neither reusable nor returnable.
-        MemoryPool.free_retired_blocks rescue nil
+        MemoryPool.free_retired_blocks
+      rescue StandardError
+        nil
       end
     end
 
