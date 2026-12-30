@@ -797,6 +797,42 @@ module Cumo::CUDA
       [s2, s3, s4].each(&:destroy)
     end
 
+    # The destroy of a collected stream is refused while a thread has it current,
+    # and nothing asked again, so it stayed with the memory the pool held for it.
+    test "a dropped stream is destroyed once no thread has it current" do
+      handles = Array.new(10) do
+        GC.disable
+        handle = Thread.new { Stream.new.handle }.value
+        Runtime.current_stream = handle
+        GC.enable
+        GC.start
+        Stream.new.destroy
+        assert_equal(6.0, Cumo::SFloat.new(4).seq.sum.to_f)
+        Runtime.current_stream = 0
+        GC.start
+        Stream.new.destroy
+        handle
+      end
+      live = handles.uniq.count do |handle|
+        Runtime.cudaStreamQuery(handle)
+        true
+      rescue ArgumentError
+        false
+      end
+      assert_operator(5, :>, live)
+    ensure
+      GC.enable
+      Runtime.current_stream = 0
+    end
+
+    test "a dropped stream whose handle was destroyed is not destroyed again" do
+      handles = Array.new(10) { Runtime.cudaStreamDestroy(h = Thread.new { Stream.new.handle }.value) || h }
+      GC.start
+      Stream.new.destroy
+      entries = Stream.const_get(:LIVE).instance_variable_get(:@entries)
+      assert_operator(5, :>, handles.uniq.count { |handle| entries.key?(handle) })
+    end
+
     # Destroying a stream converted its handle three times, so a to_int that
     # answers differently each time got past the check that a stream current
     # in a thread of this Ractor is not destroyed.

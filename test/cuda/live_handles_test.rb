@@ -61,6 +61,17 @@ module Cumo::CUDA
       assert_same(owner, @live[handle])
     end
 
+    def test_a_destroyer_that_returns_false_is_called_again
+      called = Hash.new(0)
+      Array.new(100) { |i| @live.own(handle(i), Object.new, proc { (called[i] += 1) == 3 }) }.clear
+      5.times do
+        GC.start
+        @live.sweep
+      end
+      assert_operator(50, :<, called.size)
+      assert_equal([3], called.values.uniq)
+    end
+
     def test_a_destroyer_is_not_called_for_a_deleted_handle
       called = 0
       destroyer = proc { called += 1 }

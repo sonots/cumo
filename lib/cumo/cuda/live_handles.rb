@@ -27,8 +27,9 @@ module Cumo::CUDA
       @owners[key] = owner
     end
 
-    # Calls destroyer, which must not hold the owner, once in the main Ractor
-    # after the owner has been collected.
+    # Calls destroyer, which must not hold the owner, in the main Ractor after
+    # the owner has been collected. One that returns false could not destroy the
+    # handle yet, and is called again at a later sweep.
     def own(handle, owner, destroyer)
       entry = [handle, destroyer]
       @owners[handle] = owner
@@ -67,8 +68,11 @@ module Cumo::CUDA
       return if @owners[handle] || !@entries[handle].equal?(entry)
       destroyer = entry.delete_at(1)
       return if destroyer.nil?
-      @entries.delete(handle)
-      destroyer.call
+      if destroyer.call == false
+        entry << destroyer
+      elsif @entries[handle].equal?(entry)
+        @entries.delete(handle)
+      end
     end
   end
   private_constant :LiveHandles

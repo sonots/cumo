@@ -29,12 +29,26 @@ module Cumo::CUDA
     # @private
     def self.destroyer(ptr)
       proc do
-        Runtime.cudaStreamDestroy(ptr) rescue nil
+        Runtime.cudaStreamDestroy(ptr)
+      rescue ArgumentError
+        # Refused while a thread has the stream current, or destroyed already.
+        false if live?(ptr)
+      rescue StandardError
+        nil
+      ensure
         # Handing it back is what waits, and a program that works on the null
         # stream alone never waits for the device: without this the memory of
         # a stream nobody destroyed would be neither reusable nor returnable.
         MemoryPool.free_retired_blocks rescue nil
       end
+    end
+
+    # @private
+    def self.live?(ptr)
+      Runtime.cudaStreamQuery(ptr)
+      true
+    rescue StandardError
+      false
     end
 
     # Creates a CUDA stream. A non_blocking stream has no implicit ordering with the null stream in either direction.
