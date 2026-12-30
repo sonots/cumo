@@ -479,7 +479,7 @@ cumo_na_parse_narray_index(VALUE a, int orig_dim, ssize_t size, cumo_na_index_ar
     if (CUMO_NA_NDIM(na) != 1) {
         rb_raise(rb_eIndexError, "should be 1-d NArray");
     }
-    if (rb_obj_class(a) == cumo_cBit) {
+    if (rb_obj_is_kind_of(a, cumo_cBit)) {
         if (CUMO_NA_SIZE(na) != (size_t)size) {
             rb_raise(rb_eIndexError, "Bit-NArray size mismatch");
         }
@@ -1418,7 +1418,7 @@ cumo_na_aref_main(int nidx, VALUE *idx, VALUE self, int keep_dim, int result_nd,
         return rb_funcall(self,cumo_id_dup,0);
     }
     if (nidx==1) {
-        if (rb_obj_class(*idx)==cumo_cBit) {
+        if (rb_obj_is_kind_of(*idx, cumo_cBit)) {
             return cumo_bit_mask(*idx, self);
         }
     }

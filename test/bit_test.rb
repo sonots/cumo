@@ -1115,6 +1115,34 @@ class BitTest < Test::Unit::TestCase
     end
   end
 
+  test "an array of a Bit subclass selects as a mask, not as indices" do
+    sub = Class.new(Cumo::Bit)
+    m1 = sub.new(3).store([0, 1, 1])
+    m2 = sub.new(2, 3).store([[0, 1, 1], [1, 0, 0]])
+
+    a = Cumo::DFloat[10, 20, 30]
+    assert_equal([20, 30], a[m1].to_a)
+    assert_equal([10], a.delete(m1).to_a)
+    a[m1] = [1, 2]
+    a.add_at(m1, 5)
+    assert_equal([10, 6, 7], a.to_a)
+
+    a = Cumo::DFloat.new(2, 3).seq
+    assert_equal([1, 2, 3], a[m2].to_a)
+    assert_equal([[1, 2], [4, 5]], a[true, m1].to_a)
+    a[m2] = 9
+    a.add_at(m2, 1)
+    assert_equal([[0, 10, 10], [10, 4, 5]], a.to_a)
+    a[true, m1] = 0
+    assert_equal([[0, 0, 0], [10, 0, 0]], a.to_a)
+
+    b = Cumo::Bit.zeros(3)
+    b[m1] = 1
+    assert_equal([0, 1, 1], b.to_a)
+    assert_raise(IndexError) { a[true, sub.new(2).fill(1)] }
+    assert_raise(Cumo::NArray::ShapeError) { a[m1] }
+  end
+
   # What an overridden method answered was written to, or read, whatever its type
   # and size. It raises here, since such a write can stop the GPU for every test.
   test "[]= and add_at write to the receiver when mask is overridden" do
