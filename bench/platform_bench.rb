@@ -41,8 +41,9 @@ end
 
 # The version comes from the files that are about to be loaded, before they start
 # to use the GPU.
-gem 'cumo' unless $LOAD_PATH.resolve_feature_path('cumo/narray')
-version_file = File.expand_path('../version.rb', $LOAD_PATH.resolve_feature_path('cumo/narray')[1])
+find_lib = -> { $LOAD_PATH.find { |dir| File.exist?(File.join(dir, 'cumo/narray.rb')) } }
+lib = find_lib.call || (gem('cumo') && find_lib.call)
+version_file = File.expand_path('cumo/version.rb', lib)
 abort "This needs Cumo 0.14.0 or later, and #{version_file} does not exist." unless File.exist?(version_file)
 require version_file
 
@@ -115,7 +116,7 @@ matrix = SF.new(3_000, 3_000).rand
 indices = Array.new(100) { |i| i * 7 }
 floats = Array.new(100_000) { |i| i * 0.5 }
 bytes = Random.bytes(100_000_000)
-loaded = SF.from_binary(bytes)
+loaded = SF.from_binary(bytes) + 1
 
 # Times runs of the block for a second, each of so many calls and a wait for the
 # GPU, and answers the microseconds a call takes.
@@ -186,9 +187,13 @@ SCRIPTS = [
   [%w[mandelbrot diffusion n-body], 'bench.rb', { ITER: 20, PGM: 0 }, ->(out) { out.scan(/([\d.]+) s total/).first(3).map { |(total)| Float(total) / 20 } }]
 ].freeze
 
+# Runs a script with the settings given, and its defaults for all others.
 def run_script(file, settings)
-  env = { GPU: 1, DETAIL: 0, RUBYLIB: $LOAD_PATH.join(File::PATH_SEPARATOR), **settings }
-  out, status = Open3.capture2e(env.to_h { |name, value| [name.to_s, value.to_s] }, RbConfig.ruby, File.join(__dir__, file))
+  path = File.join(__dir__, file)
+  env = File.read(path).scan(/ENV\['(\w+)'\]/).to_h { |(name)| [name, nil] }
+  settings = { GPU: 1, DETAIL: 0, RUBYLIB: $LOAD_PATH.join(File::PATH_SEPARATOR), **settings }
+  env.merge!(settings.to_h { |name, value| [name.to_s, value.to_s] })
+  out, status = Open3.capture2e(env, RbConfig.ruby, path)
   raise "#{file} failed:\n#{out}" unless status.success?
 
   out
@@ -199,6 +204,8 @@ SCRIPTS.each do |names, file, settings, seconds|
   names.zip(rounds.transpose) do |name, times|
     results << { name: name, best: times.min * 1e6, median: times.sort[1] * 1e6 }
   end
+rescue RuntimeError => e
+  warn e.message
 end
 
 puts "Cumo #{Cumo::VERSION}, #{$LOADED_FEATURES.grep(/cumo\.so\z/).join(' ')}", RUBY_DESCRIPTION, gpu, ''
