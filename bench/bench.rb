@@ -24,8 +24,6 @@
 # Cumo take exactly the same code path.
 # ---------------------------------------------------------------------------
 
-require 'benchmark'
-
 GPU = !%w[0 false].include?(ENV['GPU'].to_s.downcase) && !ENV['GPU'].to_s.empty?
 
 if GPU
@@ -65,12 +63,12 @@ end
 
 def report(label)
   result = nil
-  total = Benchmark.realtime do
-    ITER.times do
-      result = yield
-      sync
-    end
+  start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+  ITER.times do
+    result = yield
+    sync
   end
+  total = Process.clock_gettime(Process::CLOCK_MONOTONIC) - start
   puts format('  %-12s %9.3f s total   %9.3f s/iter', label, total, total / ITER)
   result
 end
