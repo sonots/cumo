@@ -107,7 +107,7 @@ bit_where_run(VALUE arg)
 {
     where_run_t *r = (where_run_t*)arg;
     where_opt_t *g = &r->g;
-    cumo_ndfunc_arg_in_t ain[1] = {{cT,0}};
+    cumo_ndfunc_arg_in_t ain[1] = {{Qnil,0}};
     cumo_ndfunc_t count = { bit_where_count_iter, CUMO_FULL_LOOP|CUMO_NDF_INDEXER_LOOP, 1, 0, ain, 0 };
     uint64_t ones = 0;
     size_t n[2];
@@ -153,6 +153,9 @@ bit_where_release(VALUE arg)
     return Qnil;
 }
 
+// The bits have no type in ain: ndloop would cast those of a subclass, which is
+// Ruby and runs allocate, after the pointers to write to have been taken.
+//
 // Fills r->out with nout index arrays of type: where the bits are one, then
 // where they are zero. val is what ndf takes besides the bits, or nil. It can
 // raise with the scratch held, and rb_raise is a longjmp, so it runs under an
@@ -196,7 +199,7 @@ static VALUE
 {
     VALUE bits;
     where_run_t r;
-    cumo_ndfunc_arg_in_t ain[1] = {{cT,0}};
+    cumo_ndfunc_arg_in_t ain[1] = {{Qnil,0}};
     cumo_ndfunc_t ndf = { <%=c_iter%>, CUMO_FULL_LOOP|CUMO_NDF_INDEXER_LOOP, 1, 0, ain, 0 };
 
     bits = bit_where_pack(self);

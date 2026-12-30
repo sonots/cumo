@@ -35,7 +35,7 @@ static VALUE
     cumo_narray_t      *na;
     size_t n;
     where_run_t r;
-    cumo_ndfunc_arg_in_t ain[2] = {{cT,0},{Qnil,0}};
+    cumo_ndfunc_arg_in_t ain[2] = {{Qnil,0},{Qnil,0}};
     cumo_ndfunc_t ndf = {<%=c_iter%>, CUMO_FULL_LOOP|CUMO_NDF_INDEXER_LOOP, 2, 0, ain, 0};
 
     // cast val to NArray

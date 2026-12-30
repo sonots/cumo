@@ -22,7 +22,7 @@ static VALUE
 {
     VALUE bits;
     where_run_t r;
-    cumo_ndfunc_arg_in_t ain[1] = {{cT,0}};
+    cumo_ndfunc_arg_in_t ain[1] = {{Qnil,0}};
     cumo_ndfunc_t ndf = { <%=c_iter%>, CUMO_FULL_LOOP|CUMO_NDF_INDEXER_LOOP, 1, 0, ain, 0 };
 
     bits = bit_where_pack(self);
