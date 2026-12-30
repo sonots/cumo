@@ -1115,6 +1115,37 @@ class BitTest < Test::Unit::TestCase
     end
   end
 
+  test "an array of a Bit subclass selects as a mask, not as indices" do
+    sub = Class.new(Cumo::Bit)
+    m1 = sub.new(3).store([0, 1, 1])
+    m2 = sub.new(2, 3).store([[0, 1, 1], [1, 0, 0]])
+
+    a = Cumo::DFloat[10, 20, 30]
+    assert_equal([20, 30], a[m1].to_a)
+    assert_equal([10], a.delete(m1).to_a)
+    a[m1] = [1, 2]
+    a.add_at(m1, 5)
+    assert_equal([10, 6, 7], a.to_a)
+
+    a = Cumo::DFloat.new(2, 3).seq
+    assert_equal([1, 2, 3], a[m2].to_a)
+    assert_equal([2, 3, 4], a[m2[[1, 0], :reverse]].to_a)
+    assert_equal([[1, 2], [4, 5]], a[true, m1].to_a)
+    assert_equal([[2], [5]], a[true, sub.new(3).store([0, 0, 1])].to_a)
+    assert_equal([2, 0], a[true, sub.zeros(3)].shape)
+    a[m2] = 9
+    a.add_at(m2, 1)
+    assert_equal([[0, 10, 10], [10, 4, 5]], a.to_a)
+    a[true, m1] = 0
+    assert_equal([[0, 0, 0], [10, 0, 0]], a.to_a)
+
+    b = Cumo::Bit.zeros(3)
+    b[m1] = 1
+    assert_equal([0, 1, 1], b.to_a)
+    assert_raise(IndexError) { a[true, sub.new(2).fill(1)] }
+    assert_raise(Cumo::NArray::ShapeError) { a[m1] }
+  end
+
   # What an overridden method answered was written to, or read, whatever its type
   # and size. It raises here, since such a write can stop the GPU for every test.
   test "[]= and add_at write to the receiver when mask is overridden" do
@@ -1350,16 +1381,16 @@ class BitTest < Test::Unit::TestCase
     assert_where_fills([[1, [16.0]]], "$a.fill(1)", "[$x[$a]]", setup: setup)
   end
 
-  test "where refuses a bit array that a cast emptied" do
-    [1, 2].each do |nth|
-      assert_child_raises("the bit array and its index array no longer agree", <<~RUBY, prelude: "class Mask < Cumo::Bit; end")
-        $calls = 0
-        Cumo::Bit.singleton_class.prepend(Module.new do
-          def cast(bits) = ($calls += 1) == #{nth} ? Cumo::Bit.new(0) : super
-        end)
-        Mask.new(1000).fill(1).where
-      RUBY
-    end
+  # cast is Ruby, which must not run once the pointers to write to are taken.
+  test "where, where2 and a masked aref read the bits of a subclass without cast" do
+    assert_child_raises("no error", <<~RUBY, prelude: "class Mask < Cumo::Bit; end")
+      Cumo::Bit.define_singleton_method(:cast) { |_| raise "cast was called" }
+      m = Mask.new(131).fill(0)[31..-1]
+      m[7] = 1
+      x = Cumo::DFloat.new(100).seq
+      got = [m.where.to_a, m.where2.map(&:size), m.mask(x).to_a, x[m].to_a]
+      raise got.inspect unless got == [[7], [1, 99], [7.0], [7.0]]
+    RUBY
   end
 
   # The two would broadcast against each other. A mask that is not contiguous
