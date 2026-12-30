@@ -1216,6 +1216,7 @@ class BitTest < Test::Unit::TestCase
       a = type.cast([1, 1, 0])
       assert_equal([1, 0], a[mask].to_a, type.to_s)
       assert_equal([1, 0], a.at(mask).to_a, type.to_s)
+      assert_equal([1, 0], a.slice(mask).to_a, type.to_s)
       assert_equal([], a[[false] * 3].to_a, type.to_s)
       a[mask] = [0, 1]
       assert_equal([0, 1, 1], a.to_a, type.to_s)
@@ -1236,6 +1237,8 @@ class BitTest < Test::Unit::TestCase
     assert_equal([[3, 5]], a[[false, true], mask].to_a)
     assert_equal([[3], [5]], a.transpose[mask, 1..1].to_a)
     assert_equal([0, 5], a.at([true, true], mask).to_a)
+    assert_equal([1, 5], a.at([false, true, false, false, false, true]).to_a)
+    assert_equal([[1], [4]], a.delete(mask, 1).to_a)
     a[true, mask] = 9
     assert_equal([[9, 1, 9], [9, 4, 9]], a.to_a)
     a.add_at(1, mask, [1, 2])
@@ -1250,9 +1253,24 @@ class BitTest < Test::Unit::TestCase
       assert_raise(IndexError) { a[0, mask] }
     end
     assert_raise(Cumo::NArray::ShapeError) { a[[true] * 6] }
+    assert_raise(Cumo::NArray::ShapeError) { a.add_at([true] * 6, 1) }
     assert_raise(Cumo::NArray::ShapeError) { Cumo::DFloat.cast(1)[[true]] }
     assert_raise(TypeError) { a[0, [true, 1, false]] }
     assert_raise(TypeError) { a[0, [true, nil, false]] }
+    assert_raise(TypeError) { a[0, true][[true, nil, false]] }
+  end
+
+  test "an index that turns into a mask while it is read has to be of the shape too" do
+    index = []
+    range = Class.new(Range) do
+      define_method(:begin) do
+        index.replace([true, false, true, false, false, true])
+        super()
+      end
+    end
+    index << range.new(0, 1)
+    assert_raise(Cumo::NArray::ShapeError) { Cumo::DFloat.new(2, 3).seq[index] }
+    assert_equal(6, index.size)
   end
 
   test "[]= leaves a nested Array an Enumerator keeps as it is" do

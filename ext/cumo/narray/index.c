@@ -431,6 +431,7 @@ cumo_na_parse_array(VALUE ary, int orig_dim, ssize_t size, cumo_na_index_arg_t *
     // collector to catch up costs more than the buffer does.
     rb_str_resize(buf, 0);
     RB_GC_GUARD(buf);
+    RB_GC_GUARD(ary);
     cumo_cuda_runtime_check_status(status);
 
     q->n    = n;
@@ -1423,6 +1424,11 @@ cumo_na_aref_md(int argc, VALUE *argv, VALUE self, int keep_dim, int result_nd, 
                 RARRAY_ASET(args,0,idx);
             }
         }
+        // Checked after NArray[], which can run Ruby that changes the Array.
+        if (!at_mode && cumo_na_is_mask_array(argv[0]) &&
+                (na1->ndim != 1 || na1->shape[0] != (size_t)RARRAY_LEN(argv[0]))) {
+            rb_raise(cumo_na_eShapeError, "mask and masked arrays must have the same shape");
+        }
         // flatten should be done only for narray-view with non-uniform stride.
         if (na1->ndim > 1) {
             self = cumo_na_flatten(self);
@@ -1472,13 +1478,6 @@ cumo_na_aref_main(int nidx, VALUE *idx, VALUE self, int keep_dim, int result_nd,
     if (nidx==1) {
         if (rb_obj_is_kind_of(*idx, cumo_cBit)) {
             return cumo_bit_mask(*idx, self);
-        }
-        if (cumo_na_is_mask_array(*idx)) {
-            cumo_narray_t *na;
-            CumoGetNArray(self, na);
-            if (na->ndim != 1 || na->shape[0] != (size_t)RARRAY_LEN(*idx)) {
-                rb_raise(cumo_na_eShapeError, "mask and masked arrays must have the same shape");
-            }
         }
     }
     return cumo_na_aref_md(nidx, idx, self, keep_dim, result_nd, pos, 0);
