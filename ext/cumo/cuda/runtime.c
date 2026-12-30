@@ -697,6 +697,24 @@ cumo_cuda_stream_get(VALUE v)
     return cumo_cuda_stream_get_now(NUM2SIZET(v));
 }
 
+void
+cumo_cuda_stream_follow_current(cudaStream_t stream)
+{
+    cudaStream_t current = cumo_cuda_stream();
+    cudaEvent_t event;
+    cudaError_t status, destroyed;
+
+    if (stream == current) { return; }
+    cumo_cuda_runtime_check_status(cudaEventCreateWithFlags(&event, cudaEventDisableTiming));
+    status = cudaEventRecord(event, current);
+    if (status == cudaSuccess) {
+        status = cudaStreamWaitEvent(stream, event, 0);
+    }
+    // CUDA keeps what a queued wait needs past this.
+    destroyed = cudaEventDestroy(event);
+    cumo_cuda_runtime_check_status(status != cudaSuccess ? status : destroyed);
+}
+
 static cudaEvent_t
 event_get_now(size_t handle)
 {
@@ -1073,16 +1091,23 @@ pinned_narray_check(VALUE narray, size_t bytes)
 
 // Gives the array its buffer, which runs allocate and so is Ruby: nothing is
 // held while that happens, and the pass that takes the pointer measures the
-// array again.
-static void
+// array again. Answers the pointer it had, which is NULL for none.
+static char*
 pinned_narray_ready(VALUE narray, size_t bytes, int write)
 {
+    char *before;
+
     pinned_narray_check(narray, bytes);
+    before = cumo_na_get_pointer(narray);
+    if (before != NULL) {
+        before += cumo_na_get_offset(narray);
+    }
     if (write) {
         cumo_na_get_offset_pointer_for_write(narray);
     } else {
         cumo_na_get_offset_pointer_for_read(narray);
     }
+    return before;
 }
 
 // The pointer of an array that already has its buffer, which runs no Ruby.
@@ -1120,18 +1145,21 @@ rb_memcpy_pinned_to_narray(VALUE self, VALUE buffer, VALUE narray, VALUE stream)
 {
     size_t handle = NUM2SIZET(buffer);
     size_t size, serial;
-    char *src, *dst;
+    char *src, *dst, *before;
     cudaStream_t s;
 
     // The size to measure the array against, then the array's own buffer,
     // then the stream, which is asked for after that Ruby so that one it
     // destroyed is still refused. The two pointers last, with nothing between
-    // them and the copy.
+    // them and the copy that runs Ruby.
     pinned_lookup(handle, &size, &serial);
-    pinned_narray_ready(narray, size, 1);
+    before = pinned_narray_ready(narray, size, 1);
     s = stream_or_current(stream);
     dst = pinned_narray_pointer_now(narray, size, 1);
     src = pinned_lookup_same(handle, serial);
+    if (dst != before) {
+        cumo_cuda_stream_follow_current(s);
+    }
     cumo_cuda_runtime_check_status(cudaMemcpyAsync(dst, src, size, cudaMemcpyHostToDevice, s));
     cumo_cuda_runtime_note_device_write();
     return Qnil;

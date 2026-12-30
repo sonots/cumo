@@ -9,7 +9,8 @@ module Cumo
 
     # Copies a host buffer into this array. A Cumo::CUDA::PinnedMemory is
     # copied asynchronously on the current stream, or on stream:, and a
-    # String of bytes synchronously.
+    # String of bytes synchronously. An array with no memory yet is given it
+    # here, and stream: then waits for the current stream first.
     def set(src, stream: nil)
       case src
       when Cumo::CUDA::PinnedMemory

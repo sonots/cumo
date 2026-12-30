@@ -825,6 +825,8 @@ Cumo::CUDA.get_elapsed_time(start, stop)   # => milliseconds
 Under a stream of the caller's, a host read such as `to_a` or `each` waits for the whole device rather than for that stream, since what it reads may have been written on another one.
 The current stream is per thread, and fibers of one thread share it.
 A `Function#launch` takes `stream:` to launch on a stream other than the current one.
+An array that has no memory yet is given it by the launch, and that memory can be what kernels queued on the current stream still use, so the launch then waits for them.
+An array that already has its memory is not waited for, also when `allocate` gave it that just before, and the order between the streams is the caller's to give with an `Event`.
 
 ### Pinned Host Memory
 
@@ -842,6 +844,7 @@ c.set(src, stream: s)                             # the host bytes reach c once 
 ```
 
 `set` with a String and `get` with nothing to copy into are the synchronous `store_binary` and `to_binary`.
+`stream:` orders a copy as it orders a launch, so an array that is reused for every transfer is copied into while the current stream computes, and a new one waits for what that stream has queued.
 A pinned buffer is read and written as bytes with `read` and `write`, and the array has to be contiguous and of the buffer's size.
 A copy in flight keeps its array alive and is waited for by `read`, `write`, `free` and the next copy, so the bytes read are the copy's.
 Allocating a pinned buffer synchronizes the device, so a buffer is allocated once and reused rather than made for every transfer.

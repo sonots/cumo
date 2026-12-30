@@ -721,6 +721,7 @@ rb_cuLaunchKernel(VALUE self, VALUE hfunc,
     size_t *sizes;
     unsigned int gx, gy, gz, bx, by, bz, shmem;
     size_t given_func, given_stream = 0;
+    int given_memory = 0;
     CUstream _stream;
     CUresult status;
 
@@ -740,6 +741,7 @@ rb_cuLaunchKernel(VALUE self, VALUE hfunc,
     for (i = 0; i < n; i++) {
         VALUE v = RARRAY_AREF(argv, i);
         if (kernel_arg_is_narray(v)) {
+            slots[i].ptr = cumo_na_get_pointer(v);
             cumo_na_get_offset_pointer_for_write(v);
         }
     }
@@ -766,6 +768,7 @@ rb_cuLaunchKernel(VALUE self, VALUE hfunc,
             if (p == NULL && CUMO_NA_SIZE(na) > 0) {
                 rb_raise(rb_eRuntimeError, "argument %ld lost its buffer before the launch", i);
             }
+            given_memory |= p != slots[i].ptr;
             slots[i].ptr = p == NULL ? NULL : p + cumo_na_get_offset(v);
             params[i] = &slots[i].ptr;
             sizes[i] = sizeof(void*);
@@ -784,6 +787,9 @@ rb_cuLaunchKernel(VALUE self, VALUE hfunc,
 #if CUDA_VERSION >= 12040
     check_params(f, n, sizes);
 #endif
+    if (given_memory) {
+        cumo_cuda_stream_follow_current((cudaStream_t)_stream);
+    }
     status = cuLaunchKernel(f, gx, gy, gz, bx, by, bz, shmem, _stream, params, NULL);
     ALLOCV_END(sizes_buf);
     ALLOCV_END(params_buf);
