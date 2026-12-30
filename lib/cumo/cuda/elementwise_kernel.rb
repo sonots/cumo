@@ -104,7 +104,7 @@ module Cumo::CUDA
       simple = cshape.size <= 1 && cstrides.all? { |st| st.empty? || st == [1] }
       stride_of = walked.zip(cstrides).to_h
       kinds = arrays.map.with_index { |a, k| !a.is_a?(Cumo::NArray) ? :scalar : params[k].raw ? :raw : :array }
-      key = [Runtime.cudaGetDevice, params.map { |p| CTYPE[types[p.type]] }, kinds, simple ? :simple : cshape.size]
+      key = [current_device, params.map { |p| CTYPE[types[p.type]] }, kinds, simple ? :simple : cshape.size]
       fn = (@functions[key] ||= compile(source(types, kinds, simple, cshape.size)))
 
       args = []

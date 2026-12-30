@@ -148,7 +148,7 @@ module Cumo::CUDA
       cshape, cstrides = collapse(order.map { |d| in_shape[d] }, walked.map { |k| order.map { |d| layouts[k][1][d] } })
       stride_of = walked.zip(cstrides).to_h
       nd = cshape.size
-      key = [Runtime.cudaGetDevice, params.map { |p| CTYPE[types[p.type]] }, kinds, nd]
+      key = [current_device, params.map { |p| CTYPE[types[p.type]] }, kinds, nd]
       fn = (@functions[key] ||= compile(source(types, kinds, nd)))
 
       contiguous = walked.map { |k| contiguous_outputs(layouts[k][1], in_shape, kept) }.max

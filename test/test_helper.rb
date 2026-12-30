@@ -8,20 +8,6 @@ require "test/unit"
 require "timeout"
 
 module CumoDevices
-  # Runs the block as if it were on the device of that id, as far as Ruby asks.
-  def pretending_device(id)
-    verbose = $VERBOSE
-    $VERBOSE = nil
-    runtime = Cumo::CUDA::Runtime.singleton_class
-    name = :cudaGetDevice
-    real = runtime.instance_method(name)
-    runtime.define_method(name) { id }
-    yield
-  ensure
-    runtime.define_method(name, real)
-    $VERBOSE = verbose
-  end
-
   def on_each_device(&block)
     count = Cumo::CUDA::Runtime.cudaGetDeviceCount
     omit("needs a second device") if count < 2

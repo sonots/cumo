@@ -311,15 +311,18 @@ module Cumo::CUDA
       k = ReductionKernel.new("T x", "T y", "x", "a + b", "y = a", "0", "sum_on_each")
       x = Cumo::DFloat.ones(1 << 20)
       k.call(x)
-      here = %i[@functions @finals].map { |name| k.instance_variable_get(name).values.first }
+      here = %i[@functions @finals].to_h { |name| k.instance_variable_get(name).values.first.then { |f| [f.name, f] } }
       compiled = []
       k.define_singleton_method(:compile) do |_, name = @name|
         compiled << name
-        here[compiled.size - 1]
+        here[name]
       end
       k.call(x)
       assert_equal([], compiled)
-      pretending_device(1) { 2.times { assert_equal([x.size], k.call(x).to_a) } }
+      k.define_singleton_method(:current_device) { super() + 1 }
+      2.times { assert_equal([x.size], k.call(x).to_a) }
+      k.singleton_class.remove_method(:current_device)
+      k.call(x)
       assert_equal(%w[sum_on_each sum_on_each_final], compiled)
     end
 

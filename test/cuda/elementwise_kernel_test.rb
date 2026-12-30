@@ -399,7 +399,10 @@ module Cumo::CUDA
       end
       k.call(x)
       assert_equal(0, compiled)
-      pretending_device(1) { 2.times { assert_equal([2, 4], k.call(x).to_a) } }
+      k.define_singleton_method(:current_device) { super() + 1 }
+      2.times { assert_equal([2, 4], k.call(x).to_a) }
+      k.singleton_class.remove_method(:current_device)
+      k.call(x)
       assert_equal(1, compiled)
     end
 
