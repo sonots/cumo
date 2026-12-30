@@ -11807,13 +11807,13 @@ class NArrayTest < Test::Unit::TestCase
                                      box.new(a[1..1]), box.new(a[0..0])]))
           a.to_a
         },
-        # copy is a Ruby method on Bit, so what it answers is looked at.
-        "bit copy answers self" => lambda {
-          a = Cumo::Bit.new(2, 3, 4).fill(1)
-          v = a[0..0, true, true]
-          v.define_singleton_method(:copy) { a }
+        # cast is a Ruby method, so what it answers is looked at.
+        "cast answers self" => lambda {
+          k = Class.new(Cumo::DFloat)
+          a = k.new(2, 3, 4).seq
+          k.define_singleton_method(:cast) { |_| a }
           got = begin
-            a.send(:initialize_copy, v)
+            a.send(:initialize_copy, Cumo::Int32[1, 2])
             "allowed"
           rescue StandardError => e
             e.class.to_s
@@ -11885,11 +11885,11 @@ class NArrayTest < Test::Unit::TestCase
           rescue StandardError => e
             e.class.to_s
           end
-          ba = Cumo::Bit.new(4).fill(0)
-          bv = ba[0..1]
-          bv.define_singleton_method(:copy) { Cumo::Bit.new(64) }
+          k = Class.new(Cumo::Bit)
+          ba = k.new(4).fill(0)
+          k.define_singleton_method(:cast) { |_| Cumo::Bit.new(64) }
           got2 = begin
-            ba.send(:initialize_copy, bv)
+            ba.send(:initialize_copy, Cumo::Int32[1, 1])
             "allowed"
           rescue StandardError => e
             e.class.to_s
@@ -11987,7 +11987,7 @@ class NArrayTest < Test::Unit::TestCase
       "into a view=ArgumentError",
       "number source=TypeError",
       "robject source=[40.0, 30.0, 20.0, 10.0]",
-      "bit copy answers self=[\"RuntimeError\", [2, 3, 4]]",
+      "cast answers self=[\"RuntimeError\", [2, 3, 4]]",
       "source cannot be read=[\"RuntimeError\", [2], [1.0, 2.0]]",
       "pending scalar=shape=[0](empty)",
       "self when refused=[\"RuntimeError\", \"ArgumentError\"]",

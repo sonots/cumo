@@ -58,7 +58,6 @@ static ID cumo_id_step;
 static ID cumo_id_dup;
 static ID cumo_id_bracket;
 static ID cumo_id_shift_left;
-static ID cumo_id_mask;
 static ID cumo_id_where;
 
 
@@ -1420,7 +1419,7 @@ cumo_na_aref_main(int nidx, VALUE *idx, VALUE self, int keep_dim, int result_nd,
     }
     if (nidx==1) {
         if (rb_obj_class(*idx)==cumo_cBit) {
-            return rb_funcall(*idx,cumo_id_mask,1,self);
+            return cumo_bit_mask(*idx, self);
         }
     }
     return cumo_na_aref_md(nidx, idx, self, keep_dim, result_nd, pos, 0);
@@ -1607,6 +1606,5 @@ Init_cumo_na_index()
     cumo_id_dup         = rb_intern("dup");
     cumo_id_bracket     = rb_intern("[]");
     cumo_id_shift_left  = rb_intern("<<");
-    cumo_id_mask        = rb_intern("mask");
     cumo_id_where       = rb_intern("where");
 }

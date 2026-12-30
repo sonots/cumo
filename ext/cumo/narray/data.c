@@ -6,7 +6,6 @@
 #include "cumo/template.h"
 #include "cumo/indexer.h"
 
-static ID cumo_id_copy;
 static ID cumo_id_mulsum;
 static ID cumo_id_store;
 static ID cumo_id_swap_byte;
@@ -118,7 +117,7 @@ cumo_na_copy(VALUE self)
     // Cumo::Bit, whose element is one bit. Its own copy is the one that can
     // address that.
     if (rb_obj_is_kind_of(self, cumo_cBit)) {
-        return rb_funcall(self, cumo_id_copy, 0);
+        return cumo_bit_copy(self);
     }
 
     // Cumo::RObject data is host memory, which the kernel below must not touch.
@@ -180,7 +179,7 @@ cumo_na_swap_byte(VALUE self)
     // one byte per bit, eight times past the end of the packed buffer. Only
     // the endian flag below needs to move.
     if (rb_obj_is_kind_of(self, cumo_cBit)) {
-        v = CUMO_TEST_INPLACE(self) ? self : rb_funcall(self, cumo_id_copy, 0);
+        v = CUMO_TEST_INPLACE(self) ? self : cumo_bit_copy(self);
     } else {
         v = cumo_na_ndloop(&ndf, 1, self);
     }
@@ -1125,7 +1124,6 @@ Init_cumo_na_data(void)
     rb_define_method(cNArray, "to_swapped", cumo_na_to_swapped, 0);
 
 
-    cumo_id_copy         = rb_intern("copy");
     cumo_id_mulsum       = rb_intern("mulsum");
     cumo_id_store        = rb_intern("store");
     cumo_id_swap_byte    = rb_intern("swap_byte");
