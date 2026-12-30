@@ -7,6 +7,14 @@ require "pry"
 require "test/unit"
 require "timeout"
 
+module CumoDevices
+  def on_each_device(&block)
+    count = Cumo::CUDA::Runtime.cudaGetDeviceCount
+    omit("needs a second device") if count < 2
+    [0, 1, 0, 1].map { |id| Cumo::CUDA::Device.new(id).with(&block) }
+  end
+end
+
 module CumoChildProcess
   RESHAPING_ALLOCATE = <<~RUBY
     module Reshaping

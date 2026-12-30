@@ -252,6 +252,11 @@ module Cumo::CUDA
       end
     end
 
+    # What is compiled is loaded on one device, and only runs there.
+    def current_device
+      Runtime.cudaGetDevice
+    end
+
     def compile(source, name = @name)
       options = HEADERS.values.any? { |h| source.include?("#include <#{h}>") } ? ["-I#{Compiler.cuda_include_dir}"] : []
       mod = Compiler.new.compile_with_cache(source, options: options)

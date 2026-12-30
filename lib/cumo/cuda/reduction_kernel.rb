@@ -148,7 +148,7 @@ module Cumo::CUDA
       cshape, cstrides = collapse(order.map { |d| in_shape[d] }, walked.map { |k| order.map { |d| layouts[k][1][d] } })
       stride_of = walked.zip(cstrides).to_h
       nd = cshape.size
-      key = [params.map { |p| CTYPE[types[p.type]] }, kinds, nd]
+      key = [current_device, params.map { |p| CTYPE[types[p.type]] }, kinds, nd]
       fn = (@functions[key] ||= compile(source(types, kinds, nd)))
 
       contiguous = walked.map { |k| contiguous_outputs(layouts[k][1], in_shape, kept) }.max
@@ -183,7 +183,7 @@ module Cumo::CUDA
       fn.launch(args, grid: [[blocks, MAX_GRID].min, chunks], block: BLOCK)
       return if partials.nil?
 
-      final = (@finals[key[0, 2]] ||= compile_final(types, kinds))
+      final = (@finals[key[0, 3]] ||= compile_final(types, kinds))
       final.launch([partials] + scalars + arrays[@in_params.size..] + [[out_size].pack("q"), [chunks].pack("l")],
                    grid: [(out_size + BLOCK - 1) / BLOCK, MAX_GRID].min, block: BLOCK)
     end

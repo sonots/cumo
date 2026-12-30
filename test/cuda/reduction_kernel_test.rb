@@ -4,6 +4,8 @@ require_relative "../test_helper"
 
 module Cumo::CUDA
   class ReductionKernelTest < Test::Unit::TestCase
+    include CumoDevices
+
     L2NORM = ReductionKernel.new("T x", "T y", "x * x", "a + b", "y = sqrt(a)", "0", "l2norm")
     SUM = ReductionKernel.new("T x", "T y", "x", "a + b", "y = a", "0", "plain_sum")
 
@@ -303,6 +305,30 @@ module Cumo::CUDA
       assert_equal([3.0 * x.size], k.call(x, Cumo::DFloat.new(x.size).fill(3)).to_a)
       assert_equal([4.0 * x.size], k.call(x, 4.0).to_a)
       assert_equal(2, k.instance_variable_get(:@finals).size)
+    end
+
+    test "a device does not launch either pass that was compiled for another" do
+      k = ReductionKernel.new("T x", "T y", "x", "a + b", "y = a", "0", "sum_on_each")
+      x = Cumo::DFloat.ones(1 << 20)
+      k.call(x)
+      here = %i[@functions @finals].to_h { |name| k.instance_variable_get(name).values.first.then { |f| [f.name, f] } }
+      compiled = []
+      k.define_singleton_method(:compile) do |_, name = @name|
+        compiled << name
+        here[name]
+      end
+      k.call(x)
+      assert_equal([], compiled)
+      k.define_singleton_method(:current_device) { super() + 1 }
+      2.times { assert_equal([x.size], k.call(x).to_a) }
+      k.singleton_class.remove_method(:current_device)
+      k.call(x)
+      assert_equal(%w[sum_on_each sum_on_each_final], compiled)
+    end
+
+    test "both passes run on each device" do
+      k = ReductionKernel.new("T x", "T y", "x", "a + b", "y = a", "0", "sum_on_every")
+      assert_equal([[1 << 20]] * 4, on_each_device { k.call(Cumo::DFloat.ones(1 << 20)).to_a })
     end
 
     test "the kernel is compiled once per set of types and dimensions left after merging" do

@@ -4,6 +4,8 @@ require_relative "../test_helper"
 
 module Cumo::CUDA
   class ElementwiseKernelTest < Test::Unit::TestCase
+    include CumoDevices
+
     SQUARED_DIFF = ElementwiseKernel.new("float32 x, float32 y", "float32 z", "z = (x - y) * (x - y)", "squared_diff")
     GENERIC = ElementwiseKernel.new("T x, T y", "T z", "z = (x - y) * (x - y)", "squared_diff_generic")
 
@@ -383,6 +385,30 @@ module Cumo::CUDA
       assert_equal(3, k.instance_variable_get(:@functions).size)
       k.call(Cumo::DFloat.new(4).seq, Cumo::DFloat.new(4).seq)
       assert_equal(4, k.instance_variable_get(:@functions).size)
+    end
+
+    test "a device does not launch what was compiled for another" do
+      k = ElementwiseKernel.new("T x", "T y", "y = x * 2", "double_on_each")
+      x = Cumo::SFloat[1, 2]
+      k.call(x)
+      here = k.instance_variable_get(:@functions).values.first
+      compiled = 0
+      k.define_singleton_method(:compile) do |*|
+        compiled += 1
+        here
+      end
+      k.call(x)
+      assert_equal(0, compiled)
+      k.define_singleton_method(:current_device) { super() + 1 }
+      2.times { assert_equal([2, 4], k.call(x).to_a) }
+      k.singleton_class.remove_method(:current_device)
+      k.call(x)
+      assert_equal(1, compiled)
+    end
+
+    test "a kernel runs on each device" do
+      k = ElementwiseKernel.new("T x", "T y", "y = x * 2", "double_on_every")
+      assert_equal([[2, 4]] * 4, on_each_device { k.call(Cumo::SFloat[1, 2]).to_a })
     end
 
     test "what cannot be a kernel argument is refused" do
