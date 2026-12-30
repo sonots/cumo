@@ -4,7 +4,7 @@ Cumo builds and runs on Windows without WSL2, with a Ruby that is built with MSV
 
 These steps were tested on Windows 11 with a GeForce RTX 5070 Ti Laptop GPU, NVIDIA driver 621.47, Visual Studio 2022 Build Tools 17.14, CUDA 13.5.1, rbmanager 0.3.0, and Ruby 4.0.10 and 4.1.0 (`x64-mswin64_140`).
 
-Use the master branch or a release newer than v0.19.1. Do not run v0.19.1 or older on Windows. They put arrays in managed memory, which the CPU must not touch there while the GPU is running.
+Use v0.20.0 or later. Do not run v0.19.1 or older on Windows. They put arrays in managed memory, which the CPU must not touch there while the GPU is running.
 
 ## 1. Install the NVIDIA driver
 
@@ -55,15 +55,12 @@ The mswin build of Ruby 4.1 is compiled with `clang-cl`, and extensions need it 
 & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\setup.exe" modify --installPath "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\BuildTools" --channelId VisualStudio.17.Release --add Microsoft.VisualStudio.Component.VC.Llvm.Clang --passive
 ```
 
-## 5. Build and install Cumo
+## 5. Install Cumo
 
 `rb msvc` runs a command with the environment of Visual Studio. Use it for everything that compiles. It may print `'vswhere.exe' is not recognized`, which is harmless.
 
 ```powershell
-git clone https://github.com/sonots/cumo.git
-cd cumo
-rb msvc gem build cumo.gemspec --output cumo.gem
-rb msvc gem install --local --no-document cumo.gem
+rb msvc gem install --no-document cumo
 ```
 
 The build runs one compiler per thread of the CPU and takes several minutes. It compiles for the GPU that `nvidia-smi` reports.
@@ -71,7 +68,8 @@ The build runs one compiler per thread of the CPU and takes several minutes. It 
 To work on Cumo itself, build it in the repository instead.
 
 ```powershell
-cd ext\cumo
+git clone https://github.com/sonots/cumo.git
+cd cumo\ext\cumo
 rb msvc ruby extconf.rb
 rb msvc nmake
 copy cumo.so ..\..\lib
