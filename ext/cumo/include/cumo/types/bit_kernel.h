@@ -88,18 +88,15 @@ cumo_bit_block_exscan(uint64_t v, uint64_t *total)
 }
 
 // Elements [c*CUMO_NB, c*CUMO_NB+CUMO_NB) of the n bits that start at bit p of
-// the word a, as one word whose bit k is element c*CUMO_NB+k. invert answers
-// the complement, masked to the elements there are.
+// the word a, as one word whose bit k is element c*CUMO_NB+k.
 __device__ static inline CUMO_BIT_DIGIT
-cumo_bit_chunk(const CUMO_BIT_DIGIT *a, size_t p, uint64_t n, uint64_t c, int invert)
+cumo_bit_chunk(const CUMO_BIT_DIGIT *a, size_t p, uint64_t n, uint64_t c)
 {
     uint64_t base = c * CUMO_NB;
     uint64_t kend = (n - base < CUMO_NB) ? (n - base) : CUMO_NB;
     uint64_t nw = (p + n + CUMO_NB - 1) / CUMO_NB;
-    CUMO_BIT_DIGIT z = cumo_bit_gather_word(a, (ssize_t)p, nw, c);
 
-    if (invert) z = ~z;
-    return z & CUMO_SLB(kend);
+    return cumo_bit_gather_word(a, (ssize_t)p, nw, c) & CUMO_SLB(kend);
 }
 
 // The trailing loop dimensions along which a Bit operand runs bit by bit. When

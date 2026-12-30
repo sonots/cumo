@@ -4,6 +4,8 @@ require_relative "../test_helper"
 
 module Cumo::CUDA
   class StreamTest < Test::Unit::TestCase
+    include CumoChildProcess
+
     teardown do
       Stream.null.use
     end
@@ -261,6 +263,63 @@ module Cumo::CUDA
       end
     ensure
       original ? Cumo.enable_compatible_mode : Cumo.disable_compatible_mode
+    end
+
+    # The scatter waits behind the slow kernel, and what takes its scratch next is
+    # written on another stream.
+    test "where and mask hold what their kernels read until they are done" do
+      script = <<~RUBY
+        require "cumo"
+        include Cumo::CUDA
+        SLOW = ElementwiseKernel.new("T x, int32 spins", "T y",
+                                     "T acc = x; for (int k = 0; k < spins; k++) { acc = acc * 1.0000001f + 1e-7f; } y = acc", "slow")
+        module Switching
+          def allocate
+            if $slow
+              $slow.use
+              $slow = nil
+              SLOW.call($x, 20_000_000)
+            end
+            super
+          end
+        end
+        [Cumo::Int32, Cumo::Int64].each { |k| k.prepend(Switching) }
+        first, second = Array.new(2) { Stream.new(non_blocking: true) }
+        $x = Cumo::SFloat.new(1000).fill(1)
+        SLOW.call($x, 1)
+        bits = Cumo::Bit.new(16_384).fill(1)
+        values = Cumo::Int32.new(16_384).seq
+        fine = [-> { bits.where }, -> { bits.mask(values) }].map do |call|
+          first.use
+          call.call
+          Runtime.cudaDeviceSynchronize
+          $slow = second
+          result = call.call
+          first.use
+          taken = Array.new(8) { Cumo::UInt64.new(1025).fill(0) }
+          result.to_a == (0...16_384).to_a && taken.size == 8
+        end
+        print fine
+      RUBY
+      assert_equal("[true, true]", run_child(script))
+    end
+
+    # What the kernels queued before it still read has gone back to the pool.
+    test "making the first stream waits for the device" do
+      script = <<~RUBY
+        require "cumo"
+        include Cumo::CUDA
+        slow = ElementwiseKernel.new("T x, int32 spins", "T y",
+                                     "T acc = x; for (int k = 0; k < spins; k++) { acc = acc * 1.0000001f + 1e-7f; } y = acc", "slow")
+        x = Cumo::SFloat.new(1000).fill(1)
+        slow.call(x, 1)
+        print(Array.new(2) do
+          slow.call(x, 20_000_000)
+          Stream.new(non_blocking: true)
+          Stream.null.done?
+        end)
+      RUBY
+      assert_equal("[true, false]", run_child(script))
     end
 
     # cudaDevAttrConcurrentManagedAccess
