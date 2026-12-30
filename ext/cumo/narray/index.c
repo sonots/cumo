@@ -1425,8 +1425,9 @@ cumo_na_aref_md(int argc, VALUE *argv, VALUE self, int keep_dim, int result_nd, 
             }
         }
         // Checked after NArray[], which can run Ruby that changes the Array.
-        if (!at_mode && cumo_na_is_mask_array(argv[0]) &&
-                (na1->ndim != 1 || na1->shape[0] != (size_t)RARRAY_LEN(argv[0]))) {
+        idx = RARRAY_AREF(args,0);
+        if (!at_mode && cumo_na_is_mask_array(idx) &&
+                (na1->ndim != 1 || na1->shape[0] != (size_t)RARRAY_LEN(idx))) {
             rb_raise(cumo_na_eShapeError, "mask and masked arrays must have the same shape");
         }
         // flatten should be done only for narray-view with non-uniform stride.
