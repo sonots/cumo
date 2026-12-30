@@ -1366,6 +1366,13 @@ cumo_na_aref_md(int argc, VALUE *argv, VALUE self, int keep_dim, int result_nd, 
         if (rb_obj_is_kind_of(idx, cumo_cNArray)) {
             CumoGetNArray(idx,nidx);
             if (CUMO_NA_NDIM(nidx)>1) {
+                // Flattened, a mask would select fewer places than store has.
+                if (rb_obj_is_kind_of(idx, cumo_cBit)) {
+                    if (at_mode) {
+                        rb_raise(rb_eArgError,"a mask of more than one dimension is not allowed for at()");
+                    }
+                    return cumo_bit_mask(idx, self);
+                }
                 store = cumo_na_new(rb_obj_class(self),CUMO_NA_NDIM(nidx),CUMO_NA_SHAPE(nidx));
                 idx = cumo_na_flatten(idx);
                 RARRAY_ASET(args,0,idx);

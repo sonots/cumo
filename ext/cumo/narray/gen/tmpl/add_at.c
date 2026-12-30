@@ -110,9 +110,11 @@ static void
   where a[index] += values would add only one of them.
   The subscripts are those of []=, so a single subscript of a
   multi-dimensional array counts its elements in order, and a row is
-  a.add_at(i, true, values). An index array of more than one dimension
-  selects a place for each of its elements, and the values broadcast to its
-  shape. A 0-dimensional array takes no subscripts, as in numpy.
+  a.add_at(i, true, values). An integer index array of more than one
+  dimension selects a place for each of its elements, and the values broadcast
+  to its shape. A Cumo::Bit of the shape of self selects the elements where it
+  is one, and so does a nested Array of true and false. A 0-dimensional array
+  takes no subscripts, as in numpy.
   @overload add_at(*index, values)
     @param [Numeric,Array,Range,Cumo::NArray] index  subscripts, as for []=.
     @param [Numeric,Array,Cumo::NArray] values  what to add, cast to
@@ -163,7 +165,9 @@ static VALUE
         idx = RB_TYPE_P(sub, T_ARRAY) ? rb_apply(cumo_cNArray, rb_intern("[]"), sub) : sub;
         // An index array of more than one dimension selects into a new array
         // rather than a view, so it goes in flattened, and the values with it.
-        if (CumoIsNArray(idx) && !rb_obj_is_kind_of(idx, cumo_cBit) && CUMO_RNARRAY_NDIM(idx) > 1) {
+        if (rb_obj_is_kind_of(idx, cumo_cBit) && CUMO_RNARRAY_NDIM(idx) > 1) {
+            sub = idx;
+        } else if (CumoIsNArray(idx) && CUMO_RNARRAY_NDIM(idx) > 1) {
             <%=c_func%>_check_shape(idx, values);
             if (CUMO_RNARRAY_NDIM(values) > 0) {
                 VALUE spread = cumo_na_new(cT, CUMO_RNARRAY_NDIM(idx), CUMO_RNARRAY_SHAPE(idx));

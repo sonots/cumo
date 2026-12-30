@@ -1146,6 +1146,94 @@ class BitTest < Test::Unit::TestCase
     assert_raise(Cumo::NArray::ShapeError) { a[m1] }
   end
 
+  test "a nested Array of true and false selects as the Bit it makes" do
+    [[Cumo::DFloat, 2], [Cumo::Int8, 2], [Cumo::Bit, 1]].each do |type, val|
+      a = type.zeros(2, 3)
+      a[[[true, false, false], [false, false, false]]] = val
+      assert_equal([[val, 0, 0], [0, 0, 0]], a.to_a)
+      a[[[false, true, false], [true, false, true]]] = [0, val, val]
+      assert_equal([[val, 0, 0], [val, 0, val]], a.to_a)
+      a[[[true] * 3] * 2] = val
+      assert_equal([[val] * 3] * 2, a.to_a)
+      a[[[false] * 3] * 2] = 0
+      assert_equal([[val] * 3] * 2, a.to_a)
+    end
+
+    a = Cumo::DFloat.new(2, 3).seq
+    a.add_at([[false, false, true], [false, false, false]], 10)
+    assert_equal([[0, 1, 12], [3, 4, 5]], a.to_a)
+    assert_equal([12], a[[[false, false, true], [false, false, false]]].to_a)
+    assert_equal([1, 3], a.slice([[false, true, false], [true, false, false]]).to_a)
+    assert_equal([0, 1, 12, 3, 4, 5], a[[[true] * 3] * 2].to_a)
+    assert_equal([1, 5], a[[Cumo::Bit[0, 1, 0], Cumo::Bit[0, 0, 1]]].to_a)
+    a[[[true, false, false], [false, false, true]]].store([7, 8])
+    assert_equal([[7, 1, 12], [3, 4, 8]], a.to_a)
+    a.transpose[[[false, true], [false, false], [false, false]]] = 9
+    assert_equal([[7, 1, 12], [9, 4, 8]], a.to_a)
+    assert_raise(Cumo::NArray::ShapeError) { a[[[true, false], [false, false], [false, false]]] }
+  end
+
+  test "[]= and add_at convert a nested Array to a mask once" do
+    ops = [[Cumo::DFloat, :[]=], [Cumo::Bit, :[]=], [Cumo::DFloat, :add_at]]
+    ops.each do |type, op|
+      index = []
+      # What the second conversion would be given.
+      sub = Class.new(Cumo::Bit) do
+        define_singleton_method(:cast) { |ary| super(ary).tap { index.replace([[0, 1]]) } }
+      end
+      index << sub.new(2).store([1, 0])
+      a = type.zeros(1, 2)
+      a.public_send(op, index, 1)
+      assert_equal([[[0, 1]], [[1, 0]]], [index, a.to_a], "#{type}##{op}")
+    end
+  end
+
+  test "add_at takes a nested Array of true and false as a mask" do
+    a = Cumo::DFloat.new(2, 3).seq
+    a.add_at([[false, true, false], [true, false, true]], [10, 20, 30])
+    assert_equal([[0, 11, 2], [23, 4, 35]], a.to_a)
+    a.add_at([[false] * 3] * 2, 99)
+    assert_equal([[0, 11, 2], [23, 4, 35]], a.to_a)
+    assert_raise(Cumo::NArray::ShapeError) { a.add_at([[true, false], [false, false], [false, false]], 1) }
+  end
+
+  test "an Array of 0-dimensional bits stays an index array" do
+    flags = Cumo::Bit[0, 1]
+    index = [flags[1], flags[0]]
+    a = Cumo::DFloat[10, 20]
+    a[index] = [100, 200]
+    assert_equal([200, 100], a.to_a)
+    a.add_at(index, [1, 2])
+    assert_equal([202, 101], a.to_a)
+    b = Cumo::Bit[0, 0]
+    b[index] = [1, 0]
+    assert_equal([0, 1], b.to_a)
+    assert_raise(TypeError) { a.add_at([true, false], 1) }
+  end
+
+  test "[]= leaves a nested Array an Enumerator keeps as it is" do
+    [Cumo::DFloat, Cumo::Bit].each do |type|
+      a = type.zeros(1, 2)
+      index = [[true, false]]
+      set = a.enum_for(:[]=, index, 1)
+      set.each { nil }
+      index.replace([[false, true]])
+      set.each { nil }
+      assert_equal([[1, 1]], a.to_a, type.to_s)
+    end
+  end
+
+  test "at refuses a mask of more than one dimension" do
+    a = Cumo::DFloat.new(2, 3).seq
+    one = [[false, true, false], [false, false, false]]
+    [Cumo::Bit[*one], Cumo::Bit.ones(3, 2), Class.new(Cumo::Bit).ones(2, 3), one].each do |mask|
+      assert_raise(ArgumentError) { a.at(mask) }
+    end
+    assert_equal([1, 5], a.at(Cumo::Bit[1, 1], Cumo::Bit[0, 1, 1]).to_a)
+    assert_equal([1, 5], a.at(Cumo::Bit[0, 1, 0, 0, 0, 1]).to_a)
+    assert_equal([[0, 5]], a.at(Cumo::Int32[[0, 5]]).to_a)
+  end
+
   # What an overridden method answered was written to, or read, whatever its type
   # and size. It raises here, since such a write can stop the GPU for every test.
   test "[]= and add_at write to the receiver when mask is overridden" do
