@@ -113,8 +113,8 @@ static void
   a.add_at(i, true, values). An integer index array of more than one
   dimension selects a place for each of its elements, and the values broadcast
   to its shape. A Cumo::Bit of the shape of self selects the elements where it
-  is one, and so does a nested Array of true and false. A 0-dimensional array
-  takes no subscripts, as in numpy.
+  is one, and so does an Array of true and false. A 0-dimensional array takes
+  no subscripts, as in numpy.
   @overload add_at(*index, values)
     @param [Numeric,Array,Range,Cumo::NArray] index  subscripts, as for []=.
     @param [Numeric,Array,Cumo::NArray] values  what to add, cast to

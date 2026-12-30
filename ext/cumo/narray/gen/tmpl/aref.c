@@ -12,7 +12,9 @@ static VALUE
   or true, it returns a NArray View as a sliced subarray.
 
   A Cumo::Bit of the shape of self selects the elements where it is one, and
-  so does a nested Array of true and false.
+  so does an Array of true and false, nested if self has two or more
+  dimensions. With an index for each dimension, a one-dimensional one selects
+  along its own.
 
   Note that Cumo::NArray always returns NArray and does not return a
   Ruby numeric object as Numo::NArray does to avoid synchronization

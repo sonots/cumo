@@ -10,7 +10,9 @@
   flattened receiver for each of its elements, and the value goes in as #store
   puts it into an array of the shape of that index array.
   A Cumo::Bit of the shape of self selects the elements where it is one, and
-  so does a nested Array of true and false.
+  so does an Array of true and false, nested if self has two or more
+  dimensions. With an index for each dimension, a one-dimensional one selects
+  along its own.
 
   @see #[]
 
