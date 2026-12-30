@@ -1262,17 +1262,36 @@ class BitTest < Test::Unit::TestCase
     assert_where_refuses([1024], "$mutate = ->(_) { $a.send(:initialize, [4]); $a.fill(1) }\n$a.where")
   end
 
-  test "where refuses a bit array whose bits its index array's allocate turned on" do
-    assert_where_refuses([16_384], "$mutate = ->(_) { $a.fill(1) }\n$a.where", setup: "$a.fill(0); $a[0] = 1")
+  # The bits are counted once, before the index array is made, so a change there
+  # goes unnoticed. No index may then be left as the pool had it.
+  def assert_where_fills(expected, change, body, setup: "")
+    script = <<~RUBY
+      require "cumo/narray"
+      #{MUTATING_ALLOCATE}
+      $a = Cumo::Bit.new(16_384).fill(1)
+      #{setup}
+      $x = Cumo::DFloat.new(16_384).seq(5)
+      [Cumo::Int32, Cumo::Int64].each { |k| 4.times { k.new(16_384).fill(-1) } }
+      GC.start
+      $mutate = ->(_) { #{change} }
+      [Cumo::Int32, Cumo::Int64].each { |k| k.prepend(Mutating) }
+      result = #{body}
+      print result.map { |r| [r.size, r.to_a.uniq] }, $fired
+    RUBY
+    assert_equal "#{expected}true", run_child(script)
   end
 
-  test "where and where2 refuse a bit array whose bits their index arrays' allocate turned off" do
-    assert_where_refuses([16_384], "$mutate = ->(_) { $a.fill(0) }\n$a.where")
-    assert_where_refuses([16_384], "$mutate = ->(_) { $a.fill(0) }\n$a.where2")
+  test "where, where2 and a masked aref fill their index arrays when an allocate turns the bits off" do
+    assert_where_fills([[16_384, [0]]], "$a.fill(0)", "[$a.where]")
+    assert_where_fills([[16_384, [0]], [0, []]], "$a.fill(0)", "$a.where2")
+    assert_where_fills([[16_384, [5.0]]], "$a.fill(0)", "[$x[$a]]")
   end
 
-  test "masked aref refuses a bit array whose bits its index array's allocate turned on" do
-    assert_where_refuses([16_384], "$mutate = ->(_) { $a.fill(1) }\nCumo::DFloat.new(16_384).seq[$a]", setup: "$a.fill(0); $a[0] = 1")
+  test "where, where2 and a masked aref fill their index arrays when an allocate turns the bits on" do
+    setup = "$a.fill(0); $a[0] = 1"
+    assert_where_fills([[1, [0]]], "$a.fill(1)", "[$a.where]", setup: setup)
+    assert_where_fills([[1, [0]], [16_383, [0]]], "$a.fill(1)", "$a.where2", setup: setup)
+    assert_where_fills([[1, [5.0]]], "$a.fill(1)", "[$x[$a]]", setup: setup)
   end
 
   # The two would broadcast against each other. A mask that is not contiguous
