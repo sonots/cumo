@@ -893,10 +893,12 @@ class BitTest < Test::Unit::TestCase
       { "[]" => swapped[mask], "mask" => mask.mask(swapped), "[] with an Array" => swapped[flags] }.each do |name, view|
         assert_equal([true, [0, 2, 4, 5]], [view.byte_swapped?, view.to_host.to_a], "#{name} of #{klass}")
       end
-      assert_equal([5, 3, 1, 0], swapped.reverse[mask].to_host.to_a, "a view of #{klass}")
+      view = klass.new(2, 3).seq.reverse.inplace.swap_byte
+      assert_equal([5, 3, 1, 0], view[mask].to_host.to_a, "a view of #{klass} that alone is swapped")
       assert_equal([false, [0, 2, 4, 5]], [a[mask].byte_swapped?, a[mask].to_a], "#{klass} in the order of the host")
     end
-    assert { Cumo::Bit.ones(2, 3).swap_byte[mask].byte_swapped? }
+    view = Cumo::Bit[[1, 0, 0], [1, 1, 0]].swap_byte[mask]
+    assert_equal([true, [1, 0, 1, 0]], [view.byte_swapped?, view.to_host.to_a])
     assert { !Cumo::Int32.new(2, 3).seq[mask.swap_byte].byte_swapped? }
   end
 
