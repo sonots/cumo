@@ -25,7 +25,8 @@ module Cumo::CUDA
     #
     # grid and block take one to three sizes each; shared_mem is the dynamic
     # shared memory in bytes; stream: is a Stream to launch on instead of the
-    # current one.
+    # current one. It waits for the current one first when an array among the
+    # arguments has no memory yet.
     def launch(args, grid:, block:, shared_mem: 0, stream: nil)
       unless shared_mem.is_a?(Integer) && shared_mem >= 0
         raise ArgumentError, "shared_mem is a byte count, got #{shared_mem.inspect}"

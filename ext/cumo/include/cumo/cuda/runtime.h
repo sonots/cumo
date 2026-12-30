@@ -32,6 +32,10 @@ cudaStream_t cumo_cuda_stream_get(VALUE stream);
 // The same from a handle already converted, for a caller that must run no
 // more Ruby, such as one holding a pointer or another handle.
 cudaStream_t cumo_cuda_stream_get_now(size_t handle);
+// Orders a stream after what the current one has queued. For an array that was
+// given its memory just now and is written on another stream: that memory can be
+// what kernels queued on the current stream still use.
+void cumo_cuda_stream_follow_current(cudaStream_t stream);
 
 // How many times device memory was written from here: every kernel launch,
 // copy into it and library call counts. A host loop reads a staged copy,

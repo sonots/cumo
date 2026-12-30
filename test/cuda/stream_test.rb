@@ -304,6 +304,45 @@ module Cumo::CUDA
       assert_equal("[true, true]", run_child(script))
     end
 
+    # The pool hands an array the memory of one that was let go on the current
+    # stream, where the kernels queued on it can still be running.
+    test "set and launch on another stream wait for the current one when they give an array its memory" do
+      n = 4096
+      nines = "\x09".b * n
+      slow = ElementwiseKernel.new("T x, int32 spins", "T y",
+                                   "T acc = x; for (int k = 0; k < spins; k++) { acc = acc * 1.0000001f + 1e-7f; } y = acc", "slow")
+      mod = Compiler.new.compile_with_cache(<<~CUDA)
+        extern "C" __global__ void nines(unsigned char *y) { y[blockIdx.x * blockDim.x + threadIdx.x] = 9; }
+      CUDA
+      kernel = mod.get_function("nines")
+      x = Cumo::SFloat.new(1000).fill(1)
+      src = PinnedMemory.from_binary(nines)
+      s = Stream.new(non_blocking: true)
+      writes = {
+        set: ->(a) { a.set(src, stream: s) },
+        launch: ->(a) { kernel.launch([a], grid: n / 256, block: 256, stream: s) }
+      }
+      made = Cumo::UInt8.new(n).fill(0)
+      slow.call(x, 1)
+      writes.each_value { |write| write.call(made) }
+
+      writes.each do |name, write|
+        ahead = lambda do |a|
+          Runtime.cudaDeviceSynchronize
+          used = Array.new(8) { Cumo::UInt8.new(n).fill(7) }
+          Runtime.cudaDeviceSynchronize
+          slow.call(x, 40_000_000)
+          used.each { |u| u.fill(7).free }
+          write.call(a)
+          s.synchronize
+          !Stream.null.done?
+        end
+        fresh = Cumo::UInt8.new(n)
+        assert_equal([false, true], [ahead.call(fresh), ahead.call(made)], name.to_s)
+        assert_equal(nines, fresh.to_binary, name.to_s)
+      end
+    end
+
     # What the kernels queued before it still read has gone back to the pool.
     test "making the first stream waits for the device" do
       script = <<~RUBY
