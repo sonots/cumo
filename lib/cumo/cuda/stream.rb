@@ -26,28 +26,23 @@ module Cumo::CUDA
       LIVE[ptr] ||= allocate.tap { |s| s.instance_variable_set(:@ptr, ptr) }
     end
 
-    # A handle may be given out again after a destroy, so a stream that is
-    # still owned by a live object is not the one this finalizer was for.
     # @private
-    def self.finalizer(ptr)
+    def self.destroyer(ptr)
       proc do
-        unless LIVE[ptr]
-          LIVE.delete(ptr)
-          Runtime.cudaStreamDestroy(ptr) rescue nil
-          # Handing it back is what waits, and a program that works on the null
-          # stream alone never waits for the device: without this the memory of
-          # a stream nobody destroyed would be neither reusable nor returnable.
-          MemoryPool.free_retired_blocks rescue nil
-        end
+        Runtime.cudaStreamDestroy(ptr) rescue nil
+        # Handing it back is what waits, and a program that works on the null
+        # stream alone never waits for the device: without this the memory of
+        # a stream nobody destroyed would be neither reusable nor returnable.
+        MemoryPool.free_retired_blocks rescue nil
       end
     end
 
     # Creates a CUDA stream. A non_blocking stream has no implicit ordering with the null stream in either direction.
     def initialize(non_blocking: false)
       flags = non_blocking ? Runtime::CUDA_STREAM_NON_BLOCKING : Runtime::CUDA_STREAM_DEFAULT
+      LIVE.sweep
       @ptr = Runtime.cudaStreamCreateWithFlags(flags)
-      LIVE[@ptr] = self
-      ObjectSpace.define_finalizer(self, self.class.finalizer(@ptr))
+      LIVE.own(@ptr, self, self.class.destroyer(@ptr))
     end
 
     # Returns true for the null stream, the one Stream.null returns.
