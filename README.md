@@ -953,10 +953,14 @@ a + b
 
 The GPUs work at the same time.
 One waits for another only when it reads what the other writes, or writes what the other uses, so two of them can read the same array without waiting.
+The memory of an array moves to the GPU that uses it, though, which takes much longer than most kernels.
+Give each GPU a copy of an array that both read many times, such as `Cumo::CUDA::Device.new(1).with { a.dup }`.
 
 An array given to `Function#launch`, or as a `raw` argument to `ElementwiseKernel`, counts as written even if the kernel only reads it.
-Two GPUs that are given the same one take turns.
-To have them work at the same time, give each a copy of its own, such as `Cumo::CUDA::Device.new(1).with { a.dup }`.
+Two GPUs that are given the same one take turns, unless each has a copy.
+
+Using more than one GPU has been checked only on Linux.
+On Windows and WSL2, arrays are in the memory of one GPU, and using one on another GPU may raise an error.
 
 ### Disable GPU Memory Pool
 
