@@ -1385,7 +1385,7 @@ class BitTest < Test::Unit::TestCase
   test "where, where2 and a masked aref read the bits of a subclass without cast" do
     assert_child_raises("no error", <<~RUBY, prelude: "class Mask < Cumo::Bit; end")
       Cumo::Bit.define_singleton_method(:cast) { |_| raise "cast was called" }
-      m = Mask.new(100).fill(0)
+      m = Mask.new(131).fill(0)[31..-1]
       m[7] = 1
       x = Cumo::DFloat.new(100).seq
       got = [m.where.to_a, m.where2.map(&:size), m.mask(x).to_a, x[m].to_a]
