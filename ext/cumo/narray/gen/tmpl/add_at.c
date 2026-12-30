@@ -162,7 +162,7 @@ static VALUE
     }
     if (argc == 1) {
         sub = argv[0];
-        idx = RB_TYPE_P(sub, T_ARRAY) ? rb_apply(cumo_cNArray, rb_intern("[]"), sub) : sub;
+        idx = cumo_na_index_nested_to_narray(sub);
         // An index array of more than one dimension selects into a new array
         // rather than a view, so it goes in flattened, and the values with it.
         if (rb_obj_is_kind_of(idx, cumo_cBit) && CUMO_RNARRAY_NDIM(idx) > 1) {

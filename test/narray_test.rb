@@ -4699,6 +4699,60 @@ class NArrayTest < Test::Unit::TestCase
     end
   end
 
+  sub_test_case "a flat Array of indices as the only subscript" do
+    operations = {
+      "[]" => ->(a, index) { a[index].to_a },
+      "slice" => ->(a, index) { a.slice(index).to_a },
+      "at" => ->(a, index) { a.at(index).to_a },
+      "[]=" => ->(a, index) { a[index] = 1; a.to_a },
+      "add_at" => ->(a, index) { a.add_at(index, 1).to_a },
+    }
+
+    conversions = lambda do |&block|
+      count = 0
+      trace = TracePoint.new(:c_call) do |tp|
+        count += 1 if tp.method_id == :[] && tp.self.equal?(Cumo::NArray)
+      end
+      trace.enable(&block)
+      count
+    end
+
+    operations.each do |name, operation|
+      test "#{name} does not make an NArray of it" do
+        indices = [[3, 1, 1], [-1], [], [0.5, 2], [Cumo::Int32[3].sum, 1]]
+        indices.each do |index|
+          a = Cumo::DFloat.new(4).seq
+          assert_equal(0, conversions.call { operation.call(a, index) }, index.inspect)
+        end
+        next if name == "at"
+
+        a = Cumo::DFloat.new(4).seq
+        assert_equal(1, conversions.call { operation.call(a, [[3, 1]]) })
+      end
+
+      test "#{name} raises what an axis raises for an element that is not an index" do
+        [[nil], [nil, nil], [0..], ["1"], [Object.new]].each do |index|
+          assert_raise(TypeError, index.inspect) { operation.call(Cumo::DFloat.new(4).seq, index) }
+          assert_raise(TypeError, index.inspect) { Cumo::DFloat.new(1, 4).seq[0, index] }
+        end
+        assert_raise(IndexError) { operation.call(Cumo::DFloat.new(4).seq, [0, 4]) }
+      end
+    end
+
+    test "takes a 0-dimensional array among its elements as an index" do
+      three = Cumo::Int32[3].sum
+      a = Cumo::DFloat.new(4).seq
+      assert_equal([3, 1], a[[three, 1]].to_a)
+      a[[three, 1]] = [30, 10]
+      assert_equal([0, 10, 2, 30], a.to_a)
+      a.add_at([three, 1, three], 1)
+      assert_equal([0, 11, 2, 32], a.to_a)
+      b = Cumo::Bit.zeros(4)
+      b[[three, 1]] = 1
+      assert_equal([0, 1, 0, 1], b.to_a)
+    end
+  end
+
   # These all run a host loop over managed memory, so they read whatever the
   # last kernel has written so far unless they synchronize first. The arrays
   # are large enough that the kernel filling them is still in flight.
