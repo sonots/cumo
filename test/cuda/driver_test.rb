@@ -155,12 +155,7 @@ module Cumo::CUDA
       assert_equal("ok", out)
     end
 
-    test "loading without a driver says that the driver is missing" do
-      maps = "/proc/self/maps"
-      cudart = File.read(maps)[%r{/\S+/libcudart\.so\S*}] if File.readable?(maps)
-      stub = File.expand_path("../stubs/libcuda.so", cudart) if cudart
-      omit "needs the stub of libcuda in the CUDA Toolkit" unless stub && File.exist?(stub)
-
+    def error_of_loading(**env)
       lib = File.expand_path("../../lib", __dir__)
       script = <<~RUBY
         begin
@@ -169,13 +164,26 @@ module Cumo::CUDA
           print e.class, ": ", e.message
         end
       RUBY
+      IO.popen(env.transform_keys(&:to_s), [RbConfig.ruby, "-I#{lib}", "-e", script], err: %i[child out], &:read)
+    end
+
+    test "loading without a driver says that the driver is missing" do
+      maps = "/proc/self/maps"
+      cudart = File.read(maps)[%r{/\S+/libcudart\.so\S*}] if File.readable?(maps)
+      stub = File.expand_path("../stubs/libcuda.so", cudart) if cudart
+      omit "needs the stub of libcuda in the CUDA Toolkit" unless stub && File.exist?(stub)
+
       Dir.mktmpdir do |dir|
         File.symlink(stub, File.join(dir, "libcuda.so.1"))
         path = [dir, ENV.fetch("LD_LIBRARY_PATH", nil)].compact.join(":")
-        out = IO.popen({ "LD_LIBRARY_PATH" => path }, [RbConfig.ruby, "-I#{lib}", "-e", script], err: %i[child out], &:read)
-        assert_equal("Cumo::CUDA::DriverError: the NVIDIA driver was not found. " \
-                     "The CUDA Toolkit may not include it (error=34)", out)
+        assert_equal("Cumo::CUDA::DriverError: the NVIDIA driver was not loaded. Install it if it is missing. " \
+                     "The CUDA Toolkit may not include it (error=34)", error_of_loading(LD_LIBRARY_PATH: path))
       end
+    end
+
+    test "loading without a visible GPU gives the error of the driver" do
+      assert_match(/\ACumo::CUDA::DriverError: CUDA_ERROR_NO_DEVICE .+ \(error=100\)\z/,
+                   error_of_loading(CUDA_VISIBLE_DEVICES: "-1"))
     end
 
     def test_link_state_arguments_are_type_checked
