@@ -4,6 +4,8 @@ require_relative "../test_helper"
 
 module Cumo::CUDA
   class LiveHandlesTest < Test::Unit::TestCase
+    include CumoChildProcess
+
     # An Integer of this size is another object each time it is made, which is
     # what every address is on Windows.
     def handle(index = 0)
@@ -61,11 +63,50 @@ module Cumo::CUDA
 
     def test_a_destroyer_is_not_called_for_a_deleted_handle
       called = 0
-      Array.new(100) { |i| @live.own(handle(i), Object.new, proc { called += 1 }) }.clear
+      owners = Array.new(100) { Object.new }
+      owners.each_with_index { |owner, i| @live.own(handle(i), owner, proc { called += 1 }) }
       100.times { |i| @live.delete(handle(i)) }
+      owners.clear
       GC.start
       @live.own(handle(100), self, proc {})
       assert_equal(0, called)
+    end
+
+    # A Timeout can end a destroy before the driver is called.
+    def test_a_handle_whose_destroy_was_interrupted_is_left_to_the_gc
+      out = run_child(<<~RUBY)
+        require "cumo"
+        cuda = Cumo::CUDA
+        $interrupted = nil
+        cuda::Runtime.singleton_class.prepend(Module.new do
+          %i[cudaEventDestroy cudaFreeHost].each do |name|
+            define_method(name) { |handle| handle == $interrupted ? raise(Interrupt) : super(handle) }
+          end
+        end)
+        left = [
+          [-> { cuda::Event.new }, :destroy, :cudaEventQuery],
+          [-> { cuda::PinnedMemory.new(4096) }, :free, :pinned_size]
+        ].map do |make, destroy, query|
+          handles = Thread.new do
+            Array.new(20) do
+              object = make.call
+              $interrupted = object.handle
+              object.public_send(destroy)
+            rescue Interrupt
+              $interrupted.tap { $interrupted = nil }
+            end
+          end.value
+          GC.start
+          handles.count do |handle|
+            cuda::Runtime.public_send(query, handle)
+            true
+          rescue ArgumentError
+            false
+          end
+        end
+        print left.all? { |n| n < 10 } ? "ok" : left
+      RUBY
+      assert_equal("ok", out)
     end
 
     # A finalizer that came after a sweep took the new owner of the handle for

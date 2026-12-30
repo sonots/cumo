@@ -60,8 +60,8 @@ module Cumo::CUDA
     # Destroys the event. Calling it again does nothing.
     def destroy
       return if @ptr.nil?
-      LIVE.delete(@ptr)
       Runtime.cudaEventDestroy(@ptr)
+      LIVE.delete(@ptr) if LIVE[@ptr].equal?(self)
       ObjectSpace.undefine_finalizer(self)
       @ptr = nil
     end

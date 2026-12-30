@@ -79,8 +79,8 @@ module Cumo::CUDA
     def free
       return if @ptr.nil?
       synchronize
-      LIVE.delete(@ptr)
       Runtime.cudaFreeHost(@ptr)
+      LIVE.delete(@ptr) if LIVE[@ptr].equal?(self)
       ObjectSpace.undefine_finalizer(self)
       @ptr = nil
     end
