@@ -4,7 +4,7 @@ Cumo runs on Windows through WSL2. It also runs without WSL2, which is newer and
 
 These steps were tested on Windows 11 with a GeForce RTX 5070 Ti Laptop GPU, NVIDIA driver 621.47, Ubuntu 26.04, CUDA 13.5.1, cuDNN 9.29.0 and Ruby 4.0.10.
 
-Use the master branch or a release newer than v0.19.1. On WSL2 the CPU cannot touch managed memory while the GPU is running, and v0.19.1 and older sometimes do that.
+Use v0.20.0 or later. On WSL2 the CPU cannot touch managed memory while the GPU is running, and v0.19.1 and older sometimes do that.
 
 ## 1. Install the NVIDIA driver on Windows
 
