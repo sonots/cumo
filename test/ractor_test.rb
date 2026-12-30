@@ -122,12 +122,54 @@ class NArrayRactorTest < CumoTestBase
       release_destroyed_stream(stream)
     end
 
-    # The handle is gone, so the finalizer of the Stream would raise where it
-    # reads it, in whichever Ractor the sweep that runs it lands in. The
-    # destroy took the memory of the stream out of the arena of the handle, so
-    # that one arena is no longer where it is.
+    # Up to Ruby 4.0 a finalizer runs in the Ractor whose GC found the object,
+    # where it raised on the table of live handles and left the handle behind.
+    def test_handles_collected_by_the_gc_of_another_ractor
+      out = run_child(<<~RUBY)
+        require "cumo"
+        Warning[:experimental] = false
+        cuda = Cumo::CUDA
+        makers = [-> { cuda::Stream.new }, -> { cuda::Event.new }, -> { cuda::PinnedMemory.new(4096) }]
+        queries = %i[cudaStreamQuery cudaEventQuery pinned_size]
+        handles = makers.map { |make| Thread.new { Array.new(20) { make.call.handle } }.value }
+        r = Ractor.new { GC.start }
+        r.respond_to?(:value) ? r.value : r.take
+        GC.start # from Ruby 4.1 on, only this one finds what the main Ractor made
+        makers.each(&:call)
+        left = queries.zip(handles).map do |query, list|
+          list.count do |handle|
+            cuda::Runtime.public_send(query, handle)
+            true
+          rescue ArgumentError
+            false
+          end
+        end
+        print left.all? { |n| n < 10 } ? "ok" : left
+      RUBY
+      assert_equal("ok", out)
+    end
+
+    # Only the main Ractor can tell that one of its threads has the stream
+    # current, so the GC of another one must not destroy it.
+    def test_a_dropped_stream_stays_current_after_the_gc_of_another_ractor
+      out = run_child(<<~RUBY)
+        require "cumo"
+        Warning[:experimental] = false
+        Thread.new { $stream = Cumo::CUDA::Stream.new.handle }.join
+        Cumo::CUDA::Runtime.current_stream = $stream
+        r = Ractor.new { GC.start }
+        r.respond_to?(:value) ? r.value : r.take
+        Cumo::CUDA::Stream.new
+        print Cumo::SFloat.new(4).seq.sum.to_f
+      RUBY
+      assert_equal("6.0", out)
+    end
+
+    # The handle may belong to another stream by the time this one is collected.
+    # The destroy took the memory of the stream out of the arena of the handle,
+    # so that one arena is no longer where it is.
     def release_destroyed_stream(stream)
-      ObjectSpace.undefine_finalizer(stream) if stream
+      stream&.__send__(:forget)
       Cumo::CUDA::MemoryPool.free_retired_blocks
     end
 

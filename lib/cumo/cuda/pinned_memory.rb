@@ -21,17 +21,14 @@ module Cumo::CUDA
       new(bytes.bytesize).write(bytes)
     end
 
-    # The state is shared with the finalizer, so a copy still in flight when
-    # the buffer is dropped is waited for before the memory goes.
+    # The state is shared with the buffer, so a copy still in flight when it
+    # is dropped is waited for before the memory goes.
     # @private
-    def self.finalizer(state)
+    def self.destroyer(state)
       proc do
         ptr, event = state
         event.synchronize rescue nil if event
-        unless LIVE[ptr]
-          LIVE.delete(ptr)
-          Runtime.cudaFreeHost(ptr) rescue nil
-        end
+        Runtime.cudaFreeHost(ptr) rescue nil
       end
     end
 
@@ -46,8 +43,7 @@ module Cumo::CUDA
       @bytesize = bytesize
       @state = [@ptr, nil]
       @busy_with = nil
-      LIVE[@ptr] = self
-      ObjectSpace.define_finalizer(self, self.class.finalizer(@state))
+      LIVE.own(@ptr, self, self.class.destroyer(@state))
     end
 
     # The handle of a buffer that has not been freed.

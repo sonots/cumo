@@ -14,16 +14,9 @@ module Cumo::CUDA
 
     attr_reader :ptr
 
-    # A handle may be given out again after a destroy, so an event that is
-    # still owned by a live object is not the one this finalizer was for.
     # @private
-    def self.finalizer(ptr)
-      proc do
-        unless LIVE[ptr]
-          LIVE.delete(ptr)
-          Runtime.cudaEventDestroy(ptr) rescue nil
-        end
-      end
+    def self.destroyer(ptr)
+      proc { Runtime.cudaEventDestroy(ptr) rescue nil }
     end
 
     # blocking: makes synchronize sleep rather than spin; timing: false
@@ -33,8 +26,7 @@ module Cumo::CUDA
       flags |= Runtime::CUDA_EVENT_BLOCKING_SYNC if blocking
       flags |= Runtime::CUDA_EVENT_DISABLE_TIMING unless timing
       @ptr = Runtime.cudaEventCreateWithFlags(flags)
-      LIVE[@ptr] = self
-      ObjectSpace.define_finalizer(self, self.class.finalizer(@ptr))
+      LIVE.own(@ptr, self, self.class.destroyer(@ptr))
     end
 
     # The handle of an event that has not been destroyed.

@@ -7,22 +7,63 @@ module Cumo::CUDA
   # @private
   class LiveHandles
     def initialize
-      @keys = {}
+      @entries = {}
       @owners = ObjectSpace::WeakMap.new
+      @swept_at = 0
     end
 
     # The owner of the handle, or nil once it has been collected.
     def [](handle)
-      key = @keys[handle]
+      key, = @entries[handle]
       @owners[key] if key
     end
 
     def []=(handle, owner)
-      @owners[@keys[handle] ||= handle] = owner
+      key, = (@entries[handle] ||= [handle, nil])
+      @owners[key] = owner
+    end
+
+    # Calls destroyer, which must not hold the owner, once in the main Ractor
+    # after the owner has been collected.
+    def own(handle, owner, destroyer)
+      entry = [handle, destroyer]
+      @owners[handle] = owner
+      @entries[handle] = entry
+      ObjectSpace.define_finalizer(owner, finalizer(entry))
+      sweep
     end
 
     def delete(handle)
-      @keys.delete(handle)
+      @entries.delete(handle)
+    end
+
+    private
+
+    # Up to Ruby 4.0 a finalizer runs in the Ractor whose GC found the object.
+    # This table belongs to the main one, which alone can tell the streams that
+    # its threads have current, so any other leaves the handle to a sweep.
+    def finalizer(entry)
+      proc { release(entry) if Ractor.current == Ractor.main }
+    end
+
+    def sweep
+      count = GC.count
+      return if count == @swept_at
+      @swept_at = count
+      entries = @entries.values
+      entries.each { |entry| release(entry) }
+    end
+
+    # A finalizer can come after a sweep has destroyed the handle, and the
+    # driver may have given it out again by then. So the entry has to be the one
+    # in the table, and what takes the destroyer out of it is what calls it.
+    def release(entry)
+      handle, = entry
+      return if @owners[handle] || !@entries[handle].equal?(entry)
+      destroyer = entry.delete_at(1)
+      return if destroyer.nil?
+      @entries.delete(handle)
+      destroyer.call
     end
   end
   private_constant :LiveHandles
