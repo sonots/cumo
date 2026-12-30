@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../test_helper"
+require "tmpdir"
 
 module Cumo::CUDA
   class DriverTest < Test::Unit::TestCase
@@ -152,6 +153,37 @@ module Cumo::CUDA
       RUBY
       out = IO.popen([RbConfig.ruby, "-I#{lib}", "-e", script], err: %i[child out], &:read)
       assert_equal("ok", out)
+    end
+
+    def error_of_loading(**env)
+      lib = File.expand_path("../../lib", __dir__)
+      script = <<~RUBY
+        begin
+          require "cumo"
+        rescue => e
+          print e.class, ": ", e.message
+        end
+      RUBY
+      IO.popen(env.transform_keys(&:to_s), [RbConfig.ruby, "-I#{lib}", "-e", script], err: %i[child out], &:read)
+    end
+
+    test "loading without a driver says that the driver is missing" do
+      maps = "/proc/self/maps"
+      cudart = File.read(maps)[%r{/\S+/libcudart\.so\S*}] if File.readable?(maps)
+      stub = File.expand_path("../stubs/libcuda.so", cudart) if cudart
+      omit "needs the stub of libcuda in the CUDA Toolkit" unless stub && File.exist?(stub)
+
+      Dir.mktmpdir do |dir|
+        File.symlink(stub, File.join(dir, "libcuda.so.1"))
+        path = [dir, ENV.fetch("LD_LIBRARY_PATH", nil)].compact.join(":")
+        assert_equal("Cumo::CUDA::DriverError: the NVIDIA driver was not loaded. Install it if it is missing. " \
+                     "The CUDA Toolkit may not include it (error=34)", error_of_loading(LD_LIBRARY_PATH: path))
+      end
+    end
+
+    test "loading without a visible GPU gives the error of the driver" do
+      assert_match(/\ACumo::CUDA::DriverError: CUDA_ERROR_NO_DEVICE .+ \(error=100\)\z/,
+                   error_of_loading(CUDA_VISIBLE_DEVICES: "-1"))
     end
 
     def test_link_state_arguments_are_type_checked

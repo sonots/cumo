@@ -25,8 +25,14 @@ check_status(CUresult status)
     if (status != 0) {
         const char *errname = NULL;
         const char *errstring = NULL;
-        cuGetErrorName(status, &errname);
+        CUresult named = cuGetErrorName(status, &errname);
         cuGetErrorString(status, &errstring);
+        // cuGetErrorName is the driver's as well. Without one, cuda.lib on Windows
+        // and the stub of libcuda on Linux answer it with an error of their own.
+        // A driver that does not know the number gives CUDA_ERROR_INVALID_VALUE.
+        if (named != CUDA_SUCCESS && named != CUDA_ERROR_INVALID_VALUE) {
+            rb_raise(cumo_cuda_eDriverError, "the NVIDIA driver was not loaded. Install it if it is missing. The CUDA Toolkit may not include it (error=%d)", status);
+        }
         rb_raise(cumo_cuda_eDriverError, "%s %s (error=%d)", errname, errstring, status);
     }
 }
