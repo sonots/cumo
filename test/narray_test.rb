@@ -11818,7 +11818,7 @@ class NArrayTest < Test::Unit::TestCase
           rescue StandardError => e
             e.class.to_s
           end
-          [got, a.shape]
+          [got, a.shape, Float(a.sum)]
         },
         # A source that cannot be read leaves the receiver as it was.
         "source cannot be read" => lambda {
@@ -11987,7 +11987,7 @@ class NArrayTest < Test::Unit::TestCase
       "into a view=ArgumentError",
       "number source=TypeError",
       "robject source=[40.0, 30.0, 20.0, 10.0]",
-      "cast answers self=[\"RuntimeError\", [2, 3, 4]]",
+      "cast answers self=[\"RuntimeError\", [2, 3, 4], 276.0]",
       "source cannot be read=[\"RuntimeError\", [2], [1.0, 2.0]]",
       "pending scalar=shape=[0](empty)",
       "self when refused=[\"RuntimeError\", \"ArgumentError\"]",
