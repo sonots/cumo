@@ -228,6 +228,11 @@ A stepped range that selects nothing also selects nothing in Cumo.
 Numo returns one element for `(1..0).step(2)` and two for `(3...3).step(-1)`.
 `compatible_mode` does not change any of this.
 
+#### Arrays of True and False as Subscripts
+
+Numo raises `TypeError` for an Array of `true` and `false`, and takes only a `Numo::Bit` as a mask.
+Cumo takes the Array as the mask it makes, so `a[[true, false, true]]` selects what `a[Cumo::Bit[1, 0, 1]]` does.
+
 ### Keeping Scalars On The Device
 
 The 0-dimensional return is what lets an iterative loop stay on the GPU.
