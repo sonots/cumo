@@ -892,6 +892,7 @@ class BitTest < Test::Unit::TestCase
       swapped = a.swap_byte
       { "[]" => swapped[mask], "mask" => mask.mask(swapped), "[] with an Array" => swapped[flags] }.each do |name, view|
         assert_equal([true, [0, 2, 4, 5]], [view.byte_swapped?, view.to_host.to_a], "#{name} of #{klass}")
+        assert_equal([0, 2, 4, 5], Marshal.load(Marshal.dump(view)).to_a, "Marshal, #{name} of #{klass}")
       end
       view = klass.new(2, 3).seq.reverse.inplace.swap_byte
       assert_equal([5, 3, 1, 0], view[mask].to_host.to_a, "a view of #{klass} that alone is swapped")
