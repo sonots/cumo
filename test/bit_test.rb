@@ -1188,6 +1188,18 @@ class BitTest < Test::Unit::TestCase
     end
   end
 
+  test "[]= leaves a nested Array an Enumerator keeps as it is" do
+    [Cumo::DFloat, Cumo::Bit].each do |type|
+      a = type.zeros(1, 2)
+      index = [[true, false]]
+      set = a.enum_for(:[]=, index, 1)
+      set.each { nil }
+      index.replace([[false, true]])
+      set.each { nil }
+      assert_equal([[1, 1]], a.to_a, type.to_s)
+    end
+  end
+
   test "at refuses a mask of more than one dimension" do
     a = Cumo::DFloat.new(2, 3).seq
     one = [[false, true, false], [false, false, false]]

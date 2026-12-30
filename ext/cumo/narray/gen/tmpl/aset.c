@@ -48,7 +48,7 @@ static VALUE
 {
     int nd;
     size_t pos = 0;
-    VALUE a, idx = Qnil;
+    VALUE a, mask, idx = Qnil, *indices = argv;
 
     argc--;
     if (argc==0) {
@@ -77,9 +77,11 @@ static VALUE
                     }
                 }
             }
-            // Converting the Array again could make something else of it.
+            // Converting the Array again could make something else of it. argv
+            // may be the arguments an Enumerator keeps, so it is not written to.
             if (rb_obj_is_kind_of(idx, cumo_cBit) && CUMO_RNARRAY_NDIM(idx) > 1) {
-                argv[0] = idx;
+                mask = idx;
+                indices = &mask;
             }
             if (!CumoIsNArray(idx) || rb_obj_is_kind_of(idx, cumo_cBit) || CUMO_RNARRAY_NDIM(idx) <= 1) {
                 idx = Qnil;
@@ -112,8 +114,8 @@ static VALUE
             }
             <%=c_func.sub(/_aset/,"_store")%>(a, val);
         } else {
-            nd = cumo_na_get_result_dimension(self, argc, argv, sizeof(dtype), &pos);
-            a = cumo_na_aref_main(argc, argv, self, 0, nd, pos);
+            nd = cumo_na_get_result_dimension(self, argc, indices, sizeof(dtype), &pos);
+            a = cumo_na_aref_main(argc, indices, self, 0, nd, pos);
             <%=c_func.sub(/_aset/,"_store")%>(a, argv[argc]);
         }
     }
