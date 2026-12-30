@@ -81,3 +81,9 @@ static VALUE
 
     return view;
 }
+
+VALUE
+cumo_<%=c_func%>(VALUE mask, VALUE val)
+{
+    return <%=c_func%>(mask, val);
+}

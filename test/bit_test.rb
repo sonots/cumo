@@ -1115,6 +1115,40 @@ class BitTest < Test::Unit::TestCase
     end
   end
 
+  # What an overridden method answered was written to, or read, whatever its type
+  # and size. It raises here, since such a write can stop the GPU for every test.
+  test "[]= and add_at write to the receiver when mask is overridden" do
+    m = Cumo::Bit[0, 1, 1]
+    m.define_singleton_method(:mask) { |_| raise "mask was called" }
+
+    a = Cumo::DFloat.zeros(3)
+    a[m] = 1
+    a.add_at(m, Cumo::DFloat[1, 2])
+    assert_equal([0, 2, 3], a.to_a)
+    assert_equal([2, 3], a[m].to_a)
+    b = Cumo::Bit.zeros(3)
+    b[m] = 1
+    assert_equal([0, 1, 1], b.to_a)
+  end
+
+  test "a bit array is copied as it is when copy is overridden" do
+    overridden = lambda do |x|
+      x.define_singleton_method(:copy) { raise "copy was called" }
+      x
+    end
+
+    a = Cumo::Bit[1, 0, 0]
+    assert_equal([1, 0, 1], (a.inplace | overridden.call(a.reverse)).to_a)
+
+    a = Cumo::Bit[1, 0, 0]
+    a.store(overridden.call(a.reverse))
+    assert_equal([0, 0, 1], a.to_a)
+
+    s = overridden.call(Cumo::Bit[1, 0, 1]).swap_byte
+    assert_instance_of(Cumo::Bit, s)
+    assert_equal([1, 0, 1], s.to_a)
+  end
+
   test "swap_byte on a bit array only moves the endian flag" do
     srand(13)
     a = Cumo::Bit.cast(Array.new(3 * 8) { rand(2) }).reshape(3, 8)

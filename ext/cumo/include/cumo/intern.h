@@ -62,6 +62,11 @@ VALUE cumo_na_flatten(VALUE);
 
 VALUE cumo_na_copy(VALUE);
 
+// Called rather than the Ruby methods of the same names, which can be
+// overridden to answer an array of another type or size.
+VALUE cumo_bit_copy(VALUE self);
+VALUE cumo_bit_mask(VALUE mask, VALUE val);
+
 VALUE cumo_na_store(VALUE self, VALUE src);
 
 VALUE cumo_na_upcast(VALUE type1, VALUE type2);

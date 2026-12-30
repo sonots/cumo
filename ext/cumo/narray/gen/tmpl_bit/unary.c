@@ -48,3 +48,11 @@ static VALUE
 
     return cumo_na_ndloop(&ndf, 1, self);
 }
+<% if name == "copy" %>
+
+VALUE
+cumo_<%=c_func%>(VALUE self)
+{
+    return <%=c_func%>(self);
+}
+<% end %>
