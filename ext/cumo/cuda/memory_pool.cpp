@@ -1,5 +1,6 @@
 #include <ruby.h>
 #include <cuda_runtime.h>
+#include "device_uses.hpp"
 #include "memory_pool_impl.hpp"
 #include "cumo.h"
 #include "cumo/cuda/cufft.h"
@@ -21,6 +22,11 @@ static bool memory_pool_enabled;
 // Whether any stream has been destroyed while the pool held something for it,
 // which is what the wait of a whole device has to answer for.
 static std::atomic<bool> pool_has_retired{false};
+
+// Kept only with more than one device. The count is 0 until the first
+// allocation asks for it.
+static cumo::internal::DeviceUses device_uses{};
+static std::atomic<int> device_count{0};
 
 VALUE cumo_cuda_eOutOfMemoryError;
 
@@ -87,6 +93,103 @@ malloc_without_pool(size_t size, void **ptr)
     return cudaMallocManaged(ptr, size, cudaMemAttachGlobal);
 }
 
+static cudaError_t
+wait_for_devices(const cumo::internal::DeviceSet& devices)
+{
+    int current;
+
+    if (devices.none()) {
+        return cudaSuccess;
+    }
+    cudaError_t failed = cudaGetDevice(&current);
+    if (failed != cudaSuccess) {
+        return failed;
+    }
+    // One that fails does not answer for the others, so they are waited for too.
+    auto check = [&failed](cudaError_t status) {
+        if (failed == cudaSuccess) { failed = status; }
+        return status == cudaSuccess;
+    };
+    for (int id = 0; id < device_count.load(std::memory_order_relaxed); ++id) {
+        if (devices.test(id) && check(cudaSetDevice(id))) {
+            check(cudaDeviceSynchronize());
+        }
+    }
+    check(cudaSetDevice(current));
+    return failed;
+}
+
+static cudaError_t
+note_allocation(const char *ptr)
+{
+    int device, count = device_count.load(std::memory_order_relaxed);
+    cudaError_t status;
+
+    if (count == 0) {
+        status = cudaGetDeviceCount(&count);
+        if (status != cudaSuccess) {
+            return status;
+        }
+        device_count.store(count, std::memory_order_relaxed);
+    }
+    if (count < 2 || ptr == NULL) {
+        return cudaSuccess;
+    }
+    status = cudaGetDevice(&device);
+    if (status != cudaSuccess) {
+        return status;
+    }
+    try {
+        device_uses.Allocated(reinterpret_cast<intptr_t>(ptr), device);
+    } catch (...) {
+        return cudaErrorUnknown;
+    }
+    return cudaSuccess;
+}
+
+static cudaError_t
+before_use(intptr_t ptr, bool write)
+{
+    int device;
+    cudaError_t status = cudaGetDevice(&device);
+
+    if (status != cudaSuccess) {
+        return status;
+    }
+    try {
+        cumo::internal::DeviceSet pending = device_uses.Pending(ptr, device, write);
+        status = wait_for_devices(pending);
+        if (status == cudaSuccess) {
+            device_uses.Used(ptr, device, write, pending);
+        }
+        return status;
+    } catch (...) {
+        return cudaErrorUnknown;
+    }
+}
+
+void
+cumo_cuda_memory_before_use(const void *ptr, bool write)
+{
+    if (device_count.load(std::memory_order_relaxed) > 1 && ptr != NULL) {
+        cumo_cuda_runtime_check_status(before_use(reinterpret_cast<intptr_t>(ptr), write));
+    }
+}
+
+static cudaError_t runtime_free(char *ptr);
+
+static char*
+allocated(char *ptr)
+{
+    cudaError_t status = note_allocation(ptr);
+
+    if (status != cudaSuccess) {
+        runtime_free(ptr);
+        cumo_cuda_runtime_check_status(status);
+    }
+    return ptr;
+}
+
 char*
 cumo_cuda_runtime_malloc(size_t size)
 {
@@ -102,7 +205,7 @@ cumo_cuda_runtime_malloc(size_t size)
             status = malloc_without_pool(size, &raw);
         }
         cumo_cuda_runtime_check_status(status);
-        return reinterpret_cast<char*>(raw);
+        return allocated(reinterpret_cast<char*>(raw));
     }
 
     outcome = pool_malloc(size, false, &ptr, &err);
@@ -115,7 +218,7 @@ cumo_cuda_runtime_malloc(size_t size)
 
     switch (outcome) {
     case POOL_OK:
-        return ptr;
+        return allocated(ptr);
     case POOL_CUDA_ERROR:
         cumo_cuda_runtime_check_status(err.status);
         break;
@@ -128,7 +231,20 @@ cumo_cuda_runtime_malloc(size_t size)
 }
 
 static cudaError_t
-runtime_free(char *ptr)
+wait_for_other_users(char *ptr)
+{
+    if (device_count.load(std::memory_order_relaxed) < 2) {
+        return cudaSuccess;
+    }
+    try {
+        return wait_for_devices(device_uses.Freed(reinterpret_cast<intptr_t>(ptr)));
+    } catch (...) {
+        return cudaErrorUnknown;
+    }
+}
+
+static cudaError_t
+return_to_pool(char *ptr)
 {
     // Always offer the pointer to the pool first, whatever memory_pool_enabled
     // says now: MemoryPool.enable/disable is public, so the state can differ
@@ -148,6 +264,14 @@ runtime_free(char *ptr)
     }
     // No pool owns it, so it came from malloc_without_pool.
     return cudaFree((void*)ptr);
+}
+
+static cudaError_t
+runtime_free(char *ptr)
+{
+    cudaError_t waited = wait_for_other_users(ptr);
+    cudaError_t status = return_to_pool(ptr);
+    return waited == cudaSuccess ? status : waited;
 }
 
 void

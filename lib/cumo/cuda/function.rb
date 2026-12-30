@@ -23,6 +23,10 @@ module Cumo::CUDA
     # [n].pack("l") is an int, [x].pack("f") a float, and a packed struct is
     # a struct passed by value.
     #
+    # Cumo cannot tell which arrays the kernel writes, so it takes all of them as
+    # written. With more than one GPU, the launch waits for another GPU that uses
+    # one of them, even if both only read it.
+    #
     # grid and block take one to three sizes each; shared_mem is the dynamic
     # shared memory in bytes; stream: is a Stream to launch on instead of the
     # current one. It waits for the current one first when an array among the

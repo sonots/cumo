@@ -24,6 +24,13 @@ cumo_cuda_runtime_free(char *ptr);
 void
 cumo_cuda_runtime_free_no_raise(char *ptr);
 
+// Says that the current device is about to read or write the memory, which is
+// the start of what cumo_cuda_runtime_malloc gave. Devices do not wait for each
+// other, so this waits for one that may still be writing it, or reading it when
+// it is to be written. Runs no Ruby, and raises what fails.
+void
+cumo_cuda_memory_before_use(const void *ptr, bool write);
+
 // Runs GC.start and hands back what the pool keeps that no array uses, for a
 // library that could not get memory of its own. Ruby can run in here.
 void

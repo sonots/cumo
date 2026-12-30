@@ -2,6 +2,10 @@
 
 module Cumo::CUDA
   # A CUDA device, by its id.
+  #
+  # An array can be used on another device than the one it was made on. Devices
+  # work at the same time, and one waits for the other only when it reads what
+  # the other writes, or writes what the other uses.
   class Device
     attr_reader :id
 

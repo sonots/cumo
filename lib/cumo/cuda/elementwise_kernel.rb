@@ -14,7 +14,8 @@ module Cumo::CUDA
   # it is used with. Array arguments are broadcast against each other, a
   # Ruby number goes as a scalar, and an argument marked raw is handed over
   # as a pointer for the operation to index itself, with i the element
-  # index and _ind.size() the element count.
+  # index and _ind.size() the element count. With more than one GPU, a raw
+  # argument counts as written, so two GPUs given the same one take turns.
   #
   # float16 and bfloat16 are CUDA's __half and __nv_bfloat16, so a kernel
   # that uses them is compiled with the toolkit's headers, found through
