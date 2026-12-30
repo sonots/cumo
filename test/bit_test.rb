@@ -833,6 +833,28 @@ class BitTest < Test::Unit::TestCase
     assert_equal(turned.map { |i| order[i] }, v.transpose[a.transpose].to_a)
   end
 
+  # There are 1024 blocks at most. Past what they take in one round of chunks
+  # each takes more, and the last ones can be left with none.
+  test "where, where2 and mask over more bits than one round of every block" do
+    full = 4096 * 1024
+    [full, full + 1, 2 * full + 4097].each do |n|
+      seq = Cumo::Int32.new(n + 5).seq
+      every_third = (seq % 3).eq(0)
+      k = Cumo::Int32.new(n).seq
+      [[0, k * 3, k + k / 2 + 1], [5, k * 3 + 1, k + (k + 1) / 2]].each do |off, ones, zeros|
+        a = every_third[off...(off + n)]
+        v = seq[off...(off + n)]
+        got = [a.where, *a.where2, v[a] - off]
+        count = (n + (off.zero? ? 2 : 1)) / 3
+        want = [ones, ones, zeros, ones].zip([count, count, n - count, count])
+        got.zip(want).each_with_index do |(g, (w, size)), i|
+          assert_equal(size, g.size, "#{n} bits from #{off}, #{i}")
+          assert_true(g.eq(w[0...size]).all?, "#{n} bits from #{off}, #{i}")
+        end
+      end
+    end
+  end
+
   test "where, where2 and mask over one bit from the middle of a word" do
     omit "compatible mode answers with an Integer" if Cumo.compatible_mode_enabled?
 
@@ -1270,7 +1292,7 @@ class BitTest < Test::Unit::TestCase
       #{MUTATING_ALLOCATE}
       $a = Cumo::Bit.new(16_384).fill(1)
       #{setup}
-      $x = Cumo::DFloat.new(16_384).seq(5)
+      $x = Cumo::DFloat.new(16_400).seq[16..-1]
       [Cumo::Int32, Cumo::Int64].each { |k| 4.times { k.new(16_384).fill(-1) } }
       GC.start
       $mutate = ->(_) { #{change} }
@@ -1284,14 +1306,26 @@ class BitTest < Test::Unit::TestCase
   test "where, where2 and a masked aref fill their index arrays when an allocate turns the bits off" do
     assert_where_fills([[16_384, [0]]], "$a.fill(0)", "[$a.where]")
     assert_where_fills([[16_384, [0]], [0, []]], "$a.fill(0)", "$a.where2")
-    assert_where_fills([[16_384, [5.0]]], "$a.fill(0)", "[$x[$a]]")
+    assert_where_fills([[16_384, [16.0]]], "$a.fill(0)", "[$x[$a]]")
   end
 
   test "where, where2 and a masked aref fill their index arrays when an allocate turns the bits on" do
     setup = "$a.fill(0); $a[0] = 1"
     assert_where_fills([[1, [0]]], "$a.fill(1)", "[$a.where]", setup: setup)
     assert_where_fills([[1, [0]], [16_383, [0]]], "$a.fill(1)", "$a.where2", setup: setup)
-    assert_where_fills([[1, [5.0]]], "$a.fill(1)", "[$x[$a]]", setup: setup)
+    assert_where_fills([[1, [16.0]]], "$a.fill(1)", "[$x[$a]]", setup: setup)
+  end
+
+  test "where refuses a bit array that a cast emptied" do
+    [1, 2].each do |nth|
+      assert_child_raises("the bit array and its index array no longer agree", <<~RUBY, prelude: "class Mask < Cumo::Bit; end")
+        $calls = 0
+        Cumo::Bit.singleton_class.prepend(Module.new do
+          def cast(bits) = ($calls += 1) == #{nth} ? Cumo::Bit.new(0) : super
+        end)
+        Mask.new(1000).fill(1).where
+      RUBY
+    end
   end
 
   # The two would broadcast against each other. A mask that is not contiguous

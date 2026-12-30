@@ -6,7 +6,7 @@ static void
     where_opt_t *g = (where_opt_t*)(lp->opt_ptr);
     CUMO_BIT_DIGIT *a;
     size_t p;
-    size_t n = bit_where_bits(&lp->args[0], g->size, &a, &p);
+    size_t n = bit_where_bits(&lp->args[0], g, &a, &p);
     // Only positions are taken from it, in bytes unless val is a Bit too.
     cumo_na_bit_iarray_stridx_t val = cumo_na_make_bit_iarray_stridx(&lp->args[1]);
     cumo_na_indexer_t indexer = cumo_na_make_indexer(&lp->args[1]);

@@ -4,7 +4,7 @@ static void
     where_opt_t *g = (where_opt_t*)(lp->opt_ptr);
     CUMO_BIT_DIGIT *a;
     size_t p;
-    size_t n = bit_where_bits(&lp->args[0], g->size, &a, &p);
+    size_t n = bit_where_bits(&lp->args[0], g, &a, &p);
 
     cumo_bit_where_kernel_launch(a,p,n,0,g->idx[0],g->elmsz,g->scratch);
     cumo_bit_where_kernel_launch(a,p,n,1,g->idx[1],g->elmsz,g->scratch);
@@ -26,6 +26,6 @@ static VALUE
     cumo_ndfunc_t ndf = { <%=c_iter%>, CUMO_FULL_LOOP|CUMO_NDF_INDEXER_LOOP, 1, 0, ain, 0 };
 
     bits = bit_where_pack(self);
-    bit_where_compact(&r, &ndf, bits, 0, bit_where_type(bits), 2);
+    bit_where_compact(&r, &ndf, bits, Qnil, bit_where_type(bits), 2);
     return rb_assoc_new(r.out[0],r.out[1]);
 }

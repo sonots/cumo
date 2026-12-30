@@ -26,8 +26,10 @@ __global__ void <%="cumo_bit_mask_scatter_kernel_dim#{idim}"%>(CUMO_BIT_DIGIT *a
         off += total;
         __syncthreads();
     }
+    // Position 0 can lie outside of a view, so this is that of its first element.
+    cumo_na_indexer_set_dim<%=idim%>(&indexer, 0);
     for (off += threadIdx.x; off < s.lim; off += blockDim.x) {
-        out[off] = 0;
+        out[off] = cumo_na_bit_iarray_stridx_at_dim<%=idim%>(&val, &indexer);
     }
 }
 <% end %>

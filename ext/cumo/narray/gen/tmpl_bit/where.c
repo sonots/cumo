@@ -1,5 +1,6 @@
 typedef struct {
     size_t    size;
+    size_t    walked;
     char     *scratch;
     uint64_t *count;
     size_t    elmsz;
@@ -9,6 +10,7 @@ typedef struct {
 typedef struct {
     cumo_ndfunc_t *ndf;
     where_opt_t    g;
+    int            wait;
     int            nargs;
     VALUE          args[2];
     VALUE          type;
@@ -59,7 +61,7 @@ bit_where_check_shape(VALUE mask, VALUE val)
 // there are. Ruby may have run since they were packed, so how they lie is asked
 // again.
 static size_t
-bit_where_bits(cumo_na_loop_args_t *arg, size_t size, CUMO_BIT_DIGIT **a, size_t *p)
+bit_where_bits(cumo_na_loop_args_t *arg, where_opt_t *g, CUMO_BIT_DIGIT **a, size_t *p)
 {
     size_t n = 1;
     int i;
@@ -70,7 +72,8 @@ bit_where_bits(cumo_na_loop_args_t *arg, size_t size, CUMO_BIT_DIGIT **a, size_t
         }
         n *= arg->shape[i];
     }
-    bit_where_check(n, size);
+    bit_where_check(n, g->size);
+    g->walked = n;
     *a = (CUMO_BIT_DIGIT*)(arg->ptr) + arg->iter[0].pos / CUMO_NB;
     *p = arg->iter[0].pos % CUMO_NB;
     return n;
@@ -82,9 +85,19 @@ bit_where_count_iter(cumo_na_loop_t *const lp)
     where_opt_t *g = (where_opt_t*)(lp->opt_ptr);
     CUMO_BIT_DIGIT *a;
     size_t p;
-    size_t n = bit_where_bits(&lp->args[0], g->size, &a, &p);
+    size_t n = bit_where_bits(&lp->args[0], g, &a, &p);
 
     g->count = cumo_bit_where_count_kernel_launch(a,p,n,g->scratch);
+}
+
+// ndloop skips the iterator where Ruby has made an empty array of the bits, and
+// then neither the counts nor the output are filled.
+static void
+bit_where_walk(where_run_t *r, cumo_ndfunc_t *ndf, int nargs)
+{
+    r->g.walked = 0;
+    cumo_na_ndloop3(ndf, &r->g, nargs, r->args[0], r->args[1]);
+    bit_where_check(r->g.walked, r->g.size);
 }
 
 // The counts size the output and then place what goes into it, so the device is
@@ -100,8 +113,8 @@ bit_where_run(VALUE arg)
     size_t n[2];
     int k;
 
-    cumo_na_ndloop3(&count, g, 1, r->args[0]);
-    if (g->count) {
+    bit_where_walk(r, &count, 1);
+    if (g->size > 0) {
         cumo_cuda_runtime_check_status(cumo_cuda_runtime_memcpy_to_host(&ones, g->count, sizeof(ones)));
     }
     n[0] = ones;
@@ -121,34 +134,27 @@ bit_where_run(VALUE arg)
     bit_where_check(CUMO_RNARRAY_SIZE(r->args[0]), g->size);
     if (r->nargs == 2) {
         bit_where_check_shape(r->args[0], r->args[1]);
-        cumo_na_ndloop3(r->ndf, g, 2, r->args[0], r->args[1]);
-    } else {
-        cumo_na_ndloop3(r->ndf, g, 1, r->args[0]);
     }
-    if (g->scratch) {
-        char *scratch = g->scratch;
-        g->scratch = NULL;
-        cumo_cuda_runtime_free(scratch);
-    }
+    bit_where_walk(r, r->ndf, r->nargs);
+    // The scatter reads where to write from the scratch, and what takes it next
+    // may be written on another stream, which would not wait for the scatter.
+    r->wait = cumo_atomic_size_load(&cumo_cuda_streams_made) != 0;
     return Qnil;
 }
 
 // A launch that is rejected leaves whatever was queued before it still running,
-// so the scratch goes back the way an unwinding path has to return one.
+// so an unwinding path waits as well.
 static VALUE
 bit_where_release(VALUE arg)
 {
-    where_opt_t *g = &((where_run_t*)arg)->g;
+    where_run_t *r = (where_run_t*)arg;
 
-    if (g->scratch) {
-        cumo_cuda_runtime_return_scratch(g->scratch, 1, NULL);
-        g->scratch = NULL;
-    }
+    cumo_cuda_runtime_return_scratch(r->g.scratch, r->wait, NULL);
     return Qnil;
 }
 
 // Fills r->out with nout index arrays of type: where the bits are one, then
-// where they are zero. val is what ndf takes besides the bits, or 0. It can
+// where they are zero. val is what ndf takes besides the bits, or nil. It can
 // raise with the scratch held, and rb_raise is a longjmp, so it runs under an
 // ensure that owns the scratch.
 static void
@@ -158,7 +164,8 @@ bit_where_compact(where_run_t *r, cumo_ndfunc_t *ndf, VALUE bits, VALUE val, VAL
     r->g.size = CUMO_RNARRAY_SIZE(bits);
     r->g.count = NULL;
     r->g.elmsz = (type == cumo_cInt64) ? sizeof(int64_t) : sizeof(int32_t);
-    r->nargs = val ? 2 : 1;
+    r->wait = 1;
+    r->nargs = NIL_P(val) ? 1 : 2;
     r->args[0] = bits;
     r->args[1] = val;
     r->type = type;
@@ -174,7 +181,7 @@ static void
     where_opt_t *g = (where_opt_t*)(lp->opt_ptr);
     CUMO_BIT_DIGIT *a;
     size_t p;
-    size_t n = bit_where_bits(&lp->args[0], g->size, &a, &p);
+    size_t n = bit_where_bits(&lp->args[0], g, &a, &p);
 
     cumo_bit_where_kernel_launch(a,p,n,0,g->idx[0],g->elmsz,g->scratch);
 }
@@ -193,6 +200,6 @@ static VALUE
     cumo_ndfunc_t ndf = { <%=c_iter%>, CUMO_FULL_LOOP|CUMO_NDF_INDEXER_LOOP, 1, 0, ain, 0 };
 
     bits = bit_where_pack(self);
-    bit_where_compact(&r, &ndf, bits, 0, bit_where_type(bits), 1);
+    bit_where_compact(&r, &ndf, bits, Qnil, bit_where_type(bits), 1);
     return r.out[0];
 }
