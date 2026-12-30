@@ -4719,7 +4719,7 @@ class NArrayTest < Test::Unit::TestCase
 
     operations.each do |name, operation|
       test "#{name} does not make an NArray of it" do
-        indices = [[3, 1, 1], [-1], [], [0.5, 2], [Cumo::Int32[3].sum, 1]]
+        indices = [[3, 1, 1], [-1], [], [0.5, 2], [Cumo::Int32[3].sum, 1], [true, false] * 2]
         types = name == "add_at" ? [Cumo::DFloat] : [Cumo::DFloat, Cumo::Bit]
         types.product(indices) do |type, index|
           a = type.zeros(4)
@@ -4727,9 +4727,9 @@ class NArrayTest < Test::Unit::TestCase
         end
         next if name == "at"
 
-        types.each do |type|
+        types.product([[[3, 1]], [Cumo::Int32[3, 1]]]) do |type, index|
           a = type.zeros(4)
-          assert_equal(1, conversions.call { operation.call(a, [[3, 1]]) }, type.to_s)
+          assert_equal(1, conversions.call { operation.call(a, index) }, "#{type} #{index.inspect}")
         end
       end
 
@@ -4738,7 +4738,7 @@ class NArrayTest < Test::Unit::TestCase
           assert_raise(TypeError, index.inspect) { operation.call(Cumo::DFloat.new(4).seq, index) }
           assert_raise(TypeError, index.inspect) { Cumo::DFloat.new(1, 4).seq[0, index] }
         end
-        assert_raise(IndexError) { operation.call(Cumo::DFloat.new(4).seq, [0, 4]) }
+        assert_raise(IndexError) { operation.call(Cumo::DFloat.new(4).seq, [4, nil]) }
       end
     end
 
