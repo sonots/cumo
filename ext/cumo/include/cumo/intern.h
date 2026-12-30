@@ -139,6 +139,7 @@ void cumo_na_index_host_free(cumo_narray_view_t *nv);
 size_t cumo_na_index_host_memsize(const cumo_narray_view_t *nv);
 VALUE cumo_na_aref_main(int nidx, VALUE *idx, VALUE self, int keep_dim, int result_nd, size_t pos);
 VALUE cumo_na_at_main(int nidx, VALUE *idx, VALUE self, int keep_dim, int result_nd, size_t pos);
+VALUE cumo_na_index_nested_to_narray(VALUE idx);
 int cumo_na_index_in_place_width(VALUE idx);
 void cumo_na_index_check_range_in_place(const char *p, int width, uint64_t n, ssize_t size);
 

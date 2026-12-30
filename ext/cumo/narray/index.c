@@ -332,6 +332,27 @@ cumo_na_index_host_memsize(const cumo_narray_view_t *nv)
     return size;
 }
 
+// Hands back a nested Array as the NArray it makes, and anything else as it is.
+// Only an element with dimensions of its own gives an Array more than one, and
+// making an NArray of a flat one to find that out would copy it to the device.
+VALUE
+cumo_na_index_nested_to_narray(VALUE idx)
+{
+    long i;
+
+    if (!RB_TYPE_P(idx, T_ARRAY)) {
+        return idx;
+    }
+    for (i = 0; i < RARRAY_LEN(idx); ++i) {
+        VALUE e = RARRAY_AREF(idx, i);
+        if (RB_TYPE_P(e, T_ARRAY) ||
+                (RB_TYPE_P(e, T_DATA) && CumoIsNArray(e) && CUMO_RNARRAY_NDIM(e) > 0)) {
+            return rb_apply(cumo_cNArray, cumo_id_bracket, idx);
+        }
+    }
+    return idx;
+}
+
 // whether a is an Array of true and false alone
 static int
 cumo_na_is_mask_array(VALUE a)
@@ -1403,12 +1424,7 @@ cumo_na_aref_md(int argc, VALUE *argv, VALUE self, int keep_dim, int result_nd, 
     }
 
     if (argc == 1 && result_nd == 1) {
-        idx = argv[0];
-        // A mask array has one dimension, and making a Cumo::Bit of it to find
-        // that out would wait for the device.
-        if (rb_obj_is_kind_of(idx, rb_cArray) && !cumo_na_is_mask_array(idx)) {
-            idx = rb_apply(cumo_cNArray,cumo_id_bracket,idx);
-        }
+        idx = cumo_na_index_nested_to_narray(argv[0]);
         if (rb_obj_is_kind_of(idx, cumo_cNArray)) {
             CumoGetNArray(idx,nidx);
             if (CUMO_NA_NDIM(nidx)>1) {

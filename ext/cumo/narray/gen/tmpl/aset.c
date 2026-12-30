@@ -65,20 +65,7 @@ static VALUE
             rb_raise(rb_eRuntimeError, "cannot write to frozen NArray.");
         }
         if (argc == 1) {
-            idx = argv[0];
-            if (RB_TYPE_P(idx, T_ARRAY)) {
-                long i;
-                // Only an Array or an NArray among the elements can make
-                // NArray[] answer more than one dimension, and building it for
-                // a plain list of indices would be work for nothing.
-                for (i = 0; i < RARRAY_LEN(idx); ++i) {
-                    VALUE e = RARRAY_AREF(idx, i);
-                    if (RB_TYPE_P(e, T_ARRAY) || CumoIsNArray(e)) {
-                        idx = rb_apply(cumo_cNArray, rb_intern("[]"), idx);
-                        break;
-                    }
-                }
-            }
+            idx = cumo_na_index_nested_to_narray(argv[0]);
             if (!CumoIsNArray(idx) || CUMO_RNARRAY_NDIM(idx) <= 1) {
                 idx = Qnil;
             } else if (rb_obj_is_kind_of(idx, cumo_cBit)) {
