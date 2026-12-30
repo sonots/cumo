@@ -826,7 +826,7 @@ Under a stream of the caller's, a host read such as `to_a` or `each` waits for t
 The current stream is per thread, and fibers of one thread share it.
 A `Function#launch` takes `stream:` to launch on a stream other than the current one.
 An array that has no memory yet is given it by the launch, and that memory can be what kernels queued on the current stream still use, so the launch then waits for them.
-An array that already has its memory is not waited for, and the order between the streams is the caller's to give with an `Event`.
+An array that already has its memory is not waited for, also when `allocate` gave it that just before, and the order between the streams is the caller's to give with an `Event`.
 
 ### Pinned Host Memory
 

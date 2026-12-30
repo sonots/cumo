@@ -307,22 +307,26 @@ module Cumo::CUDA
     # The pool hands an array the memory of one that was let go on the current
     # stream, where the kernels queued on it can still be running.
     test "set and launch on another stream wait for the current one when they give an array its memory" do
+      omit_unless_launches_return_early
       n = 4096
       nines = "\x09".b * n
       slow = ElementwiseKernel.new("T x, int32 spins", "T y",
                                    "T acc = x; for (int k = 0; k < spins; k++) { acc = acc * 1.0000001f + 1e-7f; } y = acc", "slow")
       mod = Compiler.new.compile_with_cache(<<~CUDA)
-        extern "C" __global__ void nines(unsigned char *y) { y[blockIdx.x * blockDim.x + threadIdx.x] = 9; }
+        extern "C" __global__ void nines(unsigned char *y, unsigned char *z) {
+          y[blockIdx.x * blockDim.x + threadIdx.x] = z[blockIdx.x * blockDim.x + threadIdx.x] = 9;
+        }
       CUDA
       kernel = mod.get_function("nines")
       x = Cumo::SFloat.new(1000).fill(1)
       src = PinnedMemory.from_binary(nines)
       s = Stream.new(non_blocking: true)
+      made, other = Array.new(2) { Cumo::UInt8.new(n).fill(0) }
       writes = {
         set: ->(a) { a.set(src, stream: s) },
-        launch: ->(a) { kernel.launch([a], grid: n / 256, block: 256, stream: s) }
+        "launch, first": ->(a) { kernel.launch([a, other], grid: n / 256, block: 256, stream: s) },
+        "launch, last": ->(a) { kernel.launch([other, a], grid: n / 256, block: 256, stream: s) }
       }
-      made = Cumo::UInt8.new(n).fill(0)
       slow.call(x, 1)
       writes.each_value { |write| write.call(made) }
 

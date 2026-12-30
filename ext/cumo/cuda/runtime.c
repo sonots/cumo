@@ -702,7 +702,7 @@ cumo_cuda_stream_follow_current(cudaStream_t stream)
 {
     cudaStream_t current = cumo_cuda_stream();
     cudaEvent_t event;
-    cudaError_t status;
+    cudaError_t status, destroyed;
 
     if (stream == current) { return; }
     cumo_cuda_runtime_check_status(cudaEventCreateWithFlags(&event, cudaEventDisableTiming));
@@ -711,8 +711,8 @@ cumo_cuda_stream_follow_current(cudaStream_t stream)
         status = cudaStreamWaitEvent(stream, event, 0);
     }
     // CUDA keeps what a queued wait needs past this.
-    cudaEventDestroy(event);
-    cumo_cuda_runtime_check_status(status);
+    destroyed = cudaEventDestroy(event);
+    cumo_cuda_runtime_check_status(status != cudaSuccess ? status : destroyed);
 }
 
 static cudaEvent_t
