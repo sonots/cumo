@@ -13,6 +13,8 @@ VALUE cumo_cuda_mCusolver;
 
 #ifdef CUSOLVER_FOUND
 
+void cumo_cusolver_find_nan_kernel_launch(const void *a, uint64_t m, uint64_t n, int is_double, int is_complex, char uplo, int mark, int *found);
+
 static const char*
 get_cusolver_error_msg(cusolverStatus_t error)
 {
@@ -96,7 +98,8 @@ typedef struct {
     size_t size;
     char *host_work;
     size_t host_size;
-    int *info;
+    int *info; // the info of cuSOLVER, and then the mark of the last find_nan that found one
+    int nan_mark;
     cudaEvent_t done;
 } cusolver_scratch_t;
 
@@ -119,7 +122,8 @@ cusolver_scratch(void)
         cumo_cuda_runtime_check_status(cudaEventCreateWithFlags(&s->done, cudaEventDisableTiming));
     }
     if (s->info == NULL) {
-        s->info = (int*)cumo_cuda_runtime_malloc(sizeof(int));
+        s->info = (int*)cumo_cuda_runtime_malloc(sizeof(int) * 2);
+        cumo_cuda_runtime_check_status(cudaMemsetAsync(s->info, 0, sizeof(int) * 2, cumo_cuda_stream()));
     } else {
         cumo_cuda_runtime_check_status(cudaStreamWaitEvent(cumo_cuda_stream(), s->done, 0));
     }
@@ -236,6 +240,9 @@ typedef struct {
     gesvdjInfo_t gesvdj;
     int *d_info;
     int info;
+    int allows_nan;
+    int nan_mark;
+    int has_nan;
     int skip_info;
 } cusolver_call_t;
 
@@ -284,12 +291,42 @@ cusolver_work(cusolver_call_t *c, size_t size)
     return s->work;
 }
 
-static int
-read_info(int *d_info)
+// Looks for a NaN in the m by n matrix a before cuSOLVER overwrites it, for
+// read_info to read back with the info. The getrf of CUDA 12.9 takes a NaN for
+// zero, and the info says nothing of it.
+static void
+find_nan(cusolver_call_t *c, int64_t m, int64_t n, char uplo)
 {
-    int info;
-    cumo_cuda_runtime_check_status(cumo_cuda_runtime_memcpy_to_host(&info, d_info, sizeof(int)));
-    return info;
+    int *found = c->ctx.scratch->info + 1;
+
+    c->nan_mark = c->ctx.scratch->nan_mark % INT_MAX + 1;
+    c->ctx.scratch->nan_mark = c->nan_mark;
+    cumo_cusolver_find_nan_kernel_launch(
+            c->a, (uint64_t)m, (uint64_t)n, c->dtype == CUDA_R_64F || c->dtype == CUDA_C_64F,
+            c->dtype == CUDA_C_32F || c->dtype == CUDA_C_64F, uplo, c->nan_mark, found);
+}
+
+static void
+read_info(cusolver_call_t *c)
+{
+    int info[2] = {0, 0};
+    size_t size = sizeof(int) * (c->nan_mark ? 2 : 1);
+
+    cumo_cuda_runtime_check_status(cumo_cuda_runtime_memcpy_to_host(info, c->ctx.scratch->info, size));
+    c->info = info[0];
+    c->has_nan = c->nan_mark && info[1] == c->nan_mark;
+}
+
+static VALUE
+info_value(const cusolver_call_t *c)
+{
+    return c->has_nan ? ID2SYM(rb_intern("nan")) : INT2NUM(c->info);
+}
+
+static char
+uplo_letter(cublasFillMode_t uplo)
+{
+    return uplo == CUBLAS_FILL_MODE_UPPER ? 'U' : 'L';
 }
 
 static VALUE
@@ -299,6 +336,7 @@ getrf_body(VALUE arg)
     size_t d_size = 0;
     size_t h_size = 0;
 
+    if (!c->allows_nan) find_nan(c, c->m, c->n, 0);
     check_call(cusolverDnXgetrf_bufferSize(
             c->ctx.handle, c->ctx.params, c->m, c->n, c->dtype, c->a, c->m, c->dtype, &d_size, &h_size));
     c->d_info = c->ctx.scratch->info;
@@ -307,7 +345,7 @@ getrf_body(VALUE arg)
     cumo_cuda_cusolver_check_status(cusolverDnXgetrf(
             c->ctx.handle, c->ctx.params, c->m, c->n, c->dtype, c->a, c->m, c->ipiv,
             c->dtype, c->d_work, d_size, c->h_work, h_size, c->d_info));
-    c->info = read_info(c->d_info);
+    read_info(c);
     return Qnil;
 }
 
@@ -330,6 +368,7 @@ potrf_body(VALUE arg)
     size_t d_size = 0;
     size_t h_size = 0;
 
+    if (!c->skip_info) find_nan(c, c->n, c->n, uplo_letter(c->uplo));
     check_call(cusolverDnXpotrf_bufferSize(
             c->ctx.handle, c->ctx.params, c->uplo, c->n, c->dtype, c->a, c->n, c->dtype, &d_size, &h_size));
     c->d_info = c->ctx.scratch->info;
@@ -339,7 +378,7 @@ potrf_body(VALUE arg)
             c->ctx.handle, c->ctx.params, c->uplo, c->n, c->dtype, c->a, c->n,
             c->dtype, c->d_work, d_size, c->h_work, h_size, c->d_info));
     if (!c->skip_info) {
-        c->info = read_info(c->d_info);
+        read_info(c);
     } else if (h_size > 0) {
         cumo_cuda_runtime_check_status(cudaStreamSynchronize(cumo_cuda_stream()));
     }
@@ -380,7 +419,7 @@ potri_body(VALUE arg)
     default: POTRI(Z, cuDoubleComplex);
 #undef POTRI
     }
-    c->info = read_info(c->d_info);
+    read_info(c);
     return Qnil;
 }
 
@@ -419,7 +458,7 @@ syevd_body(VALUE arg)
                 c->dtype, c->a, c->n, wtype, c->w, c->dtype, c->d_work, d_size, c->h_work, h_size, c->d_info));
         c->meig = c->n;
     }
-    c->info = read_info(c->d_info);
+    read_info(c);
     return Qnil;
 }
 
@@ -463,7 +502,7 @@ sygvd_body(VALUE arg)
 #undef SYGVD
     }
     c->meig = meig;
-    c->info = read_info(c->d_info);
+    read_info(c);
     return Qnil;
 }
 
@@ -476,6 +515,7 @@ gesvd_body(VALUE arg)
     size_t d_size = 0;
     size_t h_size = 0;
 
+    find_nan(c, c->m, c->n, 0);
     check_call(cusolverDnXgesvd_bufferSize(
             c->ctx.handle, c->ctx.params, c->job, c->job, c->m, c->n, c->dtype, c->a, c->m,
             stype, c->w, c->dtype, c->u, c->m, c->dtype, c->vt, ldvt, c->dtype, &d_size, &h_size));
@@ -486,7 +526,7 @@ gesvd_body(VALUE arg)
             c->ctx.handle, c->ctx.params, c->job, c->job, c->m, c->n, c->dtype, c->a, c->m,
             stype, c->w, c->dtype, c->u, c->m, c->dtype, c->vt, ldvt, c->dtype,
             c->d_work, d_size, c->h_work, h_size, c->d_info));
-    c->info = read_info(c->d_info);
+    read_info(c);
     return Qnil;
 }
 
@@ -662,21 +702,28 @@ check_pivots(const int64_t *d_ipiv, int64_t n)
 /*
   Factorizes a matrix in place as P A = L U with cusolverDnXgetrf.
 
-  @param a [Cumo::SFloat, Cumo::DFloat, Cumo::SComplex, Cumo::DComplex]
-    contiguous, of shape [n, m]: the column-major m by n matrix A, overwritten
-    with L and U
-  @return [Array] the pivot indices, 1-based, as a Cumo::Int64 of length
-    min(m, n), and the info cuSOLVER reports
+  @overload getrf(a, look_for_nan = true)
+    @param a [Cumo::SFloat, Cumo::DFloat, Cumo::SComplex, Cumo::DComplex]
+      contiguous, of shape [n, m]: the column-major m by n matrix A,
+      overwritten with L and U
+    @param look_for_nan [Boolean] whether to answer :nan for an a with a NaN,
+      true by default
+    @return [Array] the pivot indices, 1-based, as a Cumo::Int64 of length
+      min(m, n), and the info cuSOLVER reports, or :nan if a has a NaN
   @private
  */
 static VALUE
-rb_cusolver_getrf(VALUE self, VALUE a)
+rb_cusolver_getrf(int argc, VALUE *argv, VALUE self)
 {
     cusolver_call_t c = {0};
-    cumo_narray_t *na = check_contiguous_array(a, Qnil, 2, "a");
+    VALUE a, look_for_nan;
+    cumo_narray_t *na;
     size_t k;
     VALUE ipiv;
 
+    rb_scan_args(argc, argv, "11", &a, &look_for_nan);
+    c.allows_nan = !NIL_P(look_for_nan) && !RTEST(look_for_nan);
+    na = check_contiguous_array(a, Qnil, 2, "a");
     c.dtype = cusolver_dtype(a);
     c.m = (int64_t)CUMO_NA_SHAPE(na)[1];
     c.n = (int64_t)CUMO_NA_SHAPE(na)[0];
@@ -691,7 +738,7 @@ rb_cusolver_getrf(VALUE self, VALUE a)
     c.a = cumo_na_arg_pointer(a, CUMO_NA_ARG_READ_WRITE, "a", (size_t)(c.m * c.n));
     c.ipiv = (int64_t*)cumo_na_arg_pointer(ipiv, CUMO_NA_ARG_WRITE, "ipiv", k);
     rb_ensure(getrf_body, (VALUE)&c, call_ensure, (VALUE)&c);
-    return rb_assoc_new(ipiv, INT2NUM(c.info));
+    return rb_assoc_new(ipiv, info_value(&c));
 }
 
 static int64_t check_square_matrix(VALUE a, const char *name);
@@ -819,7 +866,8 @@ check_square_matrix(VALUE a, const char *name)
     @param uplo [String] "U" or "L"
     @param want_info [Boolean] whether to wait for the info cuSOLVER reports,
       true by default
-    @return [Integer, nil] the info cuSOLVER reports, or nil if it is not read
+    @return [Integer, Symbol, nil] the info cuSOLVER reports, :nan if the
+      uplo triangle of a has a NaN, or nil if the info is not read
   @private
  */
 static VALUE
@@ -840,7 +888,7 @@ rb_cusolver_potrf(int argc, VALUE *argv, VALUE self)
     c.ctx = cusolver_context();
     c.a = cumo_na_arg_pointer(a, CUMO_NA_ARG_READ_WRITE, "a", (size_t)(c.n * c.n));
     rb_ensure(potrf_body, (VALUE)&c, call_ensure, (VALUE)&c);
-    return c.skip_info ? Qnil : INT2NUM(c.info);
+    return c.skip_info ? Qnil : info_value(&c);
 }
 
 /*
@@ -1047,7 +1095,7 @@ check_shape(VALUE x, VALUE klass, int64_t rows, int64_t cols, const char *name)
   @param vt [Cumo::NArray, nil] of the class of a and of shape [n, n]: the
     column-major V^H, or nil for "N"
   @param job [String] "A", "S" or "N", for U and V^H alike
-  @return [Integer] the info cuSOLVER reports
+  @return [Integer, Symbol] the info cuSOLVER reports, or :nan if a has a NaN
   @private
  */
 static VALUE
@@ -1098,7 +1146,7 @@ rb_cusolver_gesvd(VALUE self, VALUE a, VALUE s, VALUE u, VALUE vt, VALUE job)
         c.vt = cumo_na_arg_pointer(vt, CUMO_NA_ARG_WRITE, "vt", (size_t)(c.n * c.n));
     }
     rb_ensure(gesvd_body, (VALUE)&c, call_ensure, (VALUE)&c);
-    return INT2NUM(c.info);
+    return info_value(&c);
 }
 
 /*
@@ -1226,6 +1274,10 @@ geev_body(VALUE arg)
     size_t d_size = 0;
     size_t h_size = 0;
 
+    // geev fails with CUSOLVER_STATUS_INTERNAL_ERROR on a NaN.
+    find_nan(c, c->n, c->n, 0);
+    read_info(c);
+    if (c->has_nan) return Qnil;
     check_call(cusolverDnXgeev_bufferSize(
             c->ctx.handle, c->ctx.params, CUSOLVER_EIG_MODE_NOVECTOR, c->jobz, c->n, c->dtype, c->a, c->n,
             wtype, c->w, c->dtype, NULL, c->n, c->dtype, c->u, c->n, c->dtype, &d_size, &h_size));
@@ -1236,7 +1288,7 @@ geev_body(VALUE arg)
             c->ctx.handle, c->ctx.params, CUSOLVER_EIG_MODE_NOVECTOR, c->jobz, c->n, c->dtype, c->a, c->n,
             wtype, c->w, c->dtype, NULL, c->n, c->dtype, c->u, c->n, c->dtype,
             c->d_work, d_size, c->h_work, h_size, c->d_info));
-    c->info = read_info(c->d_info);
+    read_info(c);
     return Qnil;
 }
 
@@ -1251,7 +1303,8 @@ geev_body(VALUE arg)
   @param vr [Cumo::NArray, nil] of the class of a, contiguous, of shape
     [n, n]: the column-major right eigenvectors, packed as LAPACK packs
     them for a real a, or nil for none
-  @return [Integer] the info cuSOLVER reports
+  @return [Integer, Symbol] the info cuSOLVER reports, or :nan if a has a
+    NaN, for which cuSOLVER is not called
   @private
  */
 static VALUE
@@ -1285,7 +1338,7 @@ rb_cusolver_geev(VALUE self, VALUE a, VALUE w, VALUE vr)
         c.u = cumo_na_arg_pointer(vr, CUMO_NA_ARG_WRITE, "vr", (size_t)(c.n * c.n));
     }
     rb_ensure(geev_body, (VALUE)&c, call_ensure, (VALUE)&c);
-    return INT2NUM(c.info);
+    return info_value(&c);
 }
 #endif // HAVE_CUSOLVERDNXGEEV
 
@@ -1302,6 +1355,7 @@ sytrf_body(VALUE arg)
     size_t h_size = 0;
 #endif
 
+    find_nan(c, c->n, c->n, uplo_letter(c->uplo));
     c->d_info = c->ctx.scratch->info;
 #ifdef CUMO_CUSOLVER_HETRF
     if (c->job == 'H') {
@@ -1317,7 +1371,7 @@ sytrf_body(VALUE arg)
         cumo_cuda_cusolver_check_status(cusolverDnXhetrf(
                 c->ctx.handle, c->ctx.params, c->uplo, c->n, c->dtype, c->a, c->n, c->ipiv, c->dtype,
                 c->d_work, d_size, c->h_work, h_size, c->d_info));
-        c->info = read_info(c->d_info);
+        read_info(c);
         return Qnil;
     }
 #endif
@@ -1350,7 +1404,7 @@ sytrf_body(VALUE arg)
         }
     }
 #endif
-    c->info = read_info(c->d_info);
+    read_info(c);
     return Qnil;
 }
 
@@ -1368,7 +1422,8 @@ sytrf_body(VALUE arg)
     symmetric. The imaginary part of its diagonal, which LAPACK ignores and
     Xhetrf reads, is zeroed first.
   @return [Array] the pivots as LAPACK answers them, a Cumo::Int64, or a
-    Cumo::Int32 from the legacy sytrf, and the info cuSOLVER reports
+    Cumo::Int32 from the legacy sytrf, and the info cuSOLVER reports, or
+    :nan if the uplo triangle of a has a NaN
   @raise [NotImplementedError] for a Hermitian a where cuSOLVER has no
     Xhetrf
   @private
@@ -1411,7 +1466,7 @@ rb_cusolver_sytrf(VALUE self, VALUE a, VALUE uplo, VALUE hermitian)
     c.ipiv32 = (int*)cumo_na_arg_pointer(ipiv, CUMO_NA_ARG_WRITE, "ipiv", n);
 #endif
     rb_ensure(sytrf_body, (VALUE)&c, call_ensure, (VALUE)&c);
-    return rb_assoc_new(ipiv, INT2NUM(c.info));
+    return rb_assoc_new(ipiv, info_value(&c));
 }
 
 #endif // CUSOLVER_FOUND
@@ -1456,7 +1511,7 @@ Init_cumo_cuda_cusolver(void)
     cumo_cuda_thread_local_init(&scratches, sizeof(cusolver_scratch_t));
     cumo_cuda_thread_local_on_exit(&scratches, cusolver_scratch_release);
     rb_define_singleton_method(mCusolver, "version", rb_cusolver_version, 0);
-    rb_define_singleton_method(mCusolver, "getrf", rb_cusolver_getrf, 1);
+    rb_define_singleton_method(mCusolver, "getrf", rb_cusolver_getrf, -1);
     rb_define_singleton_method(mCusolver, "getrs", rb_cusolver_getrs, -1);
     rb_define_singleton_method(mCusolver, "potrf", rb_cusolver_potrf, -1);
     rb_define_singleton_method(mCusolver, "potrs", rb_cusolver_potrs, 3);
