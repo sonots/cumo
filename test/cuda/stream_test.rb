@@ -967,7 +967,7 @@ module Cumo::CUDA
     end
 
     test "a stream whose handle is another's by now is refused" do
-      [->(s) { Runtime.cudaStreamDestroy(s.ptr) }, ->(s) { s.dup.destroy }].each do |let_go|
+      [->(s) { Runtime.cudaStreamDestroy(s.ptr) }, ->(s) { Stream.of(s.ptr, s.serial).destroy }].each do |let_go|
         old = nil
         taken = another_with_the_handle(Stream) { (old = Stream.new).ptr.tap { let_go.call(old) } }
         assert_equal(taken.ptr, old.ptr)
@@ -990,7 +990,7 @@ module Cumo::CUDA
     end
 
     test "an event whose handle is another's by now is refused" do
-      [->(e) { Runtime.cudaEventDestroy(e.ptr) }, ->(e) { e.dup.destroy }].each do |let_go|
+      [->(e) { Runtime.cudaEventDestroy(e.ptr) }, ->(e) { Runtime.destroy_event(e.ptr, Runtime.event_serial(e.ptr)) }].each do |let_go|
         old = nil
         taken = another_with_the_handle(Event) { (old = Event.new).ptr.tap { let_go.call(old) } }
         assert_equal(taken.ptr, old.ptr)

@@ -7,8 +7,11 @@ module Cumo::CUDA
   #   s = Cumo::CUDA::Stream.new
   #   s.with { c = a.gemm(b) }   # queued on s, and waited for on the way out
   #
-  # Fibers share a thread's current stream.
+  # Fibers share a thread's current stream. A stream cannot be copied: dup and
+  # clone raise TypeError.
   class Stream
+    include Uncopyable
+
     LIVE = LiveHandles.new
     private_constant :LIVE
 
@@ -71,7 +74,7 @@ module Cumo::CUDA
     end
 
     # Whether the stream is still there. It may have been destroyed through its
-    # handle or through a dup.
+    # handle or through another object for the same stream.
     # @private
     def live?
       null? || (!@ptr.nil? && @serial.positive? && Runtime.stream_serial(@ptr) == @serial)

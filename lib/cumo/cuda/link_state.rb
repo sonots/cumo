@@ -3,8 +3,11 @@
 module Cumo::CUDA
   # Links PTX into a cubin with the CUDA driver, as Compiler does. With a
   # block, new yields the link and destroys it after. Without one, call
-  # destroy when it is no longer needed.
+  # destroy when it is no longer needed. A link cannot be copied: dup and clone
+  # raise TypeError.
   class LinkState
+    include Uncopyable
+
     # Creates a link with the CUDA driver. With a block, yields it and
     # destroys it when the block ends.
     # @yieldparam link [Cumo::CUDA::LinkState]

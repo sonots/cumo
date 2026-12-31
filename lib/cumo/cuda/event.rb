@@ -8,7 +8,11 @@ module Cumo::CUDA
   #   stop = Cumo::CUDA::Event.new.record
   #   stop.synchronize
   #   Cumo::CUDA.get_elapsed_time(start, stop)   # => milliseconds
+  #
+  # An event cannot be copied: dup and clone raise TypeError.
   class Event
+    include Uncopyable
+
     LIVE = LiveHandles.new
     private_constant :LIVE
 
@@ -71,7 +75,7 @@ module Cumo::CUDA
     private
 
     # Whether the event is still there. It may have been destroyed through its
-    # handle or through a dup, and the driver gives the same handle again.
+    # handle, and the driver gives the same handle again.
     def live?
       !@ptr.nil? && @serial.positive? && Runtime.event_serial(@ptr) == @serial
     end

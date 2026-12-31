@@ -1,8 +1,10 @@
 # frozen_string_literal: true
 
 module Cumo::CUDA
-  # CUDA kernel module.
+  # CUDA kernel module. It cannot be copied: dup and clone raise TypeError.
   class Module
+    include Uncopyable
+
     # Creates a module with nothing loaded yet. With a block, yields it and
     # unloads it when the block ends.
     # @yieldparam mod [Cumo::CUDA::Module]
