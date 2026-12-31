@@ -3,6 +3,7 @@
 require "English"
 require "open3"
 require "rbconfig"
+require "rubygems" # for ruby --disable-gems
 require_relative "cl"
 require_relative "nvcc"
 

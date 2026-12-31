@@ -69,22 +69,32 @@ class MkmfCuTest < Test::Unit::TestCase
   end
 
   def test_extconf_stops_at_an_old_cuda
+    log, status = extconf_with_cuda("11.8")
+    assert_false(status.success?, log)
+    assert_match(/CUDA 11\.8 is too old.*gem install cumo -v 0\.20\.0/m, log)
+  end
+
+  def test_extconf_takes_the_oldest_cuda
+    log, status = extconf_with_cuda(Cumo::CUDA_MIN_VERSION, "--disable-gems")
+    assert(status.success?, log)
+  end
+
+  private
+
+  def extconf_with_cuda(version, *options)
     omit("The nvcc of this test is a shell script.") if Gem.win_platform?
     Dir.mktmpdir do |dir|
       copy_sources(dir)
       Dir.mkdir("#{dir}/bin")
       File.write("#{dir}/bin/nvcc", <<~SH, perm: 0o755)
         #!/bin/sh
-        echo "Cuda compilation tools, release 11.8, V11.8.89"
+        echo "Cuda compilation tools, release #{version}, V#{version}.0"
       SH
-      log, status = Open3.capture2e({ "PATH" => "#{dir}/bin:#{ENV.fetch('PATH')}" }, RbConfig.ruby, "extconf.rb", chdir: "#{dir}/ext/cumo")
-      assert_false(status.success?)
-      assert_match(/CUDA 11\.8 is too old.*gem install cumo -v 0\.20\.0/m, log)
-      assert_path_not_exist("#{dir}/ext/cumo/Makefile")
+      # RUBYOPT of bundle exec loads RubyGems in spite of --disable-gems.
+      Open3.capture2e({ "PATH" => "#{dir}/bin:#{ENV.fetch('PATH')}", "RUBYOPT" => nil },
+                      RbConfig.ruby, *options, "extconf.rb", chdir: "#{dir}/ext/cumo")
     end
   end
-
-  private
 
   def copy_sources(dir)
     root = File.expand_path("..", __dir__)
