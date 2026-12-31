@@ -1882,7 +1882,6 @@ class CUDNNTest < Test::Unit::TestCase
 
   sub_test_case "Ractor" do
     test "two Ractors searching algorithms for new shapes at once share the cache" do
-      omit("no Ractor") unless defined?(Ractor)
       assert_equal("true", run_child(CONCURRENT_CONV_SCRIPT, timeout: 120).lines.last)
     end
   end

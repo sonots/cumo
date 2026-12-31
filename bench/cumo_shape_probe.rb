@@ -90,7 +90,7 @@ def time_one
   best
 end
 
-Row = Struct.new(:group, :name, :shape, :us, :gbs, :ref, keyword_init: true) do
+Row = Struct.new(:group, :name, :shape, :us, :gbs, :ref) do
   def key
     "#{group}/#{name}"
   end
@@ -100,10 +100,10 @@ ROWS = []
 
 # bytes is what the case moves, and the reference row is the one this case is
 # read against.
-def probe(group, name, shape, bytes, ref: nil, &blk)
+def probe(group, name, shape, bytes, ref: nil, &)
   return if GROUP && !group.start_with?(GROUP)
 
-  s = time_one(&blk)
+  s = time_one(&)
   ROWS << Row.new(group: group, name: name, shape: shape.inspect, us: s * 1e6, gbs: bytes / s / 1e9, ref: ref || name)
 end
 

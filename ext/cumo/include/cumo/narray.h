@@ -50,11 +50,7 @@ extern "C" {
 #endif
 
 #ifndef IS_INTEGER_CLASS
-#ifdef RUBY_INTEGER_UNIFICATION
 #define IS_INTEGER_CLASS(c) ((c)==rb_cInteger)
-#else
-#define IS_INTEGER_CLASS(c) ((c)==rb_cFixnum||(c)==rb_cBignum)
-#endif
 #endif
 
 #ifndef SZF
@@ -202,9 +198,6 @@ extern VALUE cumo_cUInt32;
 extern VALUE cumo_cUInt16;
 extern VALUE cumo_cUInt8;
 extern VALUE cumo_cRObject;
-#ifndef HAVE_RB_CCOMPLEX
-extern VALUE rb_cComplex;
-#endif
 extern VALUE rb_cArithSeq;
 
 extern VALUE cumo_sym_reduce;
@@ -313,10 +306,7 @@ typedef struct {
     VALUE feedvalue;
     VALUE stop_exc;
     VALUE size;
-    // incompatible below depending on ruby version
-    //VALUE procs;                      // ruby 2.4
-    //rb_enumerator_size_func *size_fn; // ruby 2.1-2.4
-    //VALUE (*size_fn)(ANYARGS);        // ruby 2.0
+    // The members after these depend on the version of Ruby.
 } cumo_enumerator_t;
 
 static inline cumo_narray_t *
@@ -587,12 +577,6 @@ cumo_na_index_borrow(cumo_narray_view_t *nv, VALUE from)
     nv->index_owner = (nv1->index_owned == 0 && RTEST(nv1->index_owner))
         ? nv1->index_owner : from;
 }
-
-// for Ractor support code
-#ifndef HAVE_RB_EXT_RACTOR_SAFE
-#   undef RUBY_TYPED_FROZEN_SHAREABLE
-#   define RUBY_TYPED_FROZEN_SHAREABLE 0
-#endif
 
 #if defined(__cplusplus)
 #if 0

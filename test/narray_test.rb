@@ -158,25 +158,23 @@ class NArrayTest < Test::Unit::TestCase
         assert { a[(0..-1).each] == [1, 2, 3, 5, 7, 11] }
         assert { a[(0...-1).each] == [1, 2, 3, 5, 7] }
 
-        if Enumerator.const_defined?(:ArithmeticSequence)
-          assert { a[0.step(-1)] == [1, 2, 3, 5, 7, 11] }
-          assert { a[0.step(4)] == [1, 2, 3, 5, 7] }
-          assert { a[-5.step(-1)] == [2, 3, 5, 7, 11] }
-          assert { a[0.step(-1, 2)] == [1, 3, 7] }
-          assert { a[0.step(4, 2)] == [1, 3, 7] }
-          assert { a[-5.step(-1, 2)] == [2, 5, 11] }
+        assert { a[0.step(-1)] == [1, 2, 3, 5, 7, 11] }
+        assert { a[0.step(4)] == [1, 2, 3, 5, 7] }
+        assert { a[-5.step(-1)] == [2, 3, 5, 7, 11] }
+        assert { a[0.step(-1, 2)] == [1, 3, 7] }
+        assert { a[0.step(4, 2)] == [1, 3, 7] }
+        assert { a[-5.step(-1, 2)] == [2, 5, 11] }
 
-          assert { a[0.step] == [1, 2, 3, 5, 7, 11] }
-          assert { a[-5.step] == [2, 3, 5, 7, 11] }
-          assert { eval('a[(0..).step(2)]') == [1, 3, 7] }
-          assert { eval('a[(0...).step(2)]') == [1, 3, 7] }
-          assert { eval('a[(-5..).step(2)]') == [2, 5, 11] }
-          assert { eval('a[(-5...).step(2)]') == [2, 5, 11] }
-          assert { eval('a[(0..) % 2]') == [1, 3, 7] }
-          assert { eval('a[(0...) % 2]') == [1, 3, 7] }
-          assert { eval('a[(-5..) % 2]') == [2, 5, 11] }
-          assert { eval('a[(-5...) % 2]') == [2, 5, 11] }
-        end
+        assert { a[0.step] == [1, 2, 3, 5, 7, 11] }
+        assert { a[-5.step] == [2, 3, 5, 7, 11] }
+        assert { a[(0..).step(2)] == [1, 3, 7] }
+        assert { a[(0...).step(2)] == [1, 3, 7] }
+        assert { a[(-5..).step(2)] == [2, 5, 11] }
+        assert { a[(-5...).step(2)] == [2, 5, 11] }
+        assert { a[(0..) % 2] == [1, 3, 7] }
+        assert { a[(0...) % 2] == [1, 3, 7] }
+        assert { a[(-5..) % 2] == [2, 5, 11] }
+        assert { a[(-5...) % 2] == [2, 5, 11] }
 
         assert { a[(0..-1).step(2)] == [1, 3, 7] }
         assert { a[(0...-1).step(2)] == [1, 3, 7] }
@@ -254,26 +252,24 @@ class NArrayTest < Test::Unit::TestCase
       assert { dtype[-4..-1] == [-4, -3, -2, -1] }
     end
 
-    if Enumerator.const_defined?(:ArithmeticSequence)
-      test "#{dtype},[1.step(4)]" do
-        assert { dtype[1.step(4)] == [1, 2, 3, 4] }
-      end
+    test "#{dtype},[1.step(4)]" do
+      assert { dtype[1.step(4)] == [1, 2, 3, 4] }
+    end
 
-      test "#{dtype},[-4.step(-1)]" do
-        assert { dtype[-4.step(-1)] == [-4, -3, -2, -1] }
-      end
+    test "#{dtype},[-4.step(-1)]" do
+      assert { dtype[-4.step(-1)] == [-4, -3, -2, -1] }
+    end
 
-      test "#{dtype},[1.step(4, 2)]" do
-        assert { dtype[1.step(4, 2)] == [1, 3] }
-      end
+    test "#{dtype},[1.step(4, 2)]" do
+      assert { dtype[1.step(4, 2)] == [1, 3] }
+    end
 
-      test "#{dtype},[-4.step(-1, 2)]" do
-        assert { dtype[-4.step(-1, 2)] == [-4, -2] }
-      end
+    test "#{dtype},[-4.step(-1, 2)]" do
+      assert { dtype[-4.step(-1, 2)] == [-4, -2] }
+    end
 
-      test "#{dtype},[(-4..-1).step(2)]" do
-        assert { dtype[(-4..-1).step(2)] == [-4, -2] }
-      end
+    test "#{dtype},[(-4..-1).step(2)]" do
+      assert { dtype[(-4..-1).step(2)] == [-4, -2] }
     end
 
     test "#{dtype},[(1..4) % 2]" do
@@ -6449,8 +6445,8 @@ class NArrayTest < Test::Unit::TestCase
   end
 
   # nan: true takes a nan as the number that changes nothing, as sum and prod do
-  def running_skip_nan(values, identity, &blk)
-    running(values.map { |x| x.nan? ? identity : x }, &blk)
+  def running_skip_nan(values, identity, &)
+    running(values.map { |x| x.nan? ? identity : x }, &)
   end
 
   def nan_eq(got, want)

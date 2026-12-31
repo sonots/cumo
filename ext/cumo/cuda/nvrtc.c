@@ -34,21 +34,15 @@ static char nvrtc_error[256];
 static void
 load_nvrtc(void)
 {
-    // The name stays the same from 11.2 to the last 11.x, and from 12 on
-    // within a major version.
+    // The name stays the same within a major version.
     int major = CUDA_VERSION / 1000;
-    int minor = major >= 12 ? 0 : CUDA_VERSION >= 11020 ? 2 : CUDA_VERSION % 1000 / 10;
     char soname[32];
     void *lib;
 
 #ifdef _WIN32
-    snprintf(soname, sizeof(soname), "nvrtc64_%d%d_0.dll", major, minor);
+    snprintf(soname, sizeof(soname), "nvrtc64_%d0_0.dll", major);
 #else
-    if (major >= 12) {
-        snprintf(soname, sizeof(soname), "libnvrtc.so.%d", major);
-    } else {
-        snprintf(soname, sizeof(soname), "libnvrtc.so.%d.%d", major, minor);
-    }
+    snprintf(soname, sizeof(soname), "libnvrtc.so.%d", major);
 #endif
     lib = cumo_dl_open(soname);
     if (lib == NULL) {

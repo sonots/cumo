@@ -10,8 +10,8 @@ class Cumo::CUDA::MultipleDevicesTest < Test::Unit::TestCase
     omit("needs a second device") if Cumo::CUDA::Runtime.cudaGetDeviceCount < 2
   end
 
-  def on(id, &block)
-    Device.new(id).with(&block)
+  def on(id, &)
+    Device.new(id).with(&)
   end
 
   def busy_on(id)
@@ -261,7 +261,7 @@ class Cumo::CUDA::MultipleDevicesTest < Test::Unit::TestCase
   test "synchronize of a subclass whose with calls it" do
     Cumo::CUDA::Runtime.cudaSetDevice(0)
     waiting = Class.new(Device) do
-      def with(&block)
+      def with(&)
         synchronize
         super
       end

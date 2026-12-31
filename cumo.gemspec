@@ -4,7 +4,7 @@ lib = File.expand_path("../lib", __FILE__)
 $LOAD_PATH.unshift(lib) unless $LOAD_PATH.include?(lib)
 
 # Requiring version.rb here would fix Cumo::REVISION to nil under bundle exec.
-cumo_version = File.read(File.join(__dir__, "lib/cumo/version.rb"))[/VERSION = "([^"]+)"/, 1]
+cumo_version = File.read(File.join(__dir__, "lib/cumo/version.rb"))[/\bVERSION = "([^"]+)"/, 1]
 
 Gem::Specification.new do |spec|
   spec.name          = "cumo"
@@ -24,7 +24,7 @@ Gem::Specification.new do |spec|
   spec.metadata["bug_tracker_uri"] = "https://github.com/sonots/cumo/issues"
   spec.metadata["rubygems_mfa_required"] = "true"
 
-  spec.required_ruby_version = ">= 3.0.0"
+  spec.required_ruby_version = ">= 3.2.0"
 
   spec.files = `git ls-files -z`.split("\x0").reject do |f|
     f.start_with?(*%w[.github/ test/ examples/ bin/ bench/ docker- Dockerfile Gemfile .gitignore .rubocop])

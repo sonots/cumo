@@ -12,13 +12,7 @@
 #define DBG(x)
 #endif
 
-#ifdef HAVE_STDARG_PROTOTYPES
 #include <stdarg.h>
-#define va_init_list(a,b) va_start(a,b)
-#else
-#include <varargs.h>
-#define va_init_list(a,b) va_start(a)
-#endif
 
 typedef struct CUMO_NA_BUFFER_COPY {
     int ndim;
@@ -2664,14 +2658,7 @@ cumo_na_ndloop_main(cumo_ndfunc_t *nf, VALUE args, void *opt_ptr)
 
 
 VALUE
-#ifdef HAVE_STDARG_PROTOTYPES
 cumo_na_ndloop(cumo_ndfunc_t *nf, int argc, ...)
-#else
-cumo_na_ndloop(nf, argc, va_alist)
-  cumo_ndfunc_t *nf;
-  int argc;
-  va_dcl
-#endif
 {
     va_list ar;
 
@@ -2681,7 +2668,7 @@ cumo_na_ndloop(nf, argc, va_alist)
 
     argv = ALLOCA_N(VALUE,argc);
 
-    va_init_list(ar, argc);
+    va_start(ar, argc);
     for (i=0; i<argc; i++) {
         argv[i] = va_arg(ar, VALUE);
     }
@@ -2700,15 +2687,7 @@ cumo_na_ndloop2(cumo_ndfunc_t *nf, VALUE args)
 }
 
 VALUE
-#ifdef HAVE_STDARG_PROTOTYPES
 cumo_na_ndloop3(cumo_ndfunc_t *nf, void *ptr, int argc, ...)
-#else
-cumo_na_ndloop3(nf, ptr, argc, va_alist)
-  cumo_ndfunc_t *nf;
-  void *ptr;
-  int argc;
-  va_dcl
-#endif
 {
     va_list ar;
 
@@ -2718,7 +2697,7 @@ cumo_na_ndloop3(nf, ptr, argc, va_alist)
 
     argv = ALLOCA_N(VALUE,argc);
 
-    va_init_list(ar, argc);
+    va_start(ar, argc);
     for (i=0; i<argc; i++) {
         argv[i] = va_arg(ar, VALUE);
     }
@@ -3301,14 +3280,7 @@ loop_narray_with_index(cumo_ndfunc_t *nf, cumo_na_md_loop_t *lp)
 
 
 VALUE
-#ifdef HAVE_STDARG_PROTOTYPES
 cumo_na_ndloop_with_index(cumo_ndfunc_t *nf, int argc, ...)
-#else
-cumo_na_ndloop_with_index(nf, argc, va_alist)
-  cumo_ndfunc_t *nf;
-  int argc;
-  va_dcl
-#endif
 {
     va_list ar;
 
@@ -3319,7 +3291,7 @@ cumo_na_ndloop_with_index(nf, argc, va_alist)
 
     argv = ALLOCA_N(VALUE,argc);
 
-    va_init_list(ar, argc);
+    va_start(ar, argc);
     for (i=0; i<argc; i++) {
         argv[i] = va_arg(ar, VALUE);
     }

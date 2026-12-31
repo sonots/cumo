@@ -153,7 +153,7 @@ __host__ __device__ static inline float cumo_f16_pow_int(float x, int p)
     return cumo_f16_pow_positive_int(x, (unsigned int)p);
 }
 
-// The bit-pattern intrinsics are device-only before CUDA 12, so the bits are
+// The bit-pattern intrinsics are device-only before CUDA 12.2, so the bits are
 // taken the way a host caller can take them too.
 __host__ __device__ static inline dtype cumo_f16_step_down(dtype h)
 {

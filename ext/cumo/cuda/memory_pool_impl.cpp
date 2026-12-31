@@ -18,7 +18,6 @@ void CheckStatus(cudaError_t status) {
 }
 
 bool UsesDriverPool(int device_id) {
-#if CUDART_VERSION >= 11030
     int host_shares, has_pool;
 
     CheckStatus(cudaDeviceGetAttribute(&host_shares, cudaDevAttrConcurrentManagedAccess, device_id));
@@ -27,10 +26,6 @@ bool UsesDriverPool(int device_id) {
     }
     CheckStatus(cudaDeviceGetAttribute(&has_pool, cudaDevAttrMemoryPoolsSupported, device_id));
     return has_pool != 0;
-#else
-    (void)device_id;
-    return false;
-#endif
 }
 
 Memory::Memory(size_t size) : size_(size) {
@@ -488,7 +483,6 @@ size_t SingleDeviceMemoryPool::GetFreeBytes() {
     return size;
 }
 
-#if CUDART_VERSION >= 11030
 // Makes a device the current one for as long as this lives. The null stream is
 // the one of the current device, and a free can come from anywhere.
 class OnDevice {
@@ -791,16 +785,11 @@ size_t DriverMemoryPool::GetFreeBytes() {
 
     return total > used ? total - used : 0;
 }
-#endif
 
 std::unique_ptr<DevicePool> MemoryPool::MakePool(int device_id) {
-#if CUDART_VERSION >= 11030
     if (UsesDriverPool(device_id)) {
         return std::unique_ptr<DevicePool>(new DriverMemoryPool(device_id));
     }
-#else
-    (void)device_id;
-#endif
     return std::unique_ptr<DevicePool>(new SingleDeviceMemoryPool());
 }
 

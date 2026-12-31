@@ -181,19 +181,11 @@ static VALUE
 
         MEMCPY(swapped, argv, VALUE, argc);
         swapped[0] = self;
-        //<% if Gem::Version.create(RUBY_VERSION) < Gem::Version.create('2.7.0') %>
-        return rb_funcall2(argv[0], rb_intern("<%=name%>"), argc, swapped);
-        //<% else %>
         return rb_funcallv_kw(argv[0], rb_intern("<%=name%>"), argc, swapped, RB_PASS_CALLED_KEYWORDS);
-        //<% end %>
     } else {
         v = rb_funcall(klass, cumo_id_cast, 1, self);
         cumo_na_set_reduce(v, cumo_na_get_reduce(self));
-        //<% if Gem::Version.create(RUBY_VERSION) < Gem::Version.create('2.7.0') %>
-        return rb_funcall2(v, rb_intern("<%=name%>"), argc, argv);
-        //<% else %>
         return rb_funcallv_kw(v, rb_intern("<%=name%>"), argc, argv, RB_PASS_CALLED_KEYWORDS);
-        //<% end %>
     }
     //<% end %>
 }

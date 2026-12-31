@@ -19,7 +19,7 @@
 // Everything here passes the derived one, and sliced to the base this would
 // still compile and would size the stats buffer as the element type instead.
 // A static_assert over decltype(impl.MapOut(...)) says that, and cannot live
-// here: CUDA 11.8 reads the decltype in a non-template host function as a call
+// here: CUDA 12.0 reads the decltype in a non-template host function as a call
 // to a __device__ function and refuses it, where the same spelling inside
 // row_kernel.h's template is fine.
 struct <%="cumo_#{c_iter}_impl"%> : cumo_<%=type_name%>_rms_impl {
