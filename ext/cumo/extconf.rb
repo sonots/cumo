@@ -5,6 +5,7 @@ require 'fileutils'
 require "erb"
 require 'etc'
 require_relative '../../3rd_party/mkmf-cu/lib/mkmf-cu'
+require_relative '../../3rd_party/mkmf-cu/lib/mkmf-cu/cli'
 require_relative 'narray/gen/kernel_parts'
 
 def d(file)
@@ -22,6 +23,22 @@ def create_depend
     end
   end
 end
+
+CUDA_MIN_VERSION = '12.0'
+
+# RubyGems chooses a gem by the version of Ruby only, so an old CUDA stops here.
+def check_cuda_version
+  return unless find_executable('nvcc')
+  version = MakeMakefileCuda::CLI.new([]).cuda_version
+  return if version.nil? || version >= Gem::Version.new(CUDA_MIN_VERSION)
+  abort <<~MESSAGE
+    CUDA #{version} is too old. Cumo needs CUDA #{CUDA_MIN_VERSION} or later.
+    The last version of Cumo for CUDA 11 is 0.20.0:
+      gem install cumo -v 0.20.0
+  MESSAGE
+end
+
+check_cuda_version
 
 rm_f d('include/cumo/extconf.h')
 

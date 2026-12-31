@@ -68,6 +68,22 @@ class MkmfCuTest < Test::Unit::TestCase
     end
   end
 
+  def test_extconf_stops_at_an_old_cuda
+    omit("The nvcc of this test is a shell script.") if Gem.win_platform?
+    Dir.mktmpdir do |dir|
+      copy_sources(dir)
+      Dir.mkdir("#{dir}/bin")
+      File.write("#{dir}/bin/nvcc", <<~SH, perm: 0o755)
+        #!/bin/sh
+        echo "Cuda compilation tools, release 11.8, V11.8.89"
+      SH
+      log, status = Open3.capture2e({ "PATH" => "#{dir}/bin:#{ENV.fetch('PATH')}" }, RbConfig.ruby, "extconf.rb", chdir: "#{dir}/ext/cumo")
+      assert_false(status.success?)
+      assert_match(/CUDA 11\.8 is too old.*gem install cumo -v 0\.20\.0/m, log)
+      assert_path_not_exist("#{dir}/ext/cumo/Makefile")
+    end
+  end
+
   private
 
   def copy_sources(dir)

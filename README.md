@@ -8,7 +8,7 @@ Cumo (pronounced "koomo") is a CUDA-aware, GPU-optimized numerical library that 
 
 * Ruby 3.2 or later
 * NVIDIA GPU Compute Capability 5.0 (Maxwell) or later
-* CUDA 12.0 or later
+* CUDA 12.0 or later (Cumo 0.20.0 is the last version for CUDA 11)
 * cuDNN 8.8 or later (optional, for the cuDNN features)
 * cuSOLVER, which comes with the CUDA Toolkit (optional, for `Cumo::Linalg`)
 
