@@ -85,7 +85,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ~/.cache/ccache
-          key: ccache-${{ matrix.cuda_version }}
+          key: ccache-linux-${{ matrix.cuda_version }}
 
       - name: Install Ruby dependencies
         run: bundle install
@@ -136,15 +136,15 @@ jobs:
           status=$(curl -sS -o /dev/null -w '%{http_code}' -X DELETE \
             -H "Authorization: Bearer ${GH_TOKEN}" \
             -H "Accept: application/vnd.github+json" \
-            "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/caches?key=ccache-${{ matrix.cuda_version }}" || echo 000)
-          echo "delete ccache-${{ matrix.cuda_version }} -> HTTP ${status}"
+            "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/caches?key=ccache-linux-${{ matrix.cuda_version }}" || echo 000)
+          echo "delete ccache-linux-${{ matrix.cuda_version }} -> HTTP ${status}"
 
       - name: Save ccache
         if: github.event_name == 'push'
         uses: actions/cache/save@v6
         with:
           path: ~/.cache/ccache
-          key: ccache-${{ matrix.cuda_version }}
+          key: ccache-linux-${{ matrix.cuda_version }}
 
   windows:
     runs-on: windows-2022
@@ -222,11 +222,13 @@ jobs:
             echo "CCACHE_NODIRECT=true"
           } >> "$GITHUB_ENV"
 
+      # No key may start with the key of another job. Deleting an entry also
+      # deletes those whose key starts with the one given.
       - name: Restore ccache
         uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/ccache
-          key: ccache-${{ env.CUDA_VERSION }}-${{ matrix.ruby_version }}
+          key: ccache-windows-${{ env.CUDA_VERSION }}-${{ matrix.ruby_version }}
 
       - name: Compile Cumo (Build check)
         working-directory: ext/cumo
@@ -247,7 +249,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          KEY: ccache-${{ env.CUDA_VERSION }}-${{ matrix.ruby_version }}
+          KEY: ccache-windows-${{ env.CUDA_VERSION }}-${{ matrix.ruby_version }}
         run: |
           status=$(curl -sS -o /dev/null -w '%{http_code}' -X DELETE \
             -H "Authorization: Bearer ${GH_TOKEN}" \
@@ -260,4 +262,4 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/ccache
-          key: ccache-${{ env.CUDA_VERSION }}-${{ matrix.ruby_version }}
+          key: ccache-windows-${{ env.CUDA_VERSION }}-${{ matrix.ruby_version }}
