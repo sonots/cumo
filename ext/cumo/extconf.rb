@@ -92,6 +92,7 @@ cuda/nvrtc
 cuda/cudnn
 cuda/cudnn_impl
 cuda/cusolver
+cuda/cusolver_kernel
 cuda/cufft
 cuda/cub
 )

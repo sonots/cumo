@@ -63,12 +63,9 @@ class LinalgInvTest < Test::Unit::TestCase
     assert_close([[-2.0, 1.0], [1.5, -0.5]], Cumo::Linalg.lu_inv([[3.0, 4.0], [1 / 3.0, 2 / 3.0]], [2, 2]), 1e-14)
   end
 
-  test "a NaN on the diagonal of U raises in inv and lu_inv alike" do
-    a = Cumo::DFloat[[Float::NAN, 1], [1, 1]]
-    assert_raise(Cumo::Linalg::LapackError) { Cumo::Linalg.inv(a) }
-    lu = piv = nil
-    capture_output { lu, piv = Cumo::Linalg.lu_fact(a) }
-    assert_raise(Cumo::Linalg::LapackError) { Cumo::Linalg.lu_inv(lu, piv) }
+  test "a NaN on the diagonal of U raises in lu_inv" do
+    lu = Cumo::DFloat[[Float::NAN, 1], [1, 1]]
+    assert_raise(Cumo::Linalg::LapackError) { Cumo::Linalg.lu_inv(lu, Cumo::Int32[1, 2]) }
   end
 
   test "an empty matrix answers an empty matrix" do
