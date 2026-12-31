@@ -10217,6 +10217,26 @@ class NArrayTest < Test::Unit::TestCase
     assert_equal([[2], [6]], [first.to_a, last.to_a])
   end
 
+  test "linspace and logspace do not write into the arrays marked inplace that they take" do
+    points = ->(name, *args) { Cumo::RObject.public_send(name, *args).to_a.map(&:to_a) }
+    want = [[2, 3], [4, 5], [6, 7]]
+    [Cumo::DFloat, Cumo::Int32, Cumo::RObject].each do |type|
+      x1, x2 = type[2, 3], type[6, 7]
+      [[x1.inplace, x2], [x1, x2.inplace], [x1.inplace, x2.inplace]].each do |args|
+        assert_equal(want, points.(:linspace, *args, 3), type)
+        assert_equal([[2, 3]], points.(:linspace, *args, 1), type)
+        assert_equal([[4, 8], [16, 32], [64, 128]], points.(:logspace, *args, 3, 2), type)
+        assert_raise(TypeError) { Cumo::DFloat.linspace(*args, 3) }
+        assert_equal([[2, 3], [6, 7]], [x1.to_a, x2.to_a], type)
+      end
+    end
+    [Cumo::DFloat[2], Cumo::DFloat[2, 4]].each do |base|
+      args = [0, 2, 3, base.inplace]
+      assert_equal((0..2).map { |i| (base**i).to_a }, points.(:logspace, *args))
+      assert_true(args.last.inplace?)
+    end
+  end
+
   test "seq and logseq round the step to the type first" do
     [Cumo::HFloat, Cumo::BFloat, Cumo::SFloat].each do |dtype|
       step = dtype.cast(0.1).to_a[0]
