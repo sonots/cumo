@@ -1163,6 +1163,22 @@ class NArrayExtraTest < CumoTestBase
     assert_equal([[[[3, 4], [6, 8]]]], Cumo::Int32[1, 2].outer(Cumo::Int32[[[3, 4]]], axis: -1).to_a)
   end
 
+  def test_outer_of_bit_with_another_type
+    [*TYPES, Cumo::RObject].each do |dtype|
+      c = Cumo::Bit[1, 0, 1].outer(dtype[2, 3])
+      assert_equal([dtype, [[2, 3], [0, 0], [2, 3]]], [c.class, c.to_a])
+      c = Cumo::Bit[[1, 0], [1, 1]].outer(dtype[[2, 3], [4, 5]], axis: 0)
+      assert_equal([dtype, [[[2, 0], [4, 0]], [[2, 3], [4, 5]]]], [c.class, c.to_a])
+      assert_equal([[3], [0]], Cumo::Bit[1, 0].outer(dtype.cast(3)).to_a, dtype.name)
+    end
+
+    c = Cumo::Bit[1, 0].outer([2.5, 3])
+    assert_equal([Cumo::DFloat, [[2.5, 3], [0, 0]]], [c.class, c.to_a])
+    assert_equal([[2, 3], [0, 0]], Cumo::Bit[1, 0].outer(Class.new(Cumo::Int32).new(2).store([2, 3])).to_a)
+    assert_equal([[2, 3], [0, 0]], Class.new(Cumo::Bit).new(2).store([1, 0]).outer(Cumo::Int32[2, 3]).to_a)
+    assert_raise(NoMethodError) { Cumo::Bit[1, 0].outer(Cumo::Bit[1, 1]) }
+  end
+
   def test_percentile
     TYPES.each do |dtype|
       next if [Cumo::DComplex, Cumo::SComplex, Cumo::RObject].include?(dtype)
@@ -1234,6 +1250,33 @@ class NArrayExtraTest < CumoTestBase
       assert_equal(dtype[5, 6, 7, 50, 60, 70, 500, 600, 700], a.kron(dtype[5, 6, 7]))
       assert_equal(dtype[[1, 1, 0, 0], [1, 1, 0, 0], [0, 0, 1, 1], [0, 0, 1, 1]],
                    dtype.eye(2).kron(dtype.ones(2, 2)))
+    end
+  end
+
+  def test_kron_of_bit_with_another_type
+    [*TYPES, Cumo::RObject].each do |dtype|
+      c = Cumo::Bit[1, 0, 1].kron(dtype[2, 3])
+      assert_equal([dtype, [2, 3, 0, 0, 2, 3]], [c.class, c.to_a])
+      c = Cumo::Bit[[1, 0], [1, 1]].kron(dtype[[2, 3]])
+      assert_equal([dtype, [[2, 3, 0, 0], [2, 3, 2, 3]]], [c.class, c.to_a])
+    end
+
+    c = Cumo::Bit[1, 0].kron([2.5, 3])
+    assert_equal([Cumo::DFloat, [2.5, 3, 0, 0]], [c.class, c.to_a])
+    assert_equal([2, 3, 0, 0], Cumo::Bit[1, 0].kron(Class.new(Cumo::Int32).new(2).store([2, 3])).to_a)
+    assert_equal([2, 3, 0, 0], Class.new(Cumo::Bit).new(2).store([1, 0]).kron(Cumo::Int32[2, 3]).to_a)
+    assert_raise(NoMethodError) { Cumo::Bit[1, 0].kron(Cumo::Bit[1, 1]) }
+  end
+
+  def test_outer_and_kron_of_bit_with_inplace_flag
+    %i[outer kron].each do |name|
+      a = Cumo::Bit[1].inplace!
+      b = Cumo::Int32[2, 3].inplace!
+      c = a.public_send(name, b)
+      assert_equal([2, 3], c.flatten.to_a, name)
+      assert_equal([true, true, false], [a, b, c].map(&:inplace?), name)
+      c.store(5)
+      assert_equal([[1], [2, 3]], [a.to_a, b.to_a], name)
     end
   end
 
