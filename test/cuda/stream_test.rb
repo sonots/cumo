@@ -1010,22 +1010,22 @@ module Cumo::CUDA
     end
 
     test "an event that took the handle of a dropped one is not destroyed for it" do
-      taken = 0
-      10.times do
-        GC.disable
-        handle = Thread.new { Event.new.handle }.value
-        Runtime.cudaEventDestroy(handle)
-        events = Array.new(32) { Runtime.cudaEventCreateWithFlags(Runtime::CUDA_EVENT_DEFAULT) }
-        taken += 1 if events.include?(handle)
-        GC.enable
-        GC.start
-        Event.new.destroy
-        assert_nothing_raised { events.each { |event| Runtime.cudaEventQuery(event) } }
-      ensure
-        GC.enable
-        events&.each { |event| Runtime.destroy_event(event, Runtime.event_serial(event)) }
+      GC.disable
+      # Many at once, since an allocator may keep the first freed ones to itself.
+      made = Thread.new do
+        dropped = Array.new(32) { Event.new.ptr }
+        dropped.each { |event| Runtime.cudaEventDestroy(event) }
+        [dropped, Array.new(64) { Runtime.cudaEventCreateWithFlags(Runtime::CUDA_EVENT_DEFAULT) }]
       end
-      omit("the driver did not give the handle again") if taken.zero?
+      dropped, events = made.value
+      GC.enable
+      GC.start
+      Event.new.destroy
+      assert_nothing_raised { events.each { |event| Runtime.cudaEventQuery(event) } }
+      omit("the driver did not give the handle again") unless dropped.intersect?(events)
+    ensure
+      GC.enable
+      events&.each { |event| Runtime.destroy_event(event, Runtime.event_serial(event)) }
     end
 
     # What is destroyed before its serial is read has none.
