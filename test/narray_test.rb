@@ -10191,7 +10191,7 @@ class NArrayTest < Test::Unit::TestCase
 
   test "diagonal drops the fraction of an offset" do
     a = Cumo::Int32.new(3, 3).seq
-    { 1.0 => 1, 1.9 => 1, Rational(3, 2) => 1, 0.5 => 0, -0.5 => 0, -1.0 => -1, -1.9 => -1 }.each do |given, k|
+    { 1.0 => 1, 1.9 => 1, Rational(3, 2) => 1, 1.0.prev_float => 0, -0.5 => 0, -1.0 => -1, -1.9 => -1 }.each do |given, k|
       assert_equal(a.diagonal(k).to_a, a.diagonal(given).to_a, given)
       assert_equal(a.trace(k), a.trace(given), given)
       assert_equal(Cumo::Int32[1, 2].diag(k), Cumo::Int32[1, 2].diag(given), given)
@@ -10209,15 +10209,37 @@ class NArrayTest < Test::Unit::TestCase
     end
     [1e30, Float::NAN, Float::INFINITY].each { |k| assert_raise(RangeError, k.to_s) { a.diagonal(k) } }
     [3.0, -3.0].each { |k| assert_raise(ArgumentError, k.to_s) { a.diagonal(k) } }
-    [[1, 1.0], [1.0, false]].each { |args| assert_raise_message("offset is given twice") { a.diagonal(*args) } }
+    [[1, 1.0], [1.0, false], [false, 1]].each do |args|
+      assert_raise(ArgumentError.new("offset is given twice")) { a.diagonal(*args) }
+    end
   end
 
   test "diagonal takes nil as an argument left out" do
     a = Cumo::Int32.new(3, 3).seq
     [[nil], [nil, nil]].each { |args| assert_equal([0, 4, 8], a.diagonal(*args).to_a) }
     [[1, nil], [nil, 1]].each { |args| assert_equal([1, 5], a.diagonal(*args).to_a) }
-    assert_equal([3, 7], a.diagonal(1, [1, 0]).to_a)
-    assert_equal([0, 4, 8], a.diagonal(nil, [1, 0]).to_a)
+    a = Cumo::Int32.new(2, 3, 4)
+    [[nil, [0, 1]], [[0, 1], nil]].each { |args| assert_equal([4, 2], a.diagonal(*args).shape) }
+  end
+
+  test "an offset and a number of points are converted to an integer once" do
+    calls = []
+    number = lambda do |i, &block|
+      Object.new.tap do |o|
+        o.define_singleton_method(:to_int) do
+          calls << :to_int
+          block&.call
+          i
+        end
+      end
+    end
+
+    a = Cumo::Int32.new(6).seq
+    assert_equal([1, 5], a.diagonal(number.call(1) { a.reshape!(2, 3) }).to_a)
+    assert_equal([[0, 1, 0], [0, 0, 2], [0, 0, 0]], Cumo::Int32[1, 2].diag(number.call(1)).to_a)
+    assert_equal([3, 4, 5], Cumo::DFloat.linspace(3, 5, number.call(3)).to_a)
+    assert_equal([1000, 10_000, 100_000], Cumo::DFloat.logspace(3, 5, number.call(3)).to_a)
+    assert_equal([:to_int] * 4, calls)
   end
 
   test "linspace over objects gives the end the class of the other elements" do
