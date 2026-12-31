@@ -68,7 +68,6 @@ static VALUE
     case T_FIXNUM:
         if (type<CUMO_NA_INT64) {
             long x = NUM2LONG(v);
-            if (x<0) x=-x;
             if (x<=2147483647L && x>=-2147483648L) {
                 if (type<CUMO_NA_INT32)
                     return CUMO_NA_INT32;

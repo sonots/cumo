@@ -661,6 +661,9 @@ module Cumo
     # An array with a NaN has a norm of NaN, except for ord 0, which counts a NaN
     # as one.
     #
+    # Along an axis, the vector norms 1, 'inf' and '-inf' of an Int8, Int16 or
+    # Int32 array are an Int64 array.
+    #
     # @param a [Cumo::NArray, Array]
     # @param ord [String, Numeric, nil] the order of the norm
     # @param axis [Integer, Array, nil] one axis for vector norms or two for
@@ -1499,6 +1502,8 @@ module Cumo
     def reduce_abs(a, reduction, **)
       return a.__send__(:"abs_#{reduction}", **) if BLAS_CLASSES.value?(a.class)
 
+      # The smallest value of a type has no absolute value in that type.
+      a = Int64.cast(a) if [Int32, Int16, Int8].include?(a.class)
       a.abs.__send__(reduction, **)
     end
 
