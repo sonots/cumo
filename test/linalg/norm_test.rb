@@ -431,6 +431,17 @@ class LinalgNormTest < Test::Unit::TestCase
     end
   end
 
+  test "cond answers Infinity where the inverse overflows" do
+    omit_unless_cusolver
+    [Cumo::DFloat, Cumo::DComplex].each do |type|
+      a = type[[1, 1, 1, 1], [0, 1e-200, 1, 1], [0, 0, 1e-200, 1], [0, 0, 0, 1e-200]]
+      assert_true(Cumo::Linalg.inv(a).isnan.any?)
+      [1, -1, 'inf', '-inf', 'nuc'].each do |ord|
+        assert_equal(Float::INFINITY, Cumo::Linalg.cond(a, ord), "#{type} #{ord}")
+      end
+    end
+  end
+
   test "norm leaves an array with the inplace flag as it was" do
     [Cumo::Int32[[1, -2], [-3, 4]], Cumo::DFloat[[1, -2], [-3, 4]], Cumo::DFloat[[1e200, -2e200], [-3e200, 4e200]]].each do |a|
       host = a.to_a

@@ -723,7 +723,9 @@ module Cumo
       raise ArgumentError, "invalid ord: #{ord}" unless matrix_ord?(ord)
 
       inv_a = inv(a)
-      norm(a, ord, axis: [-2, -1]) * norm(inv_a, ord, axis: [-2, -1])
+      value = norm(a, ord, axis: [-2, -1]) * norm(inv_a, ord, axis: [-2, -1])
+      # inv raises for a NaN in a, so one here comes from an inverse that overflowed.
+      value.is_a?(Float) && value.nan? ? Float::INFINITY : value
     end
 
     # Computes the least-squares solution to A x = b, the one of least norm
