@@ -8,7 +8,7 @@ Rake::Task["release"].clear
 desc "Tag the version, build the gem at the tag, and push the branch, the tag and the gem"
 task :release, [:remote] do |_, args|
   git = ->(*argv) { IO.popen(["git", *argv], err: File::NULL, &:read).strip }
-  version = File.read(File.join(__dir__, "lib/cumo/version.rb"))[/VERSION = "([^"]+)"/, 1]
+  version = File.read(File.join(__dir__, "lib/cumo/version.rb"))[/\bVERSION = "([^"]+)"/, 1]
   tag = "v#{version}"
   gem_file = "pkg/cumo-#{version}.gem"
   remote = args[:remote] || "origin"

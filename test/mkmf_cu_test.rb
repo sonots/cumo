@@ -88,7 +88,7 @@ class MkmfCuTest < Test::Unit::TestCase
 
   def copy_sources(dir)
     root = File.expand_path("..", __dir__)
-    files, = Open3.capture2("git", "ls-files", "-z", "ext", "3rd_party", chdir: root)
+    files, = Open3.capture2("git", "ls-files", "-z", "ext", "lib", "3rd_party", chdir: root)
     files.split("\0").each do |file|
       FileUtils.mkdir_p(File.dirname("#{dir}/#{file}"))
       FileUtils.cp("#{root}/#{file}", "#{dir}/#{file}")
