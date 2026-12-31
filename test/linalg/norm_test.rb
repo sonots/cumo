@@ -242,7 +242,8 @@ class LinalgNormTest < Test::Unit::TestCase
       [nil, 0, 1].each do |axis|
         options = axis ? { axis: axis, keepdims: true } : {}
         %i[sum max min].each do |name|
-          expected = a.abs.public_send(name, **options)
+          nan = name == :sum ? {} : { nan: true }
+          expected = a.abs.public_send(name, **options, **nan)
           actual = a.__send__(:"abs_#{name}", **options)
           assert_equal(expected.class, actual.class)
           expected, actual = [expected, actual].map { |x| [x.is_a?(Cumo::NArray) ? x.to_a : x].flatten.map { |v| v.nan? ? :nan : v } }
@@ -272,6 +273,63 @@ class LinalgNormTest < Test::Unit::TestCase
             assert_true(norms[1].finite?, "#{type} #{shape} #{v} #{ord}")
           end
         end
+      end
+    end
+  end
+
+  test "a NaN reaches the norm of its own vector or matrix only" do
+    imaginary = Complex(1, Float::NAN)
+    { Cumo::SFloat => Float::NAN, Cumo::DFloat => Float::NAN, Cumo::SComplex => imaginary, Cumo::DComplex => imaginary }.each do |type, nan|
+      t = type.new(3, 4, 2049).fill(-2)
+      t[1, 2, 7] = nan
+      matrix = t[1, true, true]
+      [1, -1, 'inf', '-inf'].each do |ord|
+        [[1, 2], [2, 1], [-1, -2]].each do |axis|
+          assert_equal([0, 1, 0], Cumo::Linalg.norm(t, ord, axis: axis).isnan.to_a, "#{type} #{ord} #{axis}")
+        end
+      end
+      ['inf', '-inf', 1, 2, 3].each do |ord|
+        assert_equal([0, 0, 1, 0], Cumo::Linalg.norm(matrix, ord, axis: 1).isnan.to_a, "#{type} #{ord}")
+        assert_equal([7], Cumo::Linalg.norm(matrix, ord, axis: 0).isnan.where.to_a, "#{type} #{ord}")
+        assert_equal([2041], Cumo::Linalg.norm(matrix.reverse(1), ord, axis: 0, keepdims: true).isnan.where.to_a, "#{type} #{ord}")
+        assert_equal([0, 1], Cumo::Linalg.norm(matrix[[0, 2], true], ord, axis: 1).isnan.to_a, "#{type} #{ord}")
+      end
+      assert_equal(3, Cumo::Linalg.norm(type[1, Float::NAN, 0, 2], 0).real)
+    end
+  end
+
+  test "a NaN is the norm whatever else the array holds" do
+    [Cumo::SFloat, Cumo::DComplex].each do |type|
+      [[Float::NAN, 1], [1, Float::NAN], [Float::NAN, Float::INFINITY], [-Float::INFINITY, Float::NAN]].each do |values|
+        ['inf', '-inf', Float::INFINITY, -Float::INFINITY].each do |ord|
+          assert_true(Cumo::Linalg.norm(type[*values], ord).nan?, "#{type} #{values} #{ord}")
+        end
+        [1, -1, 'inf', '-inf'].each do |ord|
+          assert_true(Cumo::Linalg.norm(type[values, [2, 3]], ord).nan?, "#{type} #{values} #{ord}")
+        end
+      end
+      long = type.new(100_000).fill(Float::INFINITY)
+      long[-1] = Float::NAN
+      %w[inf -inf].each { |ord| assert_true(Cumo::Linalg.norm(long, ord).nan?, "#{type} #{ord}") }
+    end
+  end
+
+  test "infinities are no NaN to the norms that take the largest or the smallest" do
+    [Cumo::SFloat, Cumo::DComplex].each do |type|
+      a = type[[1, -Float::INFINITY], [2, 3]]
+      assert_equal([Float::INFINITY, 3.0], [1, -1].map { |ord| Cumo::Linalg.norm(a, ord) })
+      assert_equal([Float::INFINITY, 5.0], %w[inf -inf].map { |ord| Cumo::Linalg.norm(a, ord) })
+      assert_equal([Float::INFINITY, 1.0], %w[inf -inf].map { |ord| Cumo::Linalg.norm(a.flatten, ord) })
+      all = type.new(100_000).fill(Float::INFINITY)
+      assert_equal([Float::INFINITY] * 2, %w[inf -inf].map { |ord| Cumo::Linalg.norm(all, ord) })
+    end
+  end
+
+  test "an integer matrix keeps the integers in the norms that sum" do
+    [Cumo::Int8, Cumo::Int64, Cumo::UInt8, Cumo::UInt64].each do |type|
+      a = type[[1, 2], [3, 4]]
+      [{ axis: [0, 1] }, { axis: [1, 0] }].zip([[6, 4, 7, 3], [7, 3, 6, 4]]).each do |options, expected|
+        assert_equal(expected, [1, -1, 'inf', '-inf'].map { |ord| Cumo::Linalg.norm(a, ord, **options) }, type.to_s)
       end
     end
   end
@@ -398,6 +456,17 @@ class LinalgNormTest < Test::Unit::TestCase
       a = Cumo::DFloat[[1, 2], [3, 4]]
       assert_in_delta(7.0, Cumo::Linalg.norm(a, infinity, axis: [-2, -1]), 1e-13)
       assert_in_delta(21.0, Cumo::Linalg.cond(a, infinity), 1e-13)
+    end
+  end
+
+  test "cond answers Infinity where the inverse overflows" do
+    omit_unless_cusolver
+    [Cumo::DFloat, Cumo::DComplex].each do |type|
+      a = type[[1, 1, 1, 1], [0, 1e-200, 1, 1], [0, 0, 1e-200, 1], [0, 0, 0, 1e-200]]
+      assert_true(Cumo::Linalg.inv(a).isnan.any?)
+      [1, -1, 'inf', '-inf', 'nuc'].each do |ord|
+        assert_equal(Float::INFINITY, Cumo::Linalg.cond(a, ord), "#{type} #{ord}")
+      end
     end
   end
 

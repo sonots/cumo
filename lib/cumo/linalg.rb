@@ -658,6 +658,9 @@ module Cumo
     #   |    2  | 2-norm (max sing_vals) | same as below               |
     #   | other |  -                     | (x.abs**ord).sum**(1.0/ord) |
     #
+    # An array with a NaN has a norm of NaN, except for ord 0, which counts a NaN
+    # as one.
+    #
     # @param a [Cumo::NArray, Array]
     # @param ord [String, Numeric, nil] the order of the norm
     # @param axis [Integer, Array, nil] one axis for vector norms or two for
@@ -720,7 +723,9 @@ module Cumo
       raise ArgumentError, "invalid ord: #{ord}" unless matrix_ord?(ord)
 
       inv_a = inv(a)
-      norm(a, ord, axis: [-2, -1]) * norm(inv_a, ord, axis: [-2, -1])
+      value = norm(a, ord, axis: [-2, -1]) * norm(inv_a, ord, axis: [-2, -1])
+      # inv raises for a NaN in a, so one here comes from an inverse that overflowed.
+      value.is_a?(Float) && value.nan? ? Float::INFINITY : value
     end
 
     # Computes the least-squares solution to A x = b, the one of least norm
@@ -1427,11 +1432,11 @@ module Cumo
       when 1, -1
         sums = reduce_abs(a, :sum, axis: r_axis)
         c_axis -= 1 if c_axis > r_axis
-        to_ruby(ord == 1 ? sums.max(axis: c_axis) : sums.min(axis: c_axis))
+        to_ruby(ord == 1 ? sums.max(axis: c_axis, nan: true) : sums.min(axis: c_axis, nan: true))
       else
         sums = reduce_abs(a, :sum, axis: c_axis)
         r_axis -= 1 if r_axis > c_axis
-        to_ruby(ord.positive? ? sums.max(axis: r_axis) : sums.min(axis: r_axis))
+        to_ruby(ord.positive? ? sums.max(axis: r_axis, nan: true) : sums.min(axis: r_axis, nan: true))
       end
     end
 

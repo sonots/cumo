@@ -158,12 +158,12 @@ struct cumo_<%=type_name%>_abs_sum_impl {
 
 struct cumo_<%=type_name%>_abs_extremum_rules {
     struct Min {
-        __device__ static rtype Identity() { return (rtype)nan(""); }
-        __device__ static void Reduce(rtype next, rtype& accum) { if (next < accum || accum != accum) { accum = next; } }
+        __device__ static rtype Identity() { return (rtype)INFINITY; }
+        __device__ static void Reduce(rtype next, rtype& accum) { if (next != next || next < accum) { accum = next; } }
     };
     struct Max {
-        __device__ static rtype Identity() { return (rtype)nan(""); }
-        __device__ static void Reduce(rtype next, rtype& accum) { if (accum < next || accum != accum) { accum = next; } }
+        __device__ static rtype Identity() { return (rtype)(-INFINITY); }
+        __device__ static void Reduce(rtype next, rtype& accum) { if (next != next || accum < next) { accum = next; } }
     };
 };
 

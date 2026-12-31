@@ -363,7 +363,7 @@ Cumo differs from numo-linalg-alt in a few places on purpose:
 
 * Where numo-linalg-alt answers wrong, Cumo answers as numpy does: a wide matrix in `orth` and `lstsq`, a zero matrix in `pinv`, a matrix of full rank in `null_space`, an integer matrix in `qr` and `svd`, and empty matrices.
 * `expm` scales and squares the way scipy does, after Al-Mohy and Higham, which stays accurate where the norm of the matrix is large. Passing the order of the Pade approximant, as in `expm(a, 3)`, keeps numo-linalg-alt's algorithm.
-* `norm` takes the 2-norm and the nuclear norm of matrices stacked along other axes, which numo-linalg-alt refuses.
+* `norm` takes the 2-norm and the nuclear norm of matrices stacked along other axes, which numo-linalg-alt refuses. It answers NaN for an array with a NaN, except for `ord` 0, where numo-linalg-alt answers a finite number for some orders.
 * `cond` checks `ord` before it inverts the matrix, so an invalid `ord` raises `ArgumentError` even for a singular matrix, where numo-linalg-alt raises `LapackError`.
 * `lu_solve` uses `trans:`, which numo-linalg-alt checks and then drops. It and `lu_inv` ask `ipiv` for exactly as many entries as the matrix has rows, where numo-linalg-alt accepts a longer one.
 * `eigh` leaves the eigenvalues it pre-filled with NaN where cuSOLVER could not factor B, which it casts to the type of A first, where numo-linalg-alt returns what LAPACK left in its own buffer.
