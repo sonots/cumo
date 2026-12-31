@@ -211,24 +211,13 @@ module NArrayType
 
   def upcast_rb(c, t=nil)
     @opts[:upcast] ||= []
-    # Ruby has had one Integer class since 2.4, so the Fixnum and Bignum keys
-    # below are documented as the Integer one they are compiled in place of.
     upcast_doc << [c, "Cumo::#{t || class_name}"]
     if t
       t = "cumo_c#{t}"
     else
       t = "cT"
     end
-    if c == "Integer"
-      @opts[:upcast] << "#ifdef RUBY_INTEGER_UNIFICATION"
-      @opts[:upcast] << "rb_hash_aset(hCast, rb_cInteger, #{t});"
-      @opts[:upcast] << "#else"
-      @opts[:upcast] << "rb_hash_aset(hCast, rb_cFixnum, #{t});"
-      @opts[:upcast] << "rb_hash_aset(hCast, rb_cBignum, #{t});"
-      @opts[:upcast] << "#endif"
-    else
-      @opts[:upcast] << "rb_hash_aset(hCast, rb_c#{c}, #{t});"
-    end
+    @opts[:upcast] << "rb_hash_aset(hCast, rb_c#{c}, #{t});"
   end
 end
 
