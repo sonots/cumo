@@ -1711,4 +1711,37 @@ class BitTest < Test::Unit::TestCase
     assert_equal([0, 1, 0], (plain.~).to_a)
     assert_equal([1, 0, 1], plain.to_a, "plain not leaves it")
   end
+
+  test "comparing a bit array marked inplace leaves it as it was" do
+    base = Cumo::Bit.cast(Array.new(200) { |i| i % 3 == 0 ? 1 : 0 })
+    [base[0..1], base, base[3..70], base[(0..-1) % 7], base[[5, 6, 9]], base.reshape(20, 10).transpose].each do |view|
+      want = view.to_a
+      same = Cumo::Bit.cast(want)
+      other = ~same
+      [view.inplace, view.dup.inplace!, view.inplace.freeze, view.dup.inplace!.freeze, view.dup.freeze.inplace].each do |marked|
+        2.times do
+          assert_true(marked == same)
+          assert_true(same == marked)
+          assert_true(marked == same.inplace)
+          assert_true(marked == want)
+          assert_true(marked == Cumo::DFloat.cast(want))
+          assert_true(marked == marked)
+          assert_false(marked != same)
+          assert_false(marked == other)
+          assert_true(marked != other)
+        end
+        assert_equal([want, true, want], [marked.to_a, marked.inplace?, same.to_a])
+      end
+    end
+    zero = Cumo::Bit.cast(0).inplace
+    assert_equal([true, true], [zero == 0, zero == 0])
+  end
+
+  test "eq still writes into a bit array marked inplace" do
+    other = Cumo::Bit[0, 0, 1]
+    left = Cumo::Bit[0, 1, 1].inplace
+    right = Cumo::Bit[0, 1, 1].inplace
+    assert_equal([[1, 0, 1]] * 2, [left.eq(other).to_a, left.to_a])
+    assert_equal([[1, 0, 1]] * 2, [other.eq(right).to_a, right.to_a])
+  end
 end

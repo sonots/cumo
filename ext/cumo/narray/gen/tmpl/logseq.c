@@ -123,6 +123,11 @@ static VALUE
 
     g = ALLOCA_N(logseq_opt_t,1);
     rb_scan_args(argc, args, "21", &vbeg, &vstep, &vbase);
+<% if is_object %>
+    vbeg = cumo_na_without_inplace(vbeg);
+    vstep = cumo_na_without_inplace(vstep);
+    vbase = cumo_na_without_inplace(vbase);
+<% end %>
     g->beg = SEQ_NUM_TO_DTYPE(vbeg);
     g->step = SEQ_NUM_TO_DTYPE(vstep);
     g->end = g->beg;

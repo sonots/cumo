@@ -703,7 +703,7 @@ cumo_na_one_element_to_num(VALUE v)
 }
 
 // An operation on an array marked inplace would write into it.
-static VALUE
+VALUE
 cumo_na_without_inplace(VALUE v)
 {
     if (CumoIsNArray(v) && CUMO_TEST_INPLACE(v)) {
@@ -3174,6 +3174,13 @@ cumo_na_equal(VALUE self, volatile VALUE other)
     }
     if (na1->size == 0) {
       return Qtrue;
+    }
+    // eq would write its answer into a Bit marked inplace.
+    if (rb_obj_is_kind_of(self, cumo_cBit)) {
+        self = cumo_na_without_inplace(self);
+    }
+    if (rb_obj_is_kind_of(other, cumo_cBit)) {
+        other = cumo_na_without_inplace(other);
     }
     vbool = rb_funcall(self, cumo_id_eq, 1, other);
     return (rb_funcall(vbool, cumo_id_count_false_cpu, 0)==INT2FIX(0)) ? Qtrue : Qfalse;
