@@ -1499,6 +1499,8 @@ module Cumo
     def reduce_abs(a, reduction, **)
       return a.__send__(:"abs_#{reduction}", **) if BLAS_CLASSES.value?(a.class)
 
+      # The smallest value of a type has no absolute value in that type.
+      a = Int64.cast(a) if [Int32, Int16, Int8].include?(a.class)
       a.abs.__send__(reduction, **)
     end
 

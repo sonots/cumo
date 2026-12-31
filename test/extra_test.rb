@@ -1088,7 +1088,11 @@ class NArrayExtraTest < CumoTestBase
   end
 
   def test_dot_of_bit_with_numbers
-    [3, 2.5, 2i].each { |v| assert_equal(v, Cumo::Bit.cast(1).dot(v)) }
+    { 3 => Cumo::Int32, -2**31 => Cumo::Int32, 2**31 => Cumo::Int64, 2.5 => Cumo::DFloat, 2i => Cumo::DComplex }.each do |v, dtype|
+      assert_equal(v, Cumo::Bit.cast(1).dot(v))
+      c = Cumo::Bit[[1], [0]].dot(v)
+      assert_equal([dtype, [v, 0]], [c.class, c.to_a])
+    end
     c = Cumo::Bit[[1, 0], [1, 1]].dot([3, 4])
     assert_equal([Cumo::Int32, [3, 7]], [c.class, c.to_a])
     c = Cumo::Bit[[1, 0], [1, 1]].dot([1.5, 2])
@@ -1099,9 +1103,31 @@ class NArrayExtraTest < CumoTestBase
   def test_dot_of_bit_with_inplace_flag
     a = Cumo::Bit.cast(1).inplace!
     b = Cumo::DFloat.cast(3).inplace!
-    c = a.dot(b).inplace!
+    c = a.dot(b)
+    assert_equal([true, true, false], [a, b, c].map(&:inplace?))
     c.store(5)
     assert_equal([[1], [3.0]], [a.to_a, b.to_a])
+  end
+
+  def test_dot_of_bit_with_a_subclass
+    [Cumo::Int32, Cumo::DFloat].each do |dtype|
+      klass = Class.new(dtype)
+      b = klass.new(2).store([3, 4])
+      assert_equal(3, Cumo::Bit[1, 0].dot(b))
+      assert_equal([3, 7], Cumo::Bit[[1, 0], [1, 1]].dot(b).to_a)
+      assert_equal(5, Cumo::Bit.cast(1).dot(klass.new.store(5)))
+      assert_equal(3, Class.new(Cumo::Bit).new(2).store([1, 0]).dot(dtype[3, 4]))
+    end
+  end
+
+  def test_dot_of_zero_dimensional_bit_is_a_product
+    # A sum that starts from zero would lose the sign.
+    assert_equal(-Float::INFINITY, 1 / Float(Cumo::Bit.cast(0).dot(Cumo::DFloat.cast(-1))))
+  end
+
+  def test_dot_of_two_bits_is_not_defined
+    [Cumo::Bit[1, 0], [true, false]].each { |b| assert_raise(NoMethodError) { Cumo::Bit[1, 0].dot(b) } }
+    assert_raise(NoMethodError) { Cumo::Bit.cast(1).dot(Cumo::Bit.cast(1)) }
   end
 
   def test_inner

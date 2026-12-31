@@ -1450,14 +1450,16 @@ module Cumo
     #   length, even where one of them has length 1
 
     def dot(b)
-      b = NArray.asarray(b) if is_a?(Bit) && !b.is_a?(NArray)
+      if is_a?(Bit)
+        # Bit has neither * nor mulsum.
+        b = NArray.asarray(b) unless b.is_a?(NArray)
+        return b.class.cast(self).dot(b) unless b.is_a?(Bit)
+      end
       t = self.class::UPCAST[b.class]
       # Cumo::Bit names every other type but no table names Bit, so a pair can be
       # declared on one side only. cumo_na_upcast reads both tables; do the same
       # here, or the pair silently takes the slow route.
       t ||= b.class::UPCAST[self.class] if b.is_a?(NArray)
-      # Bit has neither * nor mulsum.
-      return t.cast(self).dot(b) if is_a?(Bit) && t && t != Bit
       if ndim == 0 && b.is_a?(NArray) && b.ndim == 0
         # The product must not overwrite an array with the inplace flag. A view
         # is taken only then, because it moves a number kept on the host to the

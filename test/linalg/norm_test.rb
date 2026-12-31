@@ -334,6 +334,17 @@ class LinalgNormTest < Test::Unit::TestCase
     end
   end
 
+  test "the smallest integer of a type is normed by its absolute value" do
+    [Cumo::Int8, Cumo::Int16, Cumo::Int32].each do |type|
+      big = -type::MIN
+      a = type[[type::MIN, 1], [2, 3]]
+      assert_equal([big + 1, big, 1], [1, 'inf', '-inf'].map { |ord| Cumo::Linalg.norm(a[0, true], ord) }, type.to_s)
+      assert_equal([[big + 2, 4], [big, 3]], [1, 'inf'].map { |ord| Cumo::Linalg.norm(a, ord, axis: 0).to_a }, type.to_s)
+      assert_equal([4, 5], [-1, '-inf'].map { |ord| Cumo::Linalg.norm(a, ord) }, type.to_s)
+    end
+    assert_equal([2**31, 2**31], [1, 'inf'].map { |ord| Cumo::Linalg.norm([-2**31, 0], ord) })
+  end
+
   test "the whole array is scaled so its squares do not overflow or underflow" do
     assert_in_delta(Math.sqrt(2) * 1e200, Cumo::Linalg.norm(Cumo::DFloat[1e200, 1e200]), 1e188)
     assert_in_delta(Math.sqrt(10) * 1e-200, Cumo::Linalg.norm(Cumo::DFloat[[1e-200, 3e-200]]), 1e-212)
