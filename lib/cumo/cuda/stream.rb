@@ -154,10 +154,10 @@ module Cumo::CUDA
     # stream can have queued a write to that memory, and what is handed back is
     # the free buffers of it: what a buffer still partly in use holds waits for
     # the rest of it. The null stream is left as it is. A stream that is
-    # current in a thread of this Ractor is refused, and stays usable. Calling
-    # it again does nothing.
+    # current in a thread of this Ractor is refused, and stays usable. One that
+    # is already destroyed is left as it is.
     def destroy
-      return if @ptr.nil? || null?
+      return if null? || !live?
       unless Runtime.destroy_stream(@ptr, @serial)
         raise ArgumentError, "a stream that is current in a thread of this Ractor cannot be destroyed"
       end

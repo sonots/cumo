@@ -959,6 +959,13 @@ module Cumo::CUDA
       omit("the driver did not give the handle again")
     end
 
+    # The waits for the device that the block asks Runtime for.
+    def waits(&)
+      calls = []
+      TracePoint.new(:c_call) { |t| calls << t.method_id if t.method_id == :cudaDeviceSynchronize }.enable(&)
+      calls
+    end
+
     test "a stream whose handle is another's by now is refused" do
       [->(s) { Runtime.cudaStreamDestroy(s.ptr) }, ->(s) { s.dup.destroy }].each do |let_go|
         old = nil
@@ -976,8 +983,7 @@ module Cumo::CUDA
         ].each do |use|
           assert_raise_message("the stream is destroyed") { use.call }
         end
-        assert_nothing_raised { old.destroy }
-        assert_nil(old.ptr)
+        assert_equal([], waits { old.destroy })
         assert_same(taken, taken.with { Stream.current })
         assert_equal(true, taken.synchronize.done?)
       end
@@ -999,22 +1005,27 @@ module Cumo::CUDA
           assert_raise_message("the event is destroyed") { use.call }
         end
         assert_nothing_raised { old.destroy }
-        assert_nil(old.ptr)
         assert_equal(true, taken.record.synchronize.done?)
       end
     end
 
     test "an event that took the handle of a dropped one is not destroyed for it" do
+      taken = 0
       10.times do
+        GC.disable
         handle = Thread.new { Event.new.handle }.value
         Runtime.cudaEventDestroy(handle)
         events = Array.new(32) { Runtime.cudaEventCreateWithFlags(Runtime::CUDA_EVENT_DEFAULT) }
+        taken += 1 if events.include?(handle)
+        GC.enable
         GC.start
         Event.new.destroy
         assert_nothing_raised { events.each { |event| Runtime.cudaEventQuery(event) } }
       ensure
+        GC.enable
         events&.each { |event| Runtime.destroy_event(event, Runtime.event_serial(event)) }
       end
+      omit("the driver did not give the handle again") if taken.zero?
     end
 
     # It raised for the previous stream instead, and left the stream of the block
