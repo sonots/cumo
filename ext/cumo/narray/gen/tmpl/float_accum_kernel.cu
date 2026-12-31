@@ -243,7 +243,7 @@ void cumo_<%=type_name%>_abs_sum_kernel_launch(cumo_na_reduction_arg_t* arg)
 <% if kernel_part?("abs_max") %>
 void cumo_<%=type_name%>_abs_max_kernel_launch(cumo_na_reduction_arg_t* arg)
 {
-    using impl = cumo_<%=type_name%>_abs_extremum_of<cumo_<%=type_name%>_extremum_rules::Max>;
+    using impl = cumo_<%=type_name%>_abs_extremum_of<cumo_<%=type_name%>_extremum_nan_rules::Max>;
     cumo_reduce_split<dtype, dtype, impl>(*arg, impl{});
 }
 <% end %>
@@ -251,7 +251,7 @@ void cumo_<%=type_name%>_abs_max_kernel_launch(cumo_na_reduction_arg_t* arg)
 <% if kernel_part?("abs_min") %>
 void cumo_<%=type_name%>_abs_min_kernel_launch(cumo_na_reduction_arg_t* arg)
 {
-    using impl = cumo_<%=type_name%>_abs_extremum_of<cumo_<%=type_name%>_extremum_rules::Min>;
+    using impl = cumo_<%=type_name%>_abs_extremum_of<cumo_<%=type_name%>_extremum_nan_rules::Min>;
     cumo_reduce_split<dtype, dtype, impl>(*arg, impl{});
 }
 <% end %>

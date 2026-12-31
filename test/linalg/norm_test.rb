@@ -242,7 +242,8 @@ class LinalgNormTest < Test::Unit::TestCase
       [nil, 0, 1].each do |axis|
         options = axis ? { axis: axis, keepdims: true } : {}
         %i[sum max min].each do |name|
-          expected = a.abs.public_send(name, **options)
+          nan = name == :sum ? {} : { nan: true }
+          expected = a.abs.public_send(name, **options, **nan)
           actual = a.__send__(:"abs_#{name}", **options)
           assert_equal(expected.class, actual.class)
           expected, actual = [expected, actual].map { |x| [x.is_a?(Cumo::NArray) ? x.to_a : x].flatten.map { |v| v.nan? ? :nan : v } }
@@ -273,6 +274,35 @@ class LinalgNormTest < Test::Unit::TestCase
           end
         end
       end
+    end
+  end
+
+  test "a NaN reaches the norm of its own vector or matrix only" do
+    [Cumo::SFloat, Cumo::DFloat, Cumo::SComplex, Cumo::DComplex].each do |type|
+      t = type.new(3, 4, 2049).fill(-2)
+      t[1, 2, 7] = Float::NAN
+      [1, -1, 'inf', '-inf'].each do |ord|
+        norms = Cumo::Linalg.norm(t, ord, axis: [1, 2])
+        assert_equal([0, 1, 0], norms.isnan.to_a, "#{type} #{ord}")
+      end
+      ['inf', '-inf', 1, 2, 3].each do |ord|
+        rows = Cumo::Linalg.norm(t[1, true, true].dup, ord, axis: 1)
+        assert_equal([0, 0, 1, 0], rows.isnan.to_a, "#{type} #{ord}")
+        columns = Cumo::Linalg.norm(t[1, true, true].dup, ord, axis: 0)
+        assert_equal([7], columns.isnan.where.to_a, "#{type} #{ord}")
+      end
+      assert_equal(3, Cumo::Linalg.norm(type[1, Float::NAN, 0, 2], 0).real)
+    end
+  end
+
+  test "infinities are no NaN to the norms that take the largest or the smallest" do
+    [Cumo::SFloat, Cumo::DComplex].each do |type|
+      a = type[[1, -Float::INFINITY], [2, 3]]
+      assert_equal([Float::INFINITY, 3.0], [1, -1].map { |ord| Cumo::Linalg.norm(a, ord) })
+      assert_equal([Float::INFINITY, 5.0], %w[inf -inf].map { |ord| Cumo::Linalg.norm(a, ord) })
+      assert_equal([Float::INFINITY, 1.0], %w[inf -inf].map { |ord| Cumo::Linalg.norm(a.flatten, ord) })
+      all = type.new(5).fill(Float::INFINITY)
+      assert_equal([Float::INFINITY] * 2, %w[inf -inf].map { |ord| Cumo::Linalg.norm(all, ord) })
     end
   end
 

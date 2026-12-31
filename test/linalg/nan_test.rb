@@ -151,7 +151,9 @@ class LinalgNaNTest < Test::Unit::TestCase
       [1, 2, 3, 40].each do |size|
         positions(size).each do |index|
           a = matrix_with(type, size, Float::NAN, *index)
-          [2, -2, 'nuc'].each { |ord| assert_true(Cumo::Linalg.norm(a, ord).nan?, "#{type} #{size} #{index} #{ord}") }
+          [2, -2, 'nuc', 1, -1, 'inf', '-inf', 'fro', nil].each do |ord|
+            assert_true(Cumo::Linalg.norm(a, ord).nan?, "#{type} #{size} #{index} #{ord}")
+          end
         end
       end
     end

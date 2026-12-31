@@ -612,7 +612,7 @@ end
 
 if %w[sfloat dfloat scomplex dcomplex].include?(get(:type_name))
   [%w[abs_sum sum], %w[abs_max largest], %w[abs_min smallest]].each do |name, what|
-    desc = "Returns the #{what} of the absolute values of the elements, without making an array of them. Cumo::Linalg.norm uses it."
+    desc = "Returns the #{what} of the absolute values of the elements, without making an array of them. A NaN makes the result a NaN. Cumo::Linalg.norm uses it."
     if is_complex
       accum name, "rtype", "cRT", private: true, nan_forms: false, desc: desc
     else
