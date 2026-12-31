@@ -23,8 +23,8 @@ typedef struct {
     rb_nativethread_lock_t lock;
     // The driver hands an address out again soon after a destroy, so what a
     // handle is numbered on the way in is what tells it from the one that
-    // held the same address before it. The current stream of a thread is
-    // compared this way; a handle that Ruby holds is not.
+    // held the same address before it. The current stream of a thread, a
+    // Stream and an Event are compared this way; a bare Integer is not.
     size_t serials;
 } cumo_cuda_handle_set_t;
 

@@ -15,8 +15,8 @@ module Cumo::CUDA
     attr_reader :ptr
 
     # @private
-    def self.destroyer(ptr)
-      proc { Runtime.cudaEventDestroy(ptr) rescue nil }
+    def self.destroyer(ptr, serial)
+      proc { Runtime.destroy_event(ptr, serial) rescue nil }
     end
 
     # blocking: makes synchronize sleep rather than spin; timing: false
@@ -27,12 +27,13 @@ module Cumo::CUDA
       flags |= Runtime::CUDA_EVENT_DISABLE_TIMING unless timing
       LIVE.sweep
       @ptr = Runtime.cudaEventCreateWithFlags(flags)
-      LIVE.own(@ptr, self, self.class.destroyer(@ptr))
+      @serial = Runtime.event_serial(@ptr)
+      LIVE.own(@ptr, self, self.class.destroyer(@ptr, @serial))
     end
 
     # The handle of an event that has not been destroyed.
     def handle
-      raise ArgumentError, "the event is destroyed" if @ptr.nil?
+      raise ArgumentError, "the event is destroyed" unless live?
       @ptr
     end
 
@@ -61,10 +62,18 @@ module Cumo::CUDA
     # Destroys the event. Calling it again does nothing.
     def destroy
       return if @ptr.nil?
-      Runtime.cudaEventDestroy(@ptr)
+      Runtime.destroy_event(@ptr, @serial)
       LIVE.delete(@ptr) if LIVE[@ptr].equal?(self)
       ObjectSpace.undefine_finalizer(self)
       @ptr = nil
+    end
+
+    private
+
+    # Whether the event is still there. It may have been destroyed through its
+    # handle or through a dup, and the driver gives the same handle again.
+    def live?
+      !@ptr.nil? && Runtime.event_serial(@ptr) == @serial
     end
   end
 

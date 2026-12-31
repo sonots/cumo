@@ -14,24 +14,39 @@ module Cumo::CUDA
 
     attr_reader :ptr
 
+    # Tells the stream from a later one that the driver gives the same handle.
+    # @private
+    attr_reader :serial
+
     # The null stream, the default stream of CUDA.
     def self.null
-      @null ||= allocate.tap { |s| s.instance_variable_set(:@ptr, 0) }
+      @null ||= of(0, 0)
     end
 
-    # The Stream whose handle is the thread's current stream.
+    # The Stream that is the thread's current stream.
     def self.current
-      ptr = Runtime.current_stream
+      ptr, serial = Runtime.stream_binding
       return null if ptr == 0
-      LIVE[ptr] ||= allocate.tap { |s| s.instance_variable_set(:@ptr, ptr) }
+      owner = LIVE[ptr]
+      return owner if owner && owner.serial == serial
+      stream = of(ptr, serial)
+      LIVE[ptr] = stream if stream.live?
+      stream
     end
 
     # @private
-    def self.destroyer(ptr)
-      serial = Runtime.stream_serial(ptr)
+    def self.of(ptr, serial)
+      allocate.tap do |s|
+        s.instance_variable_set(:@ptr, ptr)
+        s.instance_variable_set(:@serial, serial)
+      end
+    end
+
+    # @private
+    def self.destroyer(ptr, serial)
       proc do
         # Not while a thread has the stream current.
-        next false unless Runtime.destroy_collected_stream(ptr, serial)
+        next false unless Runtime.destroy_stream(ptr, serial)
         # Handing it back is what waits, and a program that works on the null
         # stream alone never waits for the device: without this the memory of
         # a stream nobody destroyed would be neither reusable nor returnable.
@@ -46,7 +61,8 @@ module Cumo::CUDA
       flags = non_blocking ? Runtime::CUDA_STREAM_NON_BLOCKING : Runtime::CUDA_STREAM_DEFAULT
       LIVE.sweep
       @ptr = Runtime.cudaStreamCreateWithFlags(flags)
-      LIVE.own(@ptr, self, self.class.destroyer(@ptr))
+      @serial = Runtime.stream_serial(@ptr)
+      LIVE.own(@ptr, self, self.class.destroyer(@ptr, @serial))
     end
 
     # Returns true for the null stream, the one Stream.null returns.
@@ -54,15 +70,22 @@ module Cumo::CUDA
       @ptr == 0
     end
 
+    # Whether the stream is still there. It may have been destroyed through its
+    # handle or through a dup.
+    # @private
+    def live?
+      !@ptr.nil? && Runtime.stream_serial(@ptr) == @serial
+    end
+
     # The handle of a stream that has not been destroyed.
     def handle
-      raise ArgumentError, "the stream is destroyed" if @ptr.nil?
+      raise ArgumentError, "the stream is destroyed" unless live?
       @ptr
     end
 
     # Makes this the current stream of the thread until another is used.
     def use
-      Runtime.current_stream = handle
+      Runtime.bind_stream(handle, @serial)
       self
     end
 
@@ -71,26 +94,34 @@ module Cumo::CUDA
     # is ordered after what the previous stream had queued, and nothing the
     # block started is left running once it returns. The null stream is the
     # exception. The host does not wait for it, and the previous stream is
-    # ordered after what the block queued on the null stream instead.
+    # ordered after what the block queued on the null stream instead. A
+    # previous stream that the block destroyed is put back as well, and what
+    # is launched on it raises ArgumentError.
     def with
       before = Stream.current
-      if before.handle != handle
+      raise ArgumentError, "the current stream has been destroyed" unless before.live?
+      ptr = before.ptr
+      serial = before.serial
+      if ptr != handle
         wait_event(before.record(Event.new(timing: false)))
       end
-      Runtime.current_stream = handle
+      use
       begin
         yield self
       ensure
         begin
-          if !null?
+          if !live?
+            # There is no stream left to wait for, only the device.
+            Runtime.cudaDeviceSynchronize
+          elsif !null?
             synchronize
-          elsif before.handle != handle
+          elsif !before.null? && before.live?
             # A non-blocking stream is not ordered after the null stream by
             # itself, so it waits for the block's work there on the device.
             before.wait_event(record(Event.new(timing: false)))
           end
         ensure
-          Runtime.current_stream = before.handle
+          Runtime.bind_stream(ptr, serial)
         end
       end
     end
@@ -123,20 +154,12 @@ module Cumo::CUDA
     # stream can have queued a write to that memory, and what is handed back is
     # the free buffers of it: what a buffer still partly in use holds waits for
     # the rest of it. The null stream is left as it is. A stream that is
-    # current in a thread of this Ractor is refused, and stays usable.
+    # current in a thread of this Ractor is refused, and stays usable. Calling
+    # it again does nothing.
     def destroy
       return if @ptr.nil? || null?
-      ptr = @ptr
-      begin
-        Runtime.cudaStreamDestroy(ptr)
-      rescue Cumo::CUDA::RuntimeError
-        # The handle is out of the live set whatever CUDA answered, so this
-        # object may not name it again: the driver hands the address out
-        # again, and destroying it then would take another stream down. An
-        # ArgumentError leaves the stream as it was, and is refused for one
-        # that is still ours.
-        forget
-        raise
+      unless Runtime.destroy_stream(@ptr, @serial)
+        raise ArgumentError, "a stream that is current in a thread of this Ractor cannot be destroyed"
       end
       forget
       Runtime.cudaDeviceSynchronize
