@@ -692,7 +692,7 @@ cumo_na_s_ones(int argc, VALUE *argv, VALUE klass)
 
 
 // The width of two arrays, such as x.min and x.max, would wrap in a small integer
-// type, and would be written into an array marked inplace.
+// type.
 static VALUE
 cumo_na_one_element_to_num(VALUE v)
 {
@@ -700,6 +700,17 @@ cumo_na_one_element_to_num(VALUE v)
         return rb_funcall(v, cumo_id_aref_cpu, 1, INT2FIX(0));
     }
     return cumo_na_extract_dim0(v);
+}
+
+// An operation on an array marked inplace would write into it.
+static VALUE
+cumo_na_without_inplace(VALUE v)
+{
+    if (CumoIsNArray(v) && CUMO_TEST_INPLACE(v)) {
+        v = cumo_na_make_view(v);
+        CUMO_UNCUMO_SET_INPLACE(v);
+    }
+    return v;
 }
 
 /*
@@ -734,8 +745,8 @@ cumo_na_s_linspace(int argc, VALUE *argv, VALUE klass)
         vsize = INT2FIX(100);
     }
 
-    vx1 = cumo_na_one_element_to_num(vx1);
-    vx2 = cumo_na_one_element_to_num(vx2);
+    vx1 = cumo_na_without_inplace(cumo_na_one_element_to_num(vx1));
+    vx2 = cumo_na_without_inplace(cumo_na_one_element_to_num(vx2));
     obj = rb_funcall(vx2, '-', 1, vx1);
     vstep = (n == 1) ? rb_funcall(obj, '*', 1, DBL2NUM(0))
                      : rb_funcall(obj, '/', 1, DBL2NUM(n-1));
@@ -783,9 +794,10 @@ cumo_na_s_logspace(int argc, VALUE *argv, VALUE klass)
     if (vbase == Qnil) {
         vbase = DBL2NUM(10);
     }
+    vbase = cumo_na_without_inplace(vbase);
 
-    vx1 = cumo_na_one_element_to_num(vx1);
-    vx2 = cumo_na_one_element_to_num(vx2);
+    vx1 = cumo_na_without_inplace(cumo_na_one_element_to_num(vx1));
+    vx2 = cumo_na_without_inplace(cumo_na_one_element_to_num(vx2));
     obj = rb_funcall(vx2, '-', 1, vx1);
     vstep = (n == 1) ? rb_funcall(obj, '*', 1, DBL2NUM(0))
                      : rb_funcall(obj, '/', 1, DBL2NUM(n-1));
