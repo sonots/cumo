@@ -602,19 +602,22 @@ rb_cudaStreamCreateWithFlags(VALUE self, VALUE flags)
     return SIZET2NUM((size_t)stream);
 }
 
-static void
+// Answers whether the stream was there. It takes the serial the stream was
+// checked as, since the address can be let go and handed out again for another
+// one while the threads are being read.
+static int
 destroy_stream(size_t given, size_t serial)
 {
-    // The serial it was checked as, since the address can be let go and handed
-    // out again for another stream while the threads are being read.
-    cudaStream_t handle = (cudaStream_t)cumo_cuda_handle_take_serial(&streams, given, serial, "cudaStream_t");
+    cudaStream_t handle = (cudaStream_t)given;
 
+    if (!cumo_cuda_handle_set_remove(&streams, given, serial)) { return 0; }
     // Every thread asks the live set for its current stream again from here.
     cumo_atomic_size_fetch_add(&stream_bind_epoch, 1);
     // Ahead of the destroy, which is what lets the driver hand the address out
     // again.
     cumo_cuda_memory_pool_retire_stream(handle);
     cumo_cuda_runtime_check_status(cudaStreamDestroy(handle));
+    return 1;
 }
 
 /*
@@ -649,7 +652,9 @@ rb_cudaStreamDestroy(VALUE self, VALUE stream)
     if (serial != 0 && stream_in_use_p((cudaStream_t)given, serial)) {
         rb_raise(rb_eArgError, "a stream that is current in a thread of this Ractor cannot be destroyed");
     }
-    destroy_stream(given, serial);
+    if (!destroy_stream(given, serial)) {
+        rb_raise(rb_eArgError, "not a live cudaStream_t");
+    }
     return Qnil;
 }
 
@@ -828,9 +833,9 @@ rb_destroy_event(VALUE self, VALUE event, VALUE serial)
 {
     size_t given = NUM2SIZET(event), number = NUM2SIZET(serial);
 
-    if (number == 0 || cumo_cuda_handle_set_serial(&events, given) != number) { return Qnil; }
-    given = cumo_cuda_handle_take_serial(&events, given, number, "cudaEvent_t");
-    cumo_cuda_runtime_check_status(cudaEventDestroy((cudaEvent_t)given));
+    if (cumo_cuda_handle_set_remove(&events, given, number)) {
+        cumo_cuda_runtime_check_status(cudaEventDestroy((cudaEvent_t)given));
+    }
     return Qnil;
 }
 

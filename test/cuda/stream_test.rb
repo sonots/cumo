@@ -1028,6 +1028,21 @@ module Cumo::CUDA
       omit("the driver did not give the handle again") if taken.zero?
     end
 
+    # What is destroyed before its serial is read has none.
+    test "a stream or an event without a serial is a destroyed one" do
+      ptr = Runtime.cudaStreamCreateWithFlags(Runtime::CUDA_STREAM_DEFAULT)
+      Runtime.cudaStreamDestroy(ptr)
+      Runtime.bind_stream(ptr, 0)
+      assert_raise_message("the stream is destroyed") { Stream.current.handle }
+      assert_raise_message("the current stream has been destroyed") { Cumo::SFloat.new(4).seq }
+      Stream.null.use
+      create = TracePoint.new(:c_return) do |t|
+        Runtime.cudaEventDestroy(t.return_value) if t.method_id == :cudaEventCreateWithFlags
+      end
+      event = create.enable { Event.new }
+      assert_raise_message("the event is destroyed") { event.handle }
+    end
+
     # It raised for the previous stream instead, and left the stream of the block
     # current.
     test "Stream#with ends as its block does where that destroys the previous stream" do
@@ -1048,21 +1063,37 @@ module Cumo::CUDA
       end
     end
 
-    test "Stream#with does not put another stream back for the previous one" do
+    test "Stream#with waits for the device where its own stream is gone" do
       inner = Stream.new
-      previous = nil
-      taken = another_with_the_handle(Stream) do
-        Stream.null.use
-        previous = Stream.new.use.ptr
-        inner.with { Runtime.cudaStreamDestroy(previous) }
-        previous
+      [
+        ->(s) { s.with { inner.with { Runtime.cudaStreamDestroy(s.ptr) } } },
+        ->(s) { s.with { Stream.null.with { Runtime.cudaStreamDestroy(s.ptr) } } }
+      ].each do |destroyed_inside|
+        assert_equal([:cudaDeviceSynchronize], waits { destroyed_inside.call(Stream.new) })
       end
-      assert_equal(taken.ptr, Runtime.current_stream)
-      assert_not_same(taken, Stream.current)
-      assert_raise_message("the current stream has been destroyed") { Cumo::SFloat.new(4).seq }
-      taken.use
-      assert_same(taken, Stream.current)
-      assert_equal(6.0, Cumo::SFloat.new(4).seq.sum.to_f)
+    end
+
+    test "Stream#with does not put another stream back for the previous one" do
+      [Stream.new, Stream.null].each do |within|
+        taken = nil
+        10.times do
+          previous = Stream.new.use.ptr
+          within.with do
+            Runtime.cudaStreamDestroy(previous)
+            taken = Array.new(32) { Stream.new }.find { |s| s.ptr == previous }
+          end
+          break if taken
+          Stream.null.use
+        end
+        omit("the driver did not give the handle again") unless taken
+        assert_equal(taken.ptr, Runtime.current_stream)
+        assert_not_same(taken, Stream.current)
+        assert_raise_message("the current stream has been destroyed") { Cumo::SFloat.new(4).seq }
+        taken.use
+        assert_same(taken, Stream.current)
+        assert_equal(6.0, Cumo::SFloat.new(4).seq.sum.to_f)
+        Stream.null.use
+      end
     end
 
     test "Stream.current is one object for a stream made through Runtime" do
@@ -1074,6 +1105,25 @@ module Cumo::CUDA
       Stream.null.use
       assert_nothing_raised { current.destroy }
       assert_raise(ArgumentError) { Runtime.cudaStreamSynchronize(handle) }
+    end
+
+    test "Stream.current is not a destroyed stream that had the handle before" do
+      checked = 10.times.any? do
+        old = Stream.new
+        Runtime.cudaStreamDestroy(old.ptr)
+        handles = Array.new(32) { Runtime.cudaStreamCreateWithFlags(Runtime::CUDA_STREAM_DEFAULT) }
+        next unless handles.include?(old.ptr)
+        Runtime.current_stream = old.ptr
+        current = Stream.current
+        assert_not_same(old, current)
+        assert_same(current, Stream.current)
+        assert_equal(true, current.synchronize.done?)
+        true
+      ensure
+        Stream.null.use
+        handles&.each { |handle| Runtime.cudaStreamDestroy(handle) }
+      end
+      omit("the driver did not give the handle again") unless checked
     end
 
     # Destroying a stream converted its handle three times, so a to_int that

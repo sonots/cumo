@@ -73,7 +73,7 @@ module Cumo::CUDA
     # Whether the event is still there. It may have been destroyed through its
     # handle or through a dup, and the driver gives the same handle again.
     def live?
-      !@ptr.nil? && Runtime.event_serial(@ptr) == @serial
+      !@ptr.nil? && @serial.positive? && Runtime.event_serial(@ptr) == @serial
     end
   end
 

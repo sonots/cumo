@@ -109,28 +109,22 @@ cumo_cuda_handle_take(cumo_cuda_handle_set_t *set, VALUE v, const char *what)
     return handle;
 }
 
-// Same, and only for the handle that is still the one the serial was read for:
-// an address goes back to the driver on a destroy and comes out of the next
-// create, so what holds it now may no longer be what the caller looked at.
-// Takes the converted handle, so asking runs no Ruby.
-static inline size_t
-cumo_cuda_handle_take_serial(cumo_cuda_handle_set_t *set, size_t handle, size_t serial, const char *what)
+// Forgets the handle only if it is still the one the serial was read for, and
+// answers whether it was: an address goes back to the driver on a destroy and
+// comes out of the next create, so what holds it now may no longer be what the
+// caller looked at. Takes the converted handle, so asking runs no Ruby.
+static inline int
+cumo_cuda_handle_set_remove(cumo_cuda_handle_set_t *set, size_t handle, size_t serial)
 {
     st_data_t key = (st_data_t)handle;
     st_data_t found = 0;
+    int same;
 
     rb_nativethread_lock_lock(&set->lock);
-    if (st_lookup(set->table, key, &found) && (size_t)found == serial) {
-        st_delete(set->table, &key, 0);
-    } else {
-        found = 0;
-    }
+    same = st_lookup(set->table, key, &found) && (size_t)found == serial;
+    if (same) { st_delete(set->table, &key, 0); }
     rb_nativethread_lock_unlock(&set->lock);
-
-    if (found == 0) {
-        rb_raise(rb_eArgError, "not a live %s", what);
-    }
-    return handle;
+    return same;
 }
 
 #if defined(__cplusplus)

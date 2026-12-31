@@ -74,7 +74,7 @@ module Cumo::CUDA
     # handle or through a dup.
     # @private
     def live?
-      !@ptr.nil? && Runtime.stream_serial(@ptr) == @serial
+      null? || (!@ptr.nil? && @serial.positive? && Runtime.stream_serial(@ptr) == @serial)
     end
 
     # The handle of a stream that has not been destroyed.
