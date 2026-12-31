@@ -293,7 +293,8 @@ cusolver_work(cusolver_call_t *c, size_t size)
 
 // Looks for a NaN in the m by n matrix a before cuSOLVER overwrites it, for
 // read_info to read back with the info. The getrf of CUDA 12.9 takes a NaN for
-// zero, and the info says nothing of it.
+// zero, and the info says nothing of it. Called after the work is taken, since
+// that can run Ruby, which can call cuSOLVER on this thread and write its mark.
 static void
 find_nan(cusolver_call_t *c, int64_t m, int64_t n, char uplo)
 {
@@ -336,12 +337,12 @@ getrf_body(VALUE arg)
     size_t d_size = 0;
     size_t h_size = 0;
 
-    if (!c->allows_nan) find_nan(c, c->m, c->n, 0);
     check_call(cusolverDnXgetrf_bufferSize(
             c->ctx.handle, c->ctx.params, c->m, c->n, c->dtype, c->a, c->m, c->dtype, &d_size, &h_size));
     c->d_info = c->ctx.scratch->info;
     if (d_size > 0) c->d_work = cusolver_work(c, d_size);
     if (h_size > 0) c->h_work = cusolver_host_work(c, h_size);
+    if (!c->allows_nan) find_nan(c, c->m, c->n, 0);
     cumo_cuda_cusolver_check_status(cusolverDnXgetrf(
             c->ctx.handle, c->ctx.params, c->m, c->n, c->dtype, c->a, c->m, c->ipiv,
             c->dtype, c->d_work, d_size, c->h_work, h_size, c->d_info));
@@ -368,12 +369,12 @@ potrf_body(VALUE arg)
     size_t d_size = 0;
     size_t h_size = 0;
 
-    if (!c->skip_info) find_nan(c, c->n, c->n, uplo_letter(c->uplo));
     check_call(cusolverDnXpotrf_bufferSize(
             c->ctx.handle, c->ctx.params, c->uplo, c->n, c->dtype, c->a, c->n, c->dtype, &d_size, &h_size));
     c->d_info = c->ctx.scratch->info;
     if (d_size > 0) c->d_work = cusolver_work(c, d_size);
     if (h_size > 0) c->h_work = cusolver_host_work(c, h_size);
+    if (!c->skip_info) find_nan(c, c->n, c->n, uplo_letter(c->uplo));
     cumo_cuda_cusolver_check_status(cusolverDnXpotrf(
             c->ctx.handle, c->ctx.params, c->uplo, c->n, c->dtype, c->a, c->n,
             c->dtype, c->d_work, d_size, c->h_work, h_size, c->d_info));
@@ -515,13 +516,13 @@ gesvd_body(VALUE arg)
     size_t d_size = 0;
     size_t h_size = 0;
 
-    find_nan(c, c->m, c->n, 0);
     check_call(cusolverDnXgesvd_bufferSize(
             c->ctx.handle, c->ctx.params, c->job, c->job, c->m, c->n, c->dtype, c->a, c->m,
             stype, c->w, c->dtype, c->u, c->m, c->dtype, c->vt, ldvt, c->dtype, &d_size, &h_size));
     c->d_info = c->ctx.scratch->info;
     if (d_size > 0) c->d_work = cusolver_work(c, d_size);
     if (h_size > 0) c->h_work = cusolver_host_work(c, h_size);
+    find_nan(c, c->m, c->n, 0);
     cumo_cuda_cusolver_check_status(cusolverDnXgesvd(
             c->ctx.handle, c->ctx.params, c->job, c->job, c->m, c->n, c->dtype, c->a, c->m,
             stype, c->w, c->dtype, c->u, c->m, c->dtype, c->vt, ldvt, c->dtype,
@@ -1355,19 +1356,19 @@ sytrf_body(VALUE arg)
     size_t h_size = 0;
 #endif
 
-    find_nan(c, c->n, c->n, uplo_letter(c->uplo));
     c->d_info = c->ctx.scratch->info;
 #ifdef CUMO_CUSOLVER_HETRF
     if (c->job == 'H') {
         size_t elsize = c->dtype == CUDA_C_32F ? sizeof(cuComplex) : sizeof(cuDoubleComplex);
-        cumo_cuda_runtime_check_status(cudaMemset2DAsync(
-                (char*)c->a + elsize / 2, elsize * (size_t)(c->n + 1), 0, elsize / 2, (size_t)c->n,
-                cumo_cuda_stream()));
         check_call(cusolverDnXhetrf_bufferSize(
                 c->ctx.handle, c->ctx.params, c->uplo, c->n, c->dtype, c->a, c->n, c->ipiv, c->dtype,
                 &d_size, &h_size));
         if (d_size > 0) c->d_work = cusolver_work(c, d_size);
         if (h_size > 0) c->h_work = cusolver_host_work(c, h_size);
+        find_nan(c, c->n, c->n, uplo_letter(c->uplo));
+        cumo_cuda_runtime_check_status(cudaMemset2DAsync(
+                (char*)c->a + elsize / 2, elsize * (size_t)(c->n + 1), 0, elsize / 2, (size_t)c->n,
+                cumo_cuda_stream()));
         cumo_cuda_cusolver_check_status(cusolverDnXhetrf(
                 c->ctx.handle, c->ctx.params, c->uplo, c->n, c->dtype, c->a, c->n, c->ipiv, c->dtype,
                 c->d_work, d_size, c->h_work, h_size, c->d_info));
@@ -1381,6 +1382,7 @@ sytrf_body(VALUE arg)
             &d_size, &h_size));
     if (d_size > 0) c->d_work = cusolver_work(c, d_size);
     if (h_size > 0) c->h_work = cusolver_host_work(c, h_size);
+    find_nan(c, c->n, c->n, uplo_letter(c->uplo));
     cumo_cuda_cusolver_check_status(cusolverDnXsytrf(
             c->ctx.handle, c->ctx.params, c->uplo, c->n, c->dtype, c->a, c->n, c->ipiv, c->dtype,
             c->d_work, d_size, c->h_work, h_size, c->d_info));
@@ -1393,6 +1395,7 @@ sytrf_body(VALUE arg)
 #define SYTRF(prefix, type)                                                                         \
             check_call(cusolverDn##prefix##sytrf_bufferSize(h, n, (type*)c->a, n, &lwork));       \
             c->d_work = cusolver_work(c, sizeof(type) * (lwork > 0 ? lwork : 1));                  \
+            find_nan(c, c->n, c->n, uplo_letter(c->uplo));                                          \
             cumo_cuda_cusolver_check_status(cusolverDn##prefix##sytrf(                               \
                     h, c->uplo, n, (type*)c->a, n, c->ipiv32, (type*)c->d_work, lwork, c->d_info));  \
             break
