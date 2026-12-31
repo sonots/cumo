@@ -1733,4 +1733,12 @@ class BitTest < Test::Unit::TestCase
       end
     end
   end
+
+  test "eq still writes into a bit array marked inplace" do
+    other = Cumo::Bit[0, 0, 1]
+    left = Cumo::Bit[0, 1, 1].inplace
+    right = Cumo::Bit[0, 1, 1].inplace
+    assert_equal([[1, 0, 1]] * 2, [left.eq(other).to_a, left.to_a])
+    assert_equal([[1, 0, 1]] * 2, [other.eq(right).to_a, right.to_a])
+  end
 end
