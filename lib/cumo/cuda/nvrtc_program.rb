@@ -4,8 +4,11 @@ require_relative 'compile_error'
 
 module Cumo::CUDA
   # CUDA source to compile with NVRTC, as Compiler does. Call destroy when it
-  # is no longer needed.
+  # is no longer needed. A program cannot be copied: dup and clone raise
+  # TypeError.
   class NVRTCProgram
+    include Uncopyable
+
     # name_expressions: names such as `kernel<float>` whose mangled names
     # lowered_name returns once the program is compiled.
     def initialize(src, name: "default_program", headers: [], include_names: [], name_expressions: [])

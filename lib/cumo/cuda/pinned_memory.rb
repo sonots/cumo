@@ -10,7 +10,11 @@ module Cumo::CUDA
   #
   # A copy in flight keeps the array alive and is waited for by read, write,
   # free and the next copy, so the bytes read are the copy's.
+  #
+  # The buffer itself cannot be copied: dup and clone raise TypeError.
   class PinnedMemory
+    include Uncopyable
+
     LIVE = LiveHandles.new
     private_constant :LIVE
 
