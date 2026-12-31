@@ -131,9 +131,6 @@ end
 have_func("exp10")
 have_func("RTYPEDDATA_GET_DATA")
 
-have_var("rb_cComplex")
-have_func("rb_thread_call_without_gvl")
-
 create_header d('include/cumo/extconf.h')
 $extconf_h = nil # nvcc does not support #include RUBY_EXTCONF_H
 
@@ -161,25 +158,26 @@ have_header('nvrtc.h')
 have_library('cublas')
 # have_library('curand')
 
-# cuDNN 8 is the first release that supports CUDA 11, which cumo requires.
+# cuDNN 8.8 is the first release that supports CUDA 12, which cumo requires.
 CUDNN_MIN_MAJOR = 8
+CUDNN_MIN_MINOR = 8
 
 def have_cudnn?
   unless have_header('cudnn.h')
     message("cuDNN header not found; building without cuDNN features\n")
     return false
   end
-  ok = checking_for("cuDNN #{CUDNN_MIN_MAJOR} or later") do
+  ok = checking_for("cuDNN #{CUDNN_MIN_MAJOR}.#{CUDNN_MIN_MINOR} or later") do
     try_compile(<<-SRC)
 #include <cudnn.h>
-#if CUDNN_MAJOR < #{CUDNN_MIN_MAJOR}
+#if CUDNN_MAJOR < #{CUDNN_MIN_MAJOR} || (CUDNN_MAJOR == #{CUDNN_MIN_MAJOR} && CUDNN_MINOR < #{CUDNN_MIN_MINOR})
 #error "cuDNN is too old"
 #endif
 int main(void) { return 0; }
     SRC
   end
   unless ok
-    message("cuDNN is older than #{CUDNN_MIN_MAJOR}.0; building without cuDNN features\n")
+    message("cuDNN is older than #{CUDNN_MIN_MAJOR}.#{CUDNN_MIN_MINOR}; building without cuDNN features\n")
     return false
   end
   unless have_library('cudnn')
@@ -197,16 +195,6 @@ end
 def have_cusolver?
   unless have_header('cusolverDn.h')
     message("cuSOLVER header not found; building without Cumo::Linalg\n")
-    return false
-  end
-  ok = checking_for("cusolverDnXgetrf in cusolverDn.h") do
-    try_compile(<<-SRC)
-#include <cusolverDn.h>
-int main(void) { return cusolverDnXgetrf == 0; }
-    SRC
-  end
-  unless ok
-    message("cuSOLVER has no 64-bit generic API; building without Cumo::Linalg\n")
     return false
   end
   unless have_library('cusolver')

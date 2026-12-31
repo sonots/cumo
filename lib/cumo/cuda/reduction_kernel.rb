@@ -108,8 +108,8 @@ module Cumo::CUDA
       identity.to_s
     end
 
-    # A 16-bit float takes the identity through a float: below compute
-    # capability 8.0, CUDA 11's __nv_bfloat16 has no constructor that an
+    # A 16-bit float takes the identity through a float: before CUDA 12.2 and
+    # below compute capability 8.0, __nv_bfloat16 has no constructor that an
     # integer picks without ambiguity. Any other type takes it as it is, which
     # keeps an integer identity past what a float holds exact.
     def identity_of(reduce_type, types)

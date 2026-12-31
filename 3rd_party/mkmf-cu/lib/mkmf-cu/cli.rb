@@ -60,15 +60,9 @@ module MakeMakefileCuda
           elsif cuda_version >= Gem::Version.new("12.8")
             # CUDA 12.8
             capability = [50, 60, 61, 62, 70, 72, 75, 80, 86, 87, 89, 90, 100, 120]
-          elsif cuda_version >= Gem::Version.new("12.0")
+          else
             # CUDA 12.0 – 12.6
             capability = [50, 60, 61, 62, 70, 72, 75, 80, 86, 87, 89, 90]
-          elsif cuda_version >= Gem::Version.new("11.8")
-            # CUDA 11.8
-            capability = [35, 50, 60, 61, 62, 70, 72, 75, 80, 86, 87, 89, 90]
-          else
-            # CUDA 11.0
-            capability = [35, 50, 60, 61, 62, 70, 72, 75, 80]
           end
         end
 

@@ -9,8 +9,8 @@ module Cumo
   module Blas
     class << self
       # Calls a.gemm with the rest of the arguments.
-      def gemm(a, *args, **kwargs)
-        a.gemm(*args, **kwargs)
+      def gemm(a, *, **)
+        a.gemm(*, **)
       end
     end
   end
@@ -1451,10 +1451,10 @@ module Cumo
       checked.reshape!(*batch, checked.shape[1])
     end
 
-    def reduce_abs(a, reduction, **options)
-      return a.__send__(:"abs_#{reduction}", **options) if BLAS_CLASSES.value?(a.class)
+    def reduce_abs(a, reduction, **)
+      return a.__send__(:"abs_#{reduction}", **) if BLAS_CLASSES.value?(a.class)
 
-      a.abs.__send__(reduction, **options)
+      a.abs.__send__(reduction, **)
     end
 
     def magnitudes(x)
@@ -1628,10 +1628,10 @@ module Cumo
       to_ruby((diagonal.eq(0) | diagonal.isnan).count_true).positive?
     end
 
-    def cusolver(routine, *args)
+    def cusolver(routine, *)
       raise NotImplementedError, 'Cumo is built without cuSOLVER' unless CUDA::Cusolver.available?
 
-      CUDA::Cusolver.__send__(routine, *args)
+      CUDA::Cusolver.__send__(routine, *)
     end
 
     def to_ruby(x)

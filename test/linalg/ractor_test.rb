@@ -9,7 +9,6 @@ class LinalgRactorTest < Test::Unit::TestCase
 
   setup do
     omit("built without cuSOLVER") unless Cumo::CUDA::Cusolver.available?
-    omit("no Ractor") unless defined?(Ractor)
   end
 
   CONCURRENT_SCRIPT = <<~RUBY

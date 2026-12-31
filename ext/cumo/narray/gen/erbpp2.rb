@@ -67,13 +67,13 @@ class ErbPP
 
   alias method_missing_alias method_missing
 
-  def method_missing(_meth_id, *args, &block)
+  def method_missing(_meth_id, *args, &)
     if args.empty?
       #$stderr.puts _meth_id.inspect
-      v = get(_meth_id, *args, &block)
+      v = get(_meth_id, *args, &)
       return v if !v.nil?
     end
-    method_missing_alias(_meth_id, *args, &block)
+    method_missing_alias(_meth_id, *args, &)
   end
 
   # ERB Loader
@@ -143,10 +143,10 @@ end
 
 
 class DefLib < ErbPP
-  def initialize(parent=nil, **opts, &block)
+  def initialize(parent=nil, **opts, &)
     opts[:erb_base] ||= 'lib'
     opts[:include_files] ||= []
-    super(parent, **opts, &block)
+    super(parent, **opts, &)
   end
   def cumo_id_assign
     ids = []
@@ -158,49 +158,49 @@ class DefLib < ErbPP
     @children.each { |c| a = c.get(:cumo_id_list); ids.concat(a) if a }
     ids.sort.uniq.map { |x| "static ID cumo_id_#{x[1]};\n" }
   end
-  def def_class(**opts, &block)
-    DefClass.new(self, **opts, &block)
+  def def_class(**opts, &)
+    DefClass.new(self, **opts, &)
   end
-  def def_module(**opts, &block)
-    DefModule.new(self, **opts, &block)
+  def def_module(**opts, &)
+    DefModule.new(self, **opts, &)
   end
 end
 
 module DeclMethod
-  def def_alloc_func(m, erb_path=nil, **opts, &block)
-    DefAllocFunc.new(self, erb_path || m, name:m, singleton:true, **opts, &block)
+  def def_alloc_func(m, erb_path=nil, **opts, &)
+    DefAllocFunc.new(self, erb_path || m, name:m, singleton:true, **opts, &)
   end
   def undef_alloc_func
     UndefAllocFunc.new(self)
   end
-  def def_method(m, erb_path=nil, **opts, &block)
-    DefMethod.new(self, erb_path || m, name:m, **opts, &block)
+  def def_method(m, erb_path=nil, **opts, &)
+    DefMethod.new(self, erb_path || m, name:m, **opts, &)
   end
   def undef_method(m)
     UndefMethod.new(self, name:m)
   end
-  def def_singleton_method(m, erb_path=nil, **opts, &block)
-    DefMethod.new(self, erb_path || m, name:m, singleton:true, **opts, &block)
+  def def_singleton_method(m, erb_path=nil, **opts, &)
+    DefMethod.new(self, erb_path || m, name:m, singleton:true, **opts, &)
   end
   def undef_singleton_method(m)
     UndefSingletonMethod.new(self, name:m)
   end
-  def def_module_function(m, erb_path=nil, **opts, &block)
-    DefModuleFunction.new(self, erb_path || m, name:m, **opts, &block)
+  def def_module_function(m, erb_path=nil, **opts, &)
+    DefModuleFunction.new(self, erb_path || m, name:m, **opts, &)
   end
   def def_alias(from, to, desc: nil)
     DefAlias.new(self, from:from, to:to, desc:desc)
   end
-  def def_const(m, v, **opts, &block)
-    DefConst.new(self, name:m, value:v, **opts, &block)
+  def def_const(m, v, **opts, &)
+    DefConst.new(self, name:m, value:v, **opts, &)
   end
 end
 
 class DefModule < ErbPP
   include DeclMethod
-  def initialize(parent, **opts, &block)
+  def initialize(parent, **opts, &)
     eb = opts[:erb_base] || 'module'
-    super(parent, erb_base:eb, **opts, &block)
+    super(parent, erb_base:eb, **opts, &)
   end
   def cumo_id_list
     @cumo_id_list ||= []
@@ -224,9 +224,9 @@ class DefModule < ErbPP
 end
 
 class DefClass < DefModule
-  def initialize(parent, **opts, &block)
+  def initialize(parent, **opts, &)
     eb = opts[:erb_base] || 'class'
-    super(parent, erb_base:eb, **opts, &block)
+    super(parent, erb_base:eb, **opts, &)
   end
   def _mod_var
     @opts[:class_var]
@@ -248,8 +248,8 @@ end
 class DefMethod < ErbPP
   include DeclMethod
 
-  def initialize(parent, erb_base, **opts, &block)
-    super(parent, **opts, &block)
+  def initialize(parent, erb_base, **opts, &)
+    super(parent, **opts, &)
     set erb_base: erb_base
   end
 
@@ -301,8 +301,8 @@ class DefMethod < ErbPP
 end
 
 class DefModuleFunction < DefMethod
-  def initialize(parent, erb_base, **opts, &block)
-    super(parent, erb_base, **opts, &block)
+  def initialize(parent, erb_base, **opts, &)
+    super(parent, erb_base, **opts, &)
     set singleton: true
   end
 
@@ -356,9 +356,9 @@ class DefConst < ErbPP
 end
 
 class DefError < ErbPP
-  def initialize(parent, name, sup_var, **opts, &block)
+  def initialize(parent, name, sup_var, **opts, &)
     super(parent, error_name:name, error_var:"e" + name, super_var:sup_var,
-          **opts, &block)
+          **opts, &)
   end
   def result
     "static VALUE #{error_var};"
@@ -381,8 +381,8 @@ class DefStruct < ErbPP
 end
 
 class DefInclueModule < ErbPP
-  def initialize(parent=nil, incl_class, incl_module, **opts, &block)
-    super(parent, incl_class:incl_class, incl_module:incl_module, **opts, &block)
+  def initialize(parent=nil, incl_class, incl_module, **opts, &)
+    super(parent, incl_class:incl_class, incl_module:incl_module, **opts, &)
   end
   def init_def
     "rb_include_module(#{get(:incl_class)}, #{get(:incl_module)});"

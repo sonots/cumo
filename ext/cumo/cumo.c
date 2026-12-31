@@ -170,9 +170,7 @@ Init_cumo()
 {
     VALUE mCumo;
 
-#ifdef HAVE_RB_EXT_RACTOR_SAFE
     rb_ext_ractor_safe(true);
-#endif
 
     mCumo = rb_define_module("Cumo");
 

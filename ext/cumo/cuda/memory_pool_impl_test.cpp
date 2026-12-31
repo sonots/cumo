@@ -852,7 +852,6 @@ public:
     }
 };
 
-#if CUDART_VERSION >= 11030
 // Few devices let an allocation spill. This one has room for as much as it is
 // told, and lets the rest through.
 class CrowdedPool : public DriverMemoryPool {
@@ -1398,7 +1397,6 @@ public:
         assert(RunsOut(room / 2));
     }
 };
-#endif
 
 // The pool is reachable from several threads at once: cumo.c declares the
 // extension Ractor-safe, and a Ractor does not hold the GVL that serializes
@@ -1624,9 +1622,7 @@ int main() {
     cumo::internal::TestChunk{}.Run();
     cumo::internal::TestSingleDeviceMemoryPool{}.Run();
     cumo::internal::TestMemoryPool{}.Run();
-#if CUDART_VERSION >= 11030
     cumo::internal::TestDriverMemoryPool{}.Run();
-#endif
     cumo::internal::TestConcurrency{}.Run();
     cumo::internal::TestMemoryAllocation{}.Run();
     cumo::internal::TestMemoryDestructor{}.Run();

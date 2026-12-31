@@ -151,12 +151,4 @@ VALUE cumo_na_ary_composition_dtype(VALUE ary);
 u_int64_t cumo_cuda_rand_seed(void);
 u_int64_t cumo_cuda_rand_reserve_offset(u_int64_t n);
 
-#include "ruby/version.h"
-
-#if RUBY_API_VERSION_CODE == 20100 // 2.1.0
-int rb_get_kwargs(VALUE keyword_hash, const ID *table, int required, int optional, VALUE *);
-VALUE rb_extract_keywords(VALUE *orighash);
-#endif
-
-
 #endif /* ifndef CUMO_INTERN_H */

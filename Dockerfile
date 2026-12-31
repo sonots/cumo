@@ -1,6 +1,6 @@
-FROM nvidia/cuda:11.8.0-cudnn8-devel-ubuntu22.04
+FROM nvidia/cuda:12.9.2-cudnn-devel-ubuntu24.04
 
-ARG RUBY_VERSION=3.4.7
+ARG RUBY_VERSION=4.0.10
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV RBENV_ROOT="/root/.rbenv"

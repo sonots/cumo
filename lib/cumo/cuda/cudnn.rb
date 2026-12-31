@@ -14,8 +14,8 @@ module Cumo
         #   pooling_forward(CUDNN_POOLING_MAX, kernel_size, ...) does.
         #   @return [Cumo::NArray]
         # @see Cumo::DFloat#pooling_forward
-        def max_pool(*args, **kwargs)
-          pooling_forward(Cumo::CUDA::CUDNN::CUDNN_POOLING_MAX, *args, **kwargs)
+        def max_pool(*, **)
+          pooling_forward(Cumo::CUDA::CUDNN::CUDNN_POOLING_MAX, *, **)
         end
 
         # @overload max_pool_backward(y, gy, kernel_size, stride: kernel_size, pad: 0, gx: nil)
@@ -25,8 +25,8 @@ module Cumo
         #   pooling_backward(CUDNN_POOLING_MAX, y, gy, kernel_size, ...).
         #   @return [Cumo::NArray]
         # @see Cumo::DFloat#pooling_backward
-        def max_pool_backward(*args, **kwargs)
-          pooling_backward(Cumo::CUDA::CUDNN::CUDNN_POOLING_MAX, *args, **kwargs)
+        def max_pool_backward(*, **)
+          pooling_backward(Cumo::CUDA::CUDNN::CUDNN_POOLING_MAX, *, **)
         end
 
         # @overload avg_pool(kernel_size, stride: kernel_size, pad: 0, pad_value: nil, y: nil)
@@ -37,7 +37,7 @@ module Cumo
         #   @return [Cumo::NArray]
         #   @raise [::RuntimeError] when pad_value is neither nil nor 0.
         # @see Cumo::DFloat#pooling_forward
-        def avg_pool(*args, **kwargs)
+        def avg_pool(*, **kwargs)
           pad_value = kwargs.delete(:pad_value)
           if pad_value == 0
             mode = Cumo::CUDA::CUDNN::CUDNN_POOLING_AVERAGE_COUNT_INCLUDE_PADDING
@@ -46,7 +46,7 @@ module Cumo
           else
             raise "pad_value: #{pad_value} is not supported"
           end
-          pooling_forward(mode, *args, **kwargs)
+          pooling_forward(mode, *, **kwargs)
         end
 
         # @overload avg_pool_backward(y, gy, kernel_size, stride: kernel_size, pad: 0, pad_value: nil, gx: nil)
@@ -58,7 +58,7 @@ module Cumo
         #   @return [Cumo::NArray]
         #   @raise [::RuntimeError] when pad_value is neither nil nor 0.
         # @see Cumo::DFloat#pooling_backward
-        def avg_pool_backward(*args, **kwargs)
+        def avg_pool_backward(*, **kwargs)
           pad_value = kwargs.delete(:pad_value)
           if pad_value == 0
             mode = Cumo::CUDA::CUDNN::CUDNN_POOLING_AVERAGE_COUNT_INCLUDE_PADDING
@@ -67,7 +67,7 @@ module Cumo
           else
             raise "pad_value: #{pad_value} is not supported"
           end
-          pooling_backward(mode, *args, **kwargs)
+          pooling_backward(mode, *, **kwargs)
         end
       end
     end
@@ -89,16 +89,16 @@ module Cumo
         #   Returns a.conv(w, ...).
         #   @return [Cumo::NArray]
         # @see Cumo::DFloat#conv
-        def conv(a, *args, **kwargs)
-          a.conv(*args, **kwargs)
+        def conv(a, *, **)
+          a.conv(*, **)
         end
 
         # @overload conv_transpose(a, w, b: nil, stride: 1, pad: 0, out_size: nil, y: nil)
         #   Returns a.conv_transpose(w, ...).
         #   @return [Cumo::NArray]
         # @see Cumo::DFloat#conv_transpose
-        def conv_transpose(a, *args, **kwargs)
-          a.conv_transpose(*args, **kwargs)
+        def conv_transpose(a, *, **)
+          a.conv_transpose(*, **)
         end
         alias_method :conv_backward_data, :conv_transpose
 
@@ -106,8 +106,8 @@ module Cumo
         #   Returns a.conv_grad_w(gy, w_shape, ...).
         #   @return [Cumo::NArray]
         # @see Cumo::DFloat#conv_grad_w
-        def conv_grad_w(a, *args, **kwargs)
-          a.conv_grad_w(*args, **kwargs)
+        def conv_grad_w(a, *, **)
+          a.conv_grad_w(*, **)
         end
         alias_method :conv_backward_filter, :conv_grad_w
 
@@ -115,16 +115,16 @@ module Cumo
         #   Returns a.batch_norm(gamma, beta, ...).
         #   @return [Cumo::NArray]
         # @see Cumo::DFloat#batch_norm
-        def batch_norm(a, *args, **kwargs)
-          a.batch_norm(*args, **kwargs)
+        def batch_norm(a, *, **)
+          a.batch_norm(*, **)
         end
 
         # @overload batch_norm_backward(a, gamma, gy, mean: nil, inv_std: nil, eps: 2e-5, axis: [0], gx: nil, ggamma: nil, gbeta: nil)
         #   Returns a.batch_norm_backward(gamma, gy, ...).
         #   @return [Array]
         # @see Cumo::DFloat#batch_norm_backward
-        def batch_norm_backward(a, *args, **kwargs)
-          a.batch_norm_backward(*args, **kwargs)
+        def batch_norm_backward(a, *, **)
+          a.batch_norm_backward(*, **)
         end
 
         # @overload max_pool(a, kernel_size, stride: kernel_size, pad: 0, y: nil)
@@ -132,8 +132,8 @@ module Cumo
         #   window of a.
         #   @return [Cumo::NArray]
         # @see Cumo::DFloat#pooling_forward
-        def max_pool(a, *args, **kwargs)
-          a.max_pool(*args, **kwargs)
+        def max_pool(a, *, **)
+          a.max_pool(*, **)
         end
 
         # @overload max_pool_backward(a, y, gy, kernel_size, stride: kernel_size, pad: 0, gx: nil)
@@ -141,8 +141,8 @@ module Cumo
         #   of max_pool.
         #   @return [Cumo::NArray]
         # @see Cumo::DFloat#pooling_backward
-        def max_pool_backward(a, *args, **kwargs)
-          a.max_pool_backward(*args, **kwargs)
+        def max_pool_backward(a, *, **)
+          a.max_pool_backward(*, **)
         end
 
         # @overload avg_pool(a, kernel_size, stride: kernel_size, pad: 0, pad_value: nil, y: nil)
@@ -152,8 +152,8 @@ module Cumo
         #   @return [Cumo::NArray]
         #   @raise [::RuntimeError] when pad_value is neither nil nor 0.
         # @see Cumo::DFloat#pooling_forward
-        def avg_pool(a, *args, **kwargs)
-          a.avg_pool(*args, **kwargs)
+        def avg_pool(a, *, **)
+          a.avg_pool(*, **)
         end
 
         # @overload avg_pool_backward(a, y, gy, kernel_size, stride: kernel_size, pad: 0, pad_value: nil, gx: nil)
@@ -162,8 +162,8 @@ module Cumo
         #   @return [Cumo::NArray]
         #   @raise [::RuntimeError] when pad_value is neither nil nor 0.
         # @see Cumo::DFloat#pooling_backward
-        def avg_pool_backward(a, *args, **kwargs)
-          a.avg_pool_backward(*args, **kwargs)
+        def avg_pool_backward(a, *, **)
+          a.avg_pool_backward(*, **)
         end
       end
     end

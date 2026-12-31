@@ -45,9 +45,6 @@ VALUE cumo_sym_option;
 VALUE cumo_sym_loop_opt;
 VALUE cumo_sym_init;
 
-#ifndef HAVE_RB_CCOMPLEX
-VALUE rb_cComplex;
-#endif
 VALUE rb_cArithSeq;
 
 int cumo_na_inspect_rows_=20;
@@ -3230,10 +3227,6 @@ Init_cumo_narray()
     */
     cNArray = rb_define_class_under(mCumo, "NArray", rb_cObject);
 
-#ifndef HAVE_RB_CCOMPLEX
-    rb_require("complex");
-    rb_cComplex = rb_const_get(rb_cObject, rb_intern("Complex"));
-#endif
     rb_cArithSeq = rb_path2class("Enumerator::ArithmeticSequence");
 
     /*

@@ -397,7 +397,6 @@ public:
     std::shared_ptr<Chunk> TakeRetired(size_t size, cudaStream_t stream_ptr);
 };
 
-#if CUDART_VERSION >= 11030
 // The pool CUDA keeps, behind the same calls. It holds memory the host cannot
 // touch, which never leaves the device to make room for something else, so what
 // the pool above keeps for later would be out of reach of everything else in
@@ -508,7 +507,6 @@ public:
 
     size_t GetTotalBytes() override;
 };
-#endif
 
 // Memory pool for all GPU devices on the host.
 //

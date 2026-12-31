@@ -56,7 +56,8 @@ template <> struct float_key<cumo_half> {
     __device__ static type of(cumo_half x) { return order_key<type>(__half_as_ushort(x), 0x7c00u); }
 };
 
-// CUDA 11.8 has no __bfloat16_as_ushort, so the bits come out through memcpy.
+// Below sm_80, __bfloat16_as_ushort is there only from CUDA 12.2 on, so the bits
+// come out through memcpy.
 template <> struct float_key<cumo_bfloat> {
     typedef uint16_t type;
     __device__ static type of(cumo_bfloat x) {

@@ -39,11 +39,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - cuda_version: "11.8.0"
-            cudnn_suffix: "cudnn8"
-            ubuntu_version: "ubuntu22.04"
-            cuda_arch: "arch=compute_35,code=sm_35 arch=compute_90,code=sm_90"
-
           - cuda_version: "12.6.3"
             cudnn_suffix: "cudnn"
             ubuntu_version: "ubuntu24.04"

@@ -8,7 +8,7 @@ Every file keeps the directory and name of its CuPy original, with `.py` replace
 
 ## Requirements
 
-* Ruby 3.0 or later
+* Ruby 3.2 or later
 * `numo-narray` or `numo-narray-alt`, for the CPU side of the comparisons
 * `cumo` 0.10.0 or later, for the GPU side (only loaded with `GPU=1`). `stream/cusolver.rb` needs 0.12.0 or later built with cuSOLVER, `stream/cufft.rb` needs 0.14.0 or later built with cuFFT, and `movie` needs 0.16.0 or later
 * `ffmpeg` with `libx264`, for `movie`
