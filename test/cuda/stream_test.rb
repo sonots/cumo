@@ -947,6 +947,185 @@ module Cumo::CUDA
       end
     end
 
+    # Lets go of the handle in the block, which answers with it, and makes others
+    # of the class until one of them is given the same.
+    def another_with_the_handle(klass)
+      10.times do
+        handle = yield
+        made = Array.new(32) { klass.new }
+        taken = made.find { |x| x.ptr == handle }
+        return taken if taken
+      end
+      omit("the driver did not give the handle again")
+    end
+
+    # The waits for the device that the block asks Runtime for.
+    def waits(&)
+      calls = []
+      TracePoint.new(:c_call) { |t| calls << t.method_id if t.method_id == :cudaDeviceSynchronize }.enable(&)
+      calls
+    end
+
+    test "a stream whose handle is another's by now is refused" do
+      [->(s) { Runtime.cudaStreamDestroy(s.ptr) }, ->(s) { s.dup.destroy }].each do |let_go|
+        old = nil
+        taken = another_with_the_handle(Stream) { (old = Stream.new).ptr.tap { let_go.call(old) } }
+        assert_equal(taken.ptr, old.ptr)
+        [
+          -> { old.use },
+          -> { old.with { flunk } },
+          -> { old.handle },
+          -> { old.synchronize },
+          -> { old.done? },
+          -> { old.record },
+          -> { Event.new.record(old) },
+          -> { old.wait_event(Event.new) }
+        ].each do |use|
+          assert_raise_message("the stream is destroyed") { use.call }
+        end
+        assert_equal([], waits { old.destroy })
+        assert_same(taken, taken.with { Stream.current })
+        assert_equal(true, taken.synchronize.done?)
+      end
+    end
+
+    test "an event whose handle is another's by now is refused" do
+      [->(e) { Runtime.cudaEventDestroy(e.ptr) }, ->(e) { e.dup.destroy }].each do |let_go|
+        old = nil
+        taken = another_with_the_handle(Event) { (old = Event.new).ptr.tap { let_go.call(old) } }
+        assert_equal(taken.ptr, old.ptr)
+        [
+          -> { old.handle },
+          -> { old.record },
+          -> { old.synchronize },
+          -> { old.done? },
+          -> { Stream.null.wait_event(old) },
+          -> { Cumo::CUDA.get_elapsed_time(old, taken) }
+        ].each do |use|
+          assert_raise_message("the event is destroyed") { use.call }
+        end
+        assert_nothing_raised { old.destroy }
+        assert_equal(true, taken.record.synchronize.done?)
+      end
+    end
+
+    test "an event that took the handle of a dropped one is not destroyed for it" do
+      GC.disable
+      # Many at once, since an allocator may keep the first freed ones to itself.
+      made = Thread.new do
+        dropped = Array.new(32) { Event.new.ptr }
+        dropped.each { |event| Runtime.cudaEventDestroy(event) }
+        [dropped, Array.new(64) { Runtime.cudaEventCreateWithFlags(Runtime::CUDA_EVENT_DEFAULT) }]
+      end
+      dropped, events = made.value
+      GC.enable
+      GC.start
+      Event.new.destroy
+      assert_nothing_raised { events.each { |event| Runtime.cudaEventQuery(event) } }
+      omit("the driver did not give the handle again") unless dropped.intersect?(events)
+    ensure
+      GC.enable
+      events&.each { |event| Runtime.destroy_event(event, Runtime.event_serial(event)) }
+    end
+
+    # What is destroyed before its serial is read has none.
+    test "a stream or an event without a serial is a destroyed one" do
+      ptr = Runtime.cudaStreamCreateWithFlags(Runtime::CUDA_STREAM_DEFAULT)
+      Runtime.cudaStreamDestroy(ptr)
+      Runtime.bind_stream(ptr, 0)
+      assert_raise_message("the stream is destroyed") { Stream.current.handle }
+      assert_raise_message("the current stream has been destroyed") { Cumo::SFloat.new(4).seq }
+      Stream.null.use
+      create = TracePoint.new(:c_return) do |t|
+        Runtime.cudaEventDestroy(t.return_value) if t.method_id == :cudaEventCreateWithFlags
+      end
+      event = create.enable { Event.new }
+      assert_raise_message("the event is destroyed") { event.handle }
+    end
+
+    # It raised for the previous stream instead, and left the stream of the block
+    # current.
+    test "Stream#with ends as its block does where that destroys the previous stream" do
+      outer = Stream.new
+      inner = Stream.new
+      outer.use
+      assert_equal(:answer, inner.with { outer.destroy; :answer })
+      assert_not_equal(inner.ptr, Runtime.current_stream)
+      assert_raise_message("the current stream has been destroyed") { Cumo::SFloat.new(4).seq }
+      assert_raise_message("the current stream has been destroyed") { inner.with { flunk } }
+      Stream.null.use
+      assert_nothing_raised { inner.destroy }
+
+      [Stream.new, Stream.null].each do |within|
+        outer = Stream.new
+        assert_raise_message("of the block") { outer.with { within.with { outer.destroy; raise "of the block" } } }
+        assert_equal(0, Runtime.current_stream)
+      end
+    end
+
+    test "Stream#with waits for the device where its own stream is gone" do
+      inner = Stream.new
+      [
+        ->(s) { s.with { inner.with { Runtime.cudaStreamDestroy(s.ptr) } } },
+        ->(s) { s.with { Stream.null.with { Runtime.cudaStreamDestroy(s.ptr) } } }
+      ].each do |destroyed_inside|
+        assert_equal([:cudaDeviceSynchronize], waits { destroyed_inside.call(Stream.new) })
+      end
+    end
+
+    test "Stream#with does not put another stream back for the previous one" do
+      [Stream.new, Stream.null].each do |within|
+        taken = nil
+        10.times do
+          previous = Stream.new.use.ptr
+          within.with do
+            Runtime.cudaStreamDestroy(previous)
+            taken = Array.new(32) { Stream.new }.find { |s| s.ptr == previous }
+          end
+          break if taken
+          Stream.null.use
+        end
+        omit("the driver did not give the handle again") unless taken
+        assert_equal(taken.ptr, Runtime.current_stream)
+        assert_not_same(taken, Stream.current)
+        assert_raise_message("the current stream has been destroyed") { Cumo::SFloat.new(4).seq }
+        taken.use
+        assert_same(taken, Stream.current)
+        assert_equal(6.0, Cumo::SFloat.new(4).seq.sum.to_f)
+        Stream.null.use
+      end
+    end
+
+    test "Stream.current is one object for a stream made through Runtime" do
+      handle = Runtime.cudaStreamCreateWithFlags(Runtime::CUDA_STREAM_DEFAULT)
+      Runtime.current_stream = handle
+      current = Stream.current
+      assert_equal(handle, current.handle)
+      assert_same(current, Stream.current)
+      Stream.null.use
+      assert_nothing_raised { current.destroy }
+      assert_raise(ArgumentError) { Runtime.cudaStreamSynchronize(handle) }
+    end
+
+    test "Stream.current is not a destroyed stream that had the handle before" do
+      checked = 10.times.any? do
+        old = Stream.new
+        Runtime.cudaStreamDestroy(old.ptr)
+        handles = Array.new(32) { Runtime.cudaStreamCreateWithFlags(Runtime::CUDA_STREAM_DEFAULT) }
+        next unless handles.include?(old.ptr)
+        Runtime.current_stream = old.ptr
+        current = Stream.current
+        assert_not_same(old, current)
+        assert_same(current, Stream.current)
+        assert_equal(true, current.synchronize.done?)
+        true
+      ensure
+        Stream.null.use
+        handles&.each { |handle| Runtime.cudaStreamDestroy(handle) }
+      end
+      omit("the driver did not give the handle again") unless checked
+    end
+
     # Destroying a stream converted its handle three times, so a to_int that
     # answers differently each time got past the check that a stream current
     # in a thread of this Ractor is not destroyed.

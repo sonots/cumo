@@ -143,15 +143,20 @@ cumo_cuda_stream_no_raise(cudaError_t *status)
     return stream;
 }
 
+static void
+bind_stream(size_t stream, size_t serial)
+{
+    VALUE thread = rb_thread_current();
+
+    rb_ivar_set(thread, id_current_stream_serial, SIZET2NUM(serial));
+    rb_ivar_set(thread, id_current_stream, stream ? SIZET2NUM(stream) : Qnil);
+    cumo_atomic_size_fetch_add(&stream_bind_epoch, 1);
+}
+
 void
 cumo_cuda_stream_set(cudaStream_t stream)
 {
-    VALUE thread = rb_thread_current();
-    size_t serial = stream ? cumo_cuda_handle_set_serial(&streams, (size_t)stream) : 0;
-
-    rb_ivar_set(thread, id_current_stream_serial, SIZET2NUM(serial));
-    rb_ivar_set(thread, id_current_stream, stream ? SIZET2NUM((size_t)stream) : Qnil);
-    cumo_atomic_size_fetch_add(&stream_bind_epoch, 1);
+    bind_stream((size_t)stream, cumo_cuda_handle_set_serial(&streams, (size_t)stream));
 }
 #define eRuntimeError cumo_cuda_eRuntimeError
 #define mRuntime cumo_cuda_mRuntime
@@ -597,19 +602,22 @@ rb_cudaStreamCreateWithFlags(VALUE self, VALUE flags)
     return SIZET2NUM((size_t)stream);
 }
 
-static void
+// Answers whether the stream was there. It takes the serial the stream was
+// checked as, since the address can be let go and handed out again for another
+// one while the threads are being read.
+static int
 destroy_stream(size_t given, size_t serial)
 {
-    // The serial it was checked as, since the address can be let go and handed
-    // out again for another stream while the threads are being read.
-    cudaStream_t handle = (cudaStream_t)cumo_cuda_handle_take_serial(&streams, given, serial, "cudaStream_t");
+    cudaStream_t handle = (cudaStream_t)given;
 
+    if (!cumo_cuda_handle_set_remove(&streams, given, serial)) { return 0; }
     // Every thread asks the live set for its current stream again from here.
     cumo_atomic_size_fetch_add(&stream_bind_epoch, 1);
     // Ahead of the destroy, which is what lets the driver hand the address out
     // again.
     cumo_cuda_memory_pool_retire_stream(handle);
     cumo_cuda_runtime_check_status(cudaStreamDestroy(handle));
+    return 1;
 }
 
 /*
@@ -644,7 +652,9 @@ rb_cudaStreamDestroy(VALUE self, VALUE stream)
     if (serial != 0 && stream_in_use_p((cudaStream_t)given, serial)) {
         rb_raise(rb_eArgError, "a stream that is current in a thread of this Ractor cannot be destroyed");
     }
-    destroy_stream(given, serial);
+    if (!destroy_stream(given, serial)) {
+        rb_raise(rb_eArgError, "not a live cudaStream_t");
+    }
     return Qnil;
 }
 
@@ -663,8 +673,7 @@ rb_stream_serial(VALUE self, VALUE stream)
 }
 
 /*
-  Destroys the stream of a handle and a serial, for one that no Stream owns any
-  more.
+  Destroys the stream of a handle and a serial, and nothing if that one is gone.
 
   @param [Integer] stream
   @param [Integer] serial
@@ -674,7 +683,7 @@ rb_stream_serial(VALUE self, VALUE stream)
   @private
  */
 static VALUE
-rb_destroy_collected_stream(VALUE self, VALUE stream, VALUE serial)
+rb_destroy_stream(VALUE self, VALUE stream, VALUE serial)
 {
     size_t given = NUM2SIZET(stream), number = NUM2SIZET(serial);
 
@@ -798,6 +807,39 @@ rb_cudaEventDestroy(VALUE self, VALUE event)
 }
 
 /*
+  Returns the serial of an event, which tells it from a later one that the
+  driver gives the same handle.
+
+  @param [Integer] event
+  @return [Integer] 0 if it is not a live event
+  @private
+ */
+static VALUE
+rb_event_serial(VALUE self, VALUE event)
+{
+    return SIZET2NUM(cumo_cuda_handle_set_serial(&events, NUM2SIZET(event)));
+}
+
+/*
+  Destroys the event of a handle and a serial, and nothing if that one is gone.
+
+  @param [Integer] event
+  @param [Integer] serial
+  @raise [Cumo::CUDA::RuntimeError]
+  @private
+ */
+static VALUE
+rb_destroy_event(VALUE self, VALUE event, VALUE serial)
+{
+    size_t given = NUM2SIZET(event), number = NUM2SIZET(serial);
+
+    if (cumo_cuda_handle_set_remove(&events, given, number)) {
+        cumo_cuda_runtime_check_status(cudaEventDestroy((cudaEvent_t)given));
+    }
+    return Qnil;
+}
+
+/*
   Records an event on a stream, after everything queued on it so far.
 
   @param [Integer] event
@@ -894,6 +936,40 @@ rb_current_stream_set(VALUE self, VALUE stream)
 {
     cumo_cuda_stream_set(cumo_cuda_stream_get(stream));
     return stream;
+}
+
+/*
+  Returns the handle and the serial of the stream this thread bound, which may
+  have been destroyed since.
+
+  @return [Array<Integer>] 0 and 0 for the null stream
+  @private
+ */
+static VALUE
+rb_stream_binding(VALUE self)
+{
+    VALUE thread = rb_thread_current();
+    VALUE stream = rb_ivar_get(thread, id_current_stream);
+
+    if (NIL_P(stream)) { return rb_assoc_new(INT2FIX(0), INT2FIX(0)); }
+    return rb_assoc_new(stream, rb_ivar_get(thread, id_current_stream_serial));
+}
+
+/*
+  Binds this thread to the stream of a handle and a serial. One that is gone is
+  taken as well, and a launch on it raises ArgumentError.
+
+  @param [Integer] stream
+  @param [Integer] serial
+  @private
+ */
+static VALUE
+rb_bind_stream(VALUE self, VALUE stream, VALUE serial)
+{
+    size_t given = NUM2SIZET(stream), number = NUM2SIZET(serial);
+
+    bind_stream(given, number);
+    return Qnil;
 }
 
 // Reads what is in the table, and runs no Ruby: a free in another Ractor is
@@ -1356,7 +1432,9 @@ Init_cumo_cuda_runtime()
     rb_define_singleton_method(mRuntime, "cudaStreamCreateWithFlags", rb_cudaStreamCreateWithFlags, 1);
     rb_define_singleton_method(mRuntime, "cudaStreamDestroy", rb_cudaStreamDestroy, 1);
     rb_define_singleton_method(mRuntime, "stream_serial", rb_stream_serial, 1);
-    rb_define_singleton_method(mRuntime, "destroy_collected_stream", rb_destroy_collected_stream, 2);
+    rb_define_singleton_method(mRuntime, "stream_binding", rb_stream_binding, 0);
+    rb_define_singleton_method(mRuntime, "bind_stream", rb_bind_stream, 2);
+    rb_define_singleton_method(mRuntime, "destroy_stream", rb_destroy_stream, 2);
     rb_define_singleton_method(mRuntime, "cudaStreamSynchronize", rb_cudaStreamSynchronize, 1);
     id_current_stream = rb_intern("__cumo_current_stream__");
     id_current_stream_serial = rb_intern("__cumo_current_stream_serial__");
@@ -1370,6 +1448,8 @@ Init_cumo_cuda_runtime()
     rb_define_singleton_method(mRuntime, "cudaStreamWaitEvent", rb_cudaStreamWaitEvent, 2);
     rb_define_singleton_method(mRuntime, "cudaEventCreateWithFlags", rb_cudaEventCreateWithFlags, 1);
     rb_define_singleton_method(mRuntime, "cudaEventDestroy", rb_cudaEventDestroy, 1);
+    rb_define_singleton_method(mRuntime, "event_serial", rb_event_serial, 1);
+    rb_define_singleton_method(mRuntime, "destroy_event", rb_destroy_event, 2);
     rb_define_singleton_method(mRuntime, "cudaEventRecord", rb_cudaEventRecord, 2);
     rb_define_singleton_method(mRuntime, "cudaEventSynchronize", rb_cudaEventSynchronize, 1);
     rb_define_singleton_method(mRuntime, "cudaEventQuery", rb_cudaEventQuery, 1);
