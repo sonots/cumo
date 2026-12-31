@@ -10219,21 +10219,27 @@ class NArrayTest < Test::Unit::TestCase
 
   test "linspace and logspace do not write into the arrays marked inplace that they take" do
     points = ->(name, *args) { Cumo::RObject.public_send(name, *args).to_a.map(&:to_a) }
-    want = [[2, 3], [4, 5], [6, 7]]
-    [Cumo::DFloat, Cumo::Int32, Cumo::RObject].each do |type|
-      x1, x2 = type[2, 3], type[6, 7]
-      [[x1.inplace, x2], [x1, x2.inplace], [x1.inplace, x2.inplace]].each do |args|
-        assert_equal(want, points.(:linspace, *args, 3), type)
-        assert_equal([[2, 3]], points.(:linspace, *args, 1), type)
-        assert_equal([[4, 8], [16, 32], [64, 128]], points.(:logspace, *args, 3, 2), type)
+    source = Cumo::DFloat[7, 3, 2, 6]
+    ends = [Cumo::DFloat, Cumo::Int32, Cumo::RObject].map { |type| [type[2, 3], type[6, 7]] }
+    ends << [source[[2, 1]], source[[3, 0]]]
+    ends.each do |x1, x2|
+      [[x1.inplace, x2], [x1, x2.inplace], [x1.inplace, x2.inplace], [x1.dup.inplace!, x2.dup.inplace!]].each do |args|
+        marks = args.map(&:inplace?)
+        message = "#{x1.class} #{marks}"
+        assert_equal([[2, 3], [4, 5], [6, 7]], points.(:linspace, *args, 3), message)
+        assert_equal([[4, 8], [16, 32], [64, 128]], points.(:logspace, *args, 3, 2), message)
+        assert_false(Cumo::RObject.linspace(*args, 1)[0].inplace?, message)
         assert_raise(TypeError) { Cumo::DFloat.linspace(*args, 3) }
-        assert_equal([[2, 3], [6, 7]], [x1.to_a, x2.to_a], type)
+        assert_raise(TypeError) { Cumo::DFloat.logspace(*args, 3) }
+        assert_equal([[[2, 3], [6, 7]], marks], [args.map(&:to_a), args.map(&:inplace?)], message)
       end
     end
-    [Cumo::DFloat[2], Cumo::DFloat[2, 4]].each do |base|
-      args = [0, 2, 3, base.inplace]
-      assert_equal((0..2).map { |i| (base**i).to_a }, points.(:logspace, *args))
-      assert_true(args.last.inplace?)
+    [Cumo::DFloat.cast(2), Cumo::DFloat[2], Cumo::DFloat[2, 4]].each do |base|
+      held = base.to_a
+      want = (0..2).map { |i| (base**i).to_a }
+      marked = base.inplace
+      assert_equal(want, points.(:logspace, 0, 2, 3, marked))
+      assert_equal([held, true], [marked.to_a, marked.inplace?])
     end
   end
 
