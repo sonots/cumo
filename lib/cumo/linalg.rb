@@ -661,6 +661,9 @@ module Cumo
     # An array with a NaN has a norm of NaN, except for ord 0, which counts a NaN
     # as one.
     #
+    # Along an axis, the vector norms 1, 'inf' and '-inf' of an Int8, Int16 or
+    # Int32 array are an Int64 array.
+    #
     # @param a [Cumo::NArray, Array]
     # @param ord [String, Numeric, nil] the order of the norm
     # @param axis [Integer, Array, nil] one axis for vector norms or two for

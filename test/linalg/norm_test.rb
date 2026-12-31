@@ -339,7 +339,10 @@ class LinalgNormTest < Test::Unit::TestCase
       big = -type::MIN
       a = type[[type::MIN, 1], [2, 3]]
       assert_equal([big + 1, big, 1], [1, 'inf', '-inf'].map { |ord| Cumo::Linalg.norm(a[0, true], ord) }, type.to_s)
-      assert_equal([[big + 2, 4], [big, 3]], [1, 'inf'].map { |ord| Cumo::Linalg.norm(a, ord, axis: 0).to_a }, type.to_s)
+      [[1, [big + 2, 4]], ['inf', [big, 3]], ['-inf', [2, 1]]].each do |ord, expected|
+        norm = Cumo::Linalg.norm(a, ord, axis: 0)
+        assert_equal([Cumo::Int64, expected], [norm.class, norm.to_a], "#{type} #{ord}")
+      end
       assert_equal([4, 5], [-1, '-inf'].map { |ord| Cumo::Linalg.norm(a, ord) }, type.to_s)
     end
     assert_equal([2**31, 2**31], [1, 'inf'].map { |ord| Cumo::Linalg.norm([-2**31, 0], ord) })
