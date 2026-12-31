@@ -748,10 +748,10 @@ void cumo_na_diagonal_stride_index_kernel_launch(size_t *idx, ssize_t s0, size_t
 /*
   Returns a view of the diagonal at offset over two axes, the last two by default.
   @overload  diagonal(offset = 0, axes = [-2, -1])
-    @param [Integer] offset  Diagonal offset from the main diagonal.
+    @param [Integer, nil] offset  Diagonal offset from the main diagonal.
       The default is 0. k>0 for diagonals above the main diagonal,
-      and k<0 for diagonals below the main diagonal.
-    @param [Array] axes  Array of axes to be used as the 2-d sub-arrays
+      and k<0 for diagonals below the main diagonal. A fraction is dropped.
+    @param [Array, nil] axes  Array of axes to be used as the 2-d sub-arrays
       from which the diagonals should be taken. Defaults to last-two
       axes ([-2,-1]). Each argument is taken for offset or axes by its own
       type, so diagonal(axes) and diagonal(axes, offset) work too.
@@ -794,7 +794,7 @@ cumo_na_diagonal(int argc, VALUE *argv, VALUE self)
     cumo_narray_t *na;
     cumo_narray_view_t *na1 = NULL, *na2;
     VALUE view;
-    VALUE vofs=0, vaxes=0;
+    VALUE vofs=Qnil, vaxes=Qnil;
     ssize_t kofs;
     size_t k0, k1;
     int ax[2];
@@ -806,27 +806,24 @@ cumo_na_diagonal(int argc, VALUE *argv, VALUE self)
 
     for (i=0; i<argc; i++) {
         switch(TYPE(argv[i])) {
-        case T_FIXNUM:
-        case T_BIGNUM:
-            if (vofs) {
-                rb_raise(rb_eArgError,"offset is given twice");
-            }
-            vofs = argv[i];
+        case T_NIL:
             break;
         case T_ARRAY:
-            if (vaxes) {
+            if (!NIL_P(vaxes)) {
                 rb_raise(rb_eArgError,"axes-array is given twice");
             }
             vaxes = argv[i];
             break;
+        default:
+            if (!NIL_P(vofs)) {
+                rb_raise(rb_eArgError,"offset is given twice");
+            }
+            vofs = argv[i];
+            break;
         }
     }
 
-    if (vofs) {
-        kofs = NUM2SSIZET(vofs);
-    } else {
-        kofs = 0;
-    }
+    kofs = NIL_P(vofs) ? 0 : NUM2SSIZET(vofs);
 
     CumoGetNArray(self,na);
     nd = na->ndim;
@@ -834,7 +831,7 @@ cumo_na_diagonal(int argc, VALUE *argv, VALUE self)
         rb_raise(cumo_na_eDimensionError,"less than 2-d array");
     }
 
-    if (vaxes) {
+    if (!NIL_P(vaxes)) {
         if (RARRAY_LEN(vaxes) != 2) {
             rb_raise(rb_eArgError,"axes must be 2-element array");
         }

@@ -10169,6 +10169,79 @@ class NArrayTest < Test::Unit::TestCase
     assert_equal([3i, 1.5 + 1.5i, 3], Cumo::DComplex.linspace(3i, 3, 3).to_a)
   end
 
+  test "linspace and logspace drop the fraction of the number of points" do
+    counts = { 3.9 => 3, Rational(7, 2) => 3, 2.5 => 2, 1.9 => 1, 0.5 => 0, -0.5 => 0 }
+    [Cumo::DFloat, Cumo::SFloat, Cumo::Int32, Cumo::RObject].each do |dtype|
+      counts.each { |n, want| assert_equal(dtype.linspace(3, 5, want).to_a, dtype.linspace(3, 5, n).to_a, "#{dtype} #{n}") }
+    end
+    [Cumo::DFloat, Cumo::SFloat, Cumo::RObject].each do |dtype|
+      counts.each { |n, want| assert_equal(dtype.logspace(3, 5, want).to_a, dtype.logspace(3, 5, n).to_a, "#{dtype} #{n}") }
+    end
+    assert_equal([3, 4, 5], Cumo::DFloat.linspace(3, 5, 3.9).to_a)
+    assert_equal([1000, 10_000, 100_000], Cumo::DFloat.logspace(3, 5, 3.9).to_a)
+
+    %i[linspace logspace].each do |name|
+      assert_raise(ArgumentError) { Cumo::DFloat.public_send(name, 3, 5, -1.5) }
+      [Float::NAN, Float::INFINITY, 2**70].each { |n| assert_raise(RangeError) { Cumo::DFloat.public_send(name, 3, 5, n) } }
+      ["3", [3], false].each { |n| assert_raise(TypeError) { Cumo::DFloat.public_send(name, 3, 5, n) } }
+    end
+    assert_raise(TypeError) { Cumo::DFloat.linspace(3, 5, nil) }
+    assert_equal(50, Cumo::DFloat.logspace(3, 5, nil).size)
+  end
+
+  test "diagonal drops the fraction of an offset" do
+    a = Cumo::Int32.new(3, 3).seq
+    { 1.0 => 1, 1.9 => 1, Rational(3, 2) => 1, 1.0.prev_float => 0, -0.5 => 0, -1.0 => -1, -1.9 => -1 }.each do |given, k|
+      assert_equal(a.diagonal(k).to_a, a.diagonal(given).to_a, given)
+      assert_equal(a.trace(k), a.trace(given), given)
+      assert_equal(Cumo::Int32[1, 2].diag(k), Cumo::Int32[1, 2].diag(given), given)
+    end
+    assert_equal([1, 5], a.diagonal(1.0).to_a)
+    assert_equal([3, 7], a.diagonal([1, 0], 1.0).to_a)
+    assert_equal([3, 7], a.diagonal(1.0, [1, 0]).to_a)
+  end
+
+  test "diagonal refuses an offset that is not a number" do
+    a = Cumo::Int32.new(3, 3).seq
+    ["1", :a, true, false, 0..1, { axis: 0 }, Cumo::Int32.cast(1), Cumo::Int32[0, 1]].each do |k|
+      assert_raise(TypeError, k.inspect) { a.diagonal(k) }
+      assert_raise(TypeError, k.inspect) { a.trace(k) }
+    end
+    [1e30, Float::NAN, Float::INFINITY].each { |k| assert_raise(RangeError, k.to_s) { a.diagonal(k) } }
+    [3.0, -3.0].each { |k| assert_raise(ArgumentError, k.to_s) { a.diagonal(k) } }
+    [[1, 1.0], [1.0, false], [false, 1]].each do |args|
+      assert_raise(ArgumentError.new("offset is given twice")) { a.diagonal(*args) }
+    end
+  end
+
+  test "diagonal takes nil as an argument left out" do
+    a = Cumo::Int32.new(3, 3).seq
+    [[nil], [nil, nil]].each { |args| assert_equal([0, 4, 8], a.diagonal(*args).to_a) }
+    [[1, nil], [nil, 1]].each { |args| assert_equal([1, 5], a.diagonal(*args).to_a) }
+    a = Cumo::Int32.new(2, 3, 4)
+    [[nil, [0, 1]], [[0, 1], nil]].each { |args| assert_equal([4, 2], a.diagonal(*args).shape) }
+  end
+
+  test "an offset and a number of points are converted to an integer once" do
+    calls = []
+    number = lambda do |i, &block|
+      Object.new.tap do |o|
+        o.define_singleton_method(:to_int) do
+          calls << :to_int
+          block&.call
+          i
+        end
+      end
+    end
+
+    a = Cumo::Int32.new(6).seq
+    assert_equal([1, 5], a.diagonal(number.call(1) { a.reshape!(2, 3) }).to_a)
+    assert_equal([[0, 1, 0], [0, 0, 2], [0, 0, 0]], Cumo::Int32[1, 2].diag(number.call(1)).to_a)
+    assert_equal([3, 4, 5], Cumo::DFloat.linspace(3, 5, number.call(3)).to_a)
+    assert_equal([1000, 10_000, 100_000], Cumo::DFloat.logspace(3, 5, number.call(3)).to_a)
+    assert_equal([:to_int] * 4, calls)
+  end
+
   test "linspace over objects gives the end the class of the other elements" do
     a = Cumo::RObject.linspace(0, 1, 50).to_a
     assert_equal([Float], a.map(&:class).uniq)

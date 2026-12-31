@@ -1252,6 +1252,7 @@ module Cumo
 
     # Return a matrix whose diagonal is constructed by self along the last axis.
     def diag(k=0)
+      k = k.to_int
       *shp, n = shape
       n += k.abs
       a = self.class.zeros(*shp, n, n)
