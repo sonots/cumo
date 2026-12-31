@@ -1544,7 +1544,8 @@ module Cumo
 
     # Outer product of two arrays.
     # Same as `self[false,:new] * b[false,:new,true]`, or
-    # `self[false,:new] * b` for a 0-dimensional b.
+    # `self[false,:new] * b` for a 0-dimensional b. A Cumo::Bit array counts as
+    # 0 and 1 of the other's type.
     #
     # @param b [Cumo::NArray]
     # @param axis [Integer, nil] applied axis, which both arrays need, counted in the one with more axes (default=nil, the product above)
@@ -1568,6 +1569,8 @@ module Cumo
 
     def outer(b, axis:nil)
       b = NArray.cast(b)
+      return b.class.cast(self).outer(b, axis: axis) if is_a?(Bit) && !b.is_a?(Bit)
+
       if axis.nil?
         self[false, :new] * ((b.ndim == 0) ? b : b[false, :new, true])
       else
@@ -1635,6 +1638,8 @@ module Cumo
     #     kron(a,b)[k_0, k_1, ...] = a[i_0, i_1, ...] * b[j_0, j_1, ...]
     #        where:  k_n = i_n * b.shape[n] + j_n
     #
+    # A Cumo::Bit array counts as 0 and 1 of the other's type.
+    #
     # @param b [Cumo::NArray]
     # @return [Cumo::NArray]  return Kronecker product
     # @example
@@ -1655,6 +1660,8 @@ module Cumo
 
     def kron(b)
       b = NArray.cast(b)
+      return b.class.cast(self).kron(b) if is_a?(Bit) && !b.is_a?(Bit)
+
       nda = ndim
       ndb = b.ndim
       shpa = shape
