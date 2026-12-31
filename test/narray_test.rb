@@ -2789,6 +2789,39 @@ class NArrayTest < Test::Unit::TestCase
     assert_equal([[0], [7], [8]], Cumo::NArray.vstack([[[], [7]], [[8]]]).to_a)
   end
 
+  test "a Range among the rows of an Array is one row" do
+    [Cumo::DFloat, Cumo::HFloat, Cumo::Int32, Cumo::SComplex, Cumo::RObject, Cumo::Bit].each do |dtype|
+      {
+        [0..1, [1, 1]] => [[0, 1], [1, 1]],
+        [[1, 1], 0..1] => [[1, 1], [0, 1]],
+        [0..1, 0..1, 0..1, [1, 1]] => [[0, 1], [0, 1], [0, 1], [1, 1]],
+        [0..1, [1, 1, 1]] => [[0, 1, 0], [1, 1, 1]],
+        [1.step(0, -1), [1, 1]] => [[1, 0], [1, 1]],
+        [0..1, dtype[1, 1]] => [[0, 1], [1, 1]],
+        [0..1, dtype[[1, 0], [1, 1]]] => [[[0, 1], [0, 0]], [[1, 0], [1, 1]]],
+        [0...0, [1, 1]] => [[0, 0], [1, 1]],
+        [1, 0..1, [1, 1]] => [[1, 0], [0, 1], [1, 1]],
+        [[0..1, [1, 1]], [[1, 0], [1, 1]]] => [[[0, 1], [1, 1]], [[1, 0], [1, 1]]],
+        [0..1, [[1, 0], [1, 1]]] => [[[0, 1], [0, 0]], [[1, 0], [1, 1]]],
+        [[0..1], [[1, 0]]] => [[[0, 1]], [[1, 0]]]
+      }.each do |ary, expected|
+        got = dtype.cast(ary)
+        assert_equal(expected, got.to_a, "#{dtype}: #{ary}")
+        assert_equal(got.shape, Cumo::NArray.array_shape(ary), "#{dtype}: #{ary}")
+      end
+    end
+    assert_equal([[0, 1], [7, 8]], Cumo::NArray[0..1, [7, 8]].to_a)
+    assert_equal([[1, 2], [8, 9]], (Cumo::Int32.ones(2, 2) + [0..1, [7, 8]]).to_a)
+  end
+
+  test "a Range longer than the other rows of an Array is not cut" do
+    {
+      [0..3, [5, 6]] => [[0, 1, 2, 3], [5, 6, 0, 0]],
+      [Cumo::Int32[5, 6], 0..3] => [[5, 6, 0, 0], [0, 1, 2, 3]],
+      [0..2, [[1, 2], [3, 4]]] => [[[0, 1, 2], [0, 0, 0]], [[1, 2, 0], [3, 4, 0]]]
+    }.each { |ary, expected| assert_equal(expected, Cumo::Int32[*ary].to_a, ary.inspect) }
+  end
+
   # Along the last axis a store passes over an empty Array
   test "an empty Array among the elements of a row takes no place" do
     [Cumo::DFloat, Cumo::RObject, Cumo::Bit].each do |dtype|

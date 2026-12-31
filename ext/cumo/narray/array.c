@@ -2,9 +2,12 @@
 #include "cumo/narray.h"
 
 // mdai: Multi-Dimensional Array Investigation
+// What is along one axis. A Range is as many elements as it has on the last
+// axis, and one row on the others.
 typedef struct {
   size_t shape;   // the elements, where an empty Array is none
   size_t places;  // the places in the Array, where it is one
+  size_t range;   // the elements of the longest Range
   VALUE  val;
 } cumo_na_mdai_item_t;
 
@@ -128,6 +131,7 @@ cumo_na_mdai_alloc(VALUE ary)
     for (i=0; i<n; i++) {
         mdai->item[i].shape = 0;
         mdai->item[i].places = 0;
+        mdai->item[i].range = 0;
         mdai->item[i].val = Qnil;
     }
     mdai->item[0].val = ary;
@@ -149,6 +153,7 @@ cumo_na_mdai_realloc(cumo_na_mdai_t *mdai, int n_extra)
     for (; i<n; i++) {
         mdai->item[i].shape = 0;
         mdai->item[i].places = 0;
+        mdai->item[i].range = 0;
         mdai->item[i].val = Qnil;
     }
 }
@@ -230,6 +235,9 @@ cumo_na_mdai_investigate(cumo_na_mdai_t *mdai, int ndim)
         {
             cumo_na_step_sequence(v,&length,NULL,NULL,NULL);
             len += length-1;
+            if (mdai->item[ndim-1].range < length) {
+                mdai->item[ndim-1].range = length;
+            }
             mdai->type = cumo_na_mdai_object_type(mdai->type, v);
         }
         else if (CumoIsNArray(v)) {
@@ -244,6 +252,8 @@ cumo_na_mdai_investigate(cumo_na_mdai_t *mdai, int ndim)
                 for ( j=0,r=ndim; j < na->ndim  ; j++,r++ ) {
                     if ( mdai->item[r].shape < na->shape[j] )
                         mdai->item[r].shape = na->shape[j];
+                    if ( mdai->item[r].places < na->shape[j] )
+                        mdai->item[r].places = na->shape[j];
                 }
             }
             // type
@@ -283,12 +293,15 @@ static inline void
 cumo_na_mdai_shape(cumo_na_mdai_t *mdai, int ndim, size_t *shape)
 {
     int i;
-    for (i=0; i<ndim; i++) {
-        shape[i] = mdai->item[i].shape;
-        if (i < ndim-1 && shape[i] < mdai->item[i].places) {
-            shape[i] = mdai->item[i].places;
+    size_t last = mdai->item[ndim-1].shape;
+
+    for (i=0; i<ndim-1; i++) {
+        shape[i] = mdai->item[i].places;
+        if (last < mdai->item[i].range) {
+            last = mdai->item[i].range;
         }
     }
+    shape[ndim-1] = last;
 }
 
 static VALUE
