@@ -132,8 +132,8 @@ module Cumo::CUDA
         cuda = Cumo::CUDA
         $interrupted = nil
         cuda::Runtime.singleton_class.prepend(Module.new do
-          %i[cudaEventDestroy cudaFreeHost].each do |name|
-            define_method(name) { |handle| handle == $interrupted ? raise(Interrupt) : super(handle) }
+          %i[destroy_event cudaFreeHost].each do |name|
+            define_method(name) { |handle, *serial| handle == $interrupted ? raise(Interrupt) : super(handle, *serial) }
           end
         end)
         left = [
