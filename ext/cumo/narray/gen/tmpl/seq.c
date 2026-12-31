@@ -144,8 +144,10 @@ static VALUE
     g->end = g->beg;
     g->end_at = SEQ_NO_END;
     rb_scan_args(argc, args, "02", &vbeg, &vstep);
+<% if is_object %>
     vbeg = cumo_na_without_inplace(vbeg);
     vstep = cumo_na_without_inplace(vstep);
+<% end %>
     if (vbeg!=Qnil) {g->beg = SEQ_NUM_TO_DTYPE(vbeg);}
     if (vstep!=Qnil) {g->step = SEQ_NUM_TO_DTYPE(vstep);}
 

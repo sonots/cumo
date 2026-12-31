@@ -10244,28 +10244,39 @@ class NArrayTest < Test::Unit::TestCase
   end
 
   test "seq and logseq do not write into the arrays marked inplace that they take" do
+    points = ->(name, *args) { Cumo::RObject.new(3).public_send(name, *args).to_a.map(&:to_a) }
     source = Cumo::DFloat[7, 3, 2, 1]
     ends = [Cumo::DFloat, Cumo::Int32, Cumo::RObject].map { |type| [type[2, 3], type[1, 7]] }
     ends << [source[[2, 1]], source[[3, 0]]]
     ends.each do |beg, step|
-      [[beg.inplace, step], [beg, step.inplace], [beg.inplace, step.inplace], [beg.dup.inplace!, step.dup.inplace!]].each do |args|
+      default_base = points.(:logseq, beg, step)
+      [[beg.inplace, step], [beg, step.inplace], [beg.inplace, step.inplace], [beg.dup.inplace!, step.dup.inplace!],
+       [beg.inplace.freeze, step.inplace.freeze]].each do |args|
         marks = args.map(&:inplace?)
         message = "#{beg.class} #{marks}"
-        [:seq, :indgen].each do |name|
-          assert_equal([[2, 3], [3, 10], [4, 17]], Cumo::RObject.new(3).public_send(name, *args).to_a.map(&:to_a), "#{name} #{message}")
-        end
-        assert_equal([[2, 3], [3, 4], [4, 5]], Cumo::RObject.new(3).seq(args[0]).to_a.map(&:to_a), message)
-        assert_equal([[4, 8], [8, 1024], [16, 131072]], Cumo::RObject.new(3).logseq(*args, 2).to_a.map(&:to_a), message)
+        assert_equal([[2, 3], [3, 10], [4, 17]], points.(:seq, *args), message)
+        assert_equal([[2, 3], [3, 10], [4, 17]], points.(:indgen, *args), message)
+        assert_equal([[2, 3], [3, 4], [4, 5]], points.(:seq, args[0]), message)
+        assert_equal([[0, 0], [1, 7], [2, 14]], points.(:seq, nil, args[1]), message)
+        assert_equal([[4, 8], [8, 1024], [16, 131072]], points.(:logseq, *args, 2), message)
+        assert_equal(default_base, points.(:logseq, *args), message)
         assert_equal([[[2, 3], [1, 7]], marks], [args.map(&:to_a), args.map(&:inplace?)], message)
       end
     end
-    [Cumo::DFloat.cast(2), Cumo::DFloat[2], Cumo::DFloat[2, 4]].each do |base|
+    [Cumo::DFloat.cast(2), Cumo::DFloat[2], Cumo::DFloat[2, 4], Cumo::Int32[2, 4], Cumo::RObject[2, 4]].each do |base|
       held = base.to_a
       want = (0..2).map { |i| (base**i).to_a }
-      marked = base.inplace
-      assert_equal(want, Cumo::RObject.new(3).logseq(0, 1, marked).to_a.map(&:to_a))
-      assert_equal([held, true], [marked.to_a, marked.inplace?])
+      [base.inplace, base.dup.inplace!, base.inplace.freeze].each do |marked|
+        assert_equal(want, points.(:logseq, 0, 1, marked))
+        assert_equal([held, true], [marked.to_a, marked.inplace?])
+      end
     end
+  end
+
+  test "comparing a number marked inplace does not allocate device memory for it" do
+    a = Cumo::DFloat.cast(1).inplace!
+    assert_true(a == Cumo::DFloat.cast(1))
+    assert_false(a.free)
   end
 
   test "seq and logseq round the step to the type first" do

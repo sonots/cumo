@@ -3175,7 +3175,14 @@ cumo_na_equal(VALUE self, volatile VALUE other)
     if (na1->size == 0) {
       return Qtrue;
     }
-    vbool = rb_funcall(cumo_na_without_inplace(self), cumo_id_eq, 1, cumo_na_without_inplace(other));
+    // eq would write its answer into a Bit marked inplace.
+    if (rb_obj_is_kind_of(self, cumo_cBit)) {
+        self = cumo_na_without_inplace(self);
+    }
+    if (rb_obj_is_kind_of(other, cumo_cBit)) {
+        other = cumo_na_without_inplace(other);
+    }
+    vbool = rb_funcall(self, cumo_id_eq, 1, other);
     return (rb_funcall(vbool, cumo_id_count_false_cpu, 0)==INT2FIX(0)) ? Qtrue : Qfalse;
 }
 

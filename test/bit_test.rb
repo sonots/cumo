@@ -1718,10 +1718,11 @@ class BitTest < Test::Unit::TestCase
       want = view.to_a
       same = Cumo::Bit.cast(want)
       other = ~same
-      [view.inplace, view.dup.inplace!, view.inplace.freeze].each do |marked|
+      [view.inplace, view.dup.inplace!, view.inplace.freeze, view.dup.inplace!.freeze, view.dup.freeze.inplace].each do |marked|
         2.times do
           assert_true(marked == same)
           assert_true(same == marked)
+          assert_true(marked == same.inplace)
           assert_true(marked == want)
           assert_true(marked == Cumo::DFloat.cast(want))
           assert_true(marked == marked)
@@ -1729,9 +1730,11 @@ class BitTest < Test::Unit::TestCase
           assert_false(marked == other)
           assert_true(marked != other)
         end
-        assert_equal([want, true], [marked.to_a, marked.inplace?])
+        assert_equal([want, true, want], [marked.to_a, marked.inplace?, same.to_a])
       end
     end
+    zero = Cumo::Bit.cast(0).inplace
+    assert_equal([true, true], [zero == 0, zero == 0])
   end
 
   test "eq still writes into a bit array marked inplace" do
