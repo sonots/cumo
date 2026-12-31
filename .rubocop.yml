@@ -24,6 +24,9 @@ Metrics:
 Style/Copyright:
   Enabled: false
 
+Style/DisableCopsWithinSourceCodeDirective:
+  AllowWithReason: true
+
 Performance:
   Include:
     - 'lib/**/*.rb'
