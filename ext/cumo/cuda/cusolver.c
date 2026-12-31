@@ -123,7 +123,6 @@ cusolver_scratch(void)
     }
     if (s->info == NULL) {
         s->info = (int*)cumo_cuda_runtime_malloc(sizeof(int) * 2);
-        cumo_cuda_runtime_check_status(cudaMemsetAsync(s->info, 0, sizeof(int) * 2, cumo_cuda_stream()));
     } else {
         cumo_cuda_runtime_check_status(cudaStreamWaitEvent(cumo_cuda_stream(), s->done, 0));
     }
@@ -298,10 +297,15 @@ cusolver_work(cusolver_call_t *c, size_t size)
 static void
 find_nan(cusolver_call_t *c, int64_t m, int64_t n, char uplo)
 {
-    int *found = c->ctx.scratch->info + 1;
+    cusolver_scratch_t *s = c->ctx.scratch;
+    int *found = s->info + 1;
 
-    c->nan_mark = c->ctx.scratch->nan_mark % INT_MAX + 1;
-    c->ctx.scratch->nan_mark = c->nan_mark;
+    // Clears what the allocation or an earlier round of the marks has left.
+    if (s->nan_mark == 0 || s->nan_mark == INT_MAX) {
+        cumo_cuda_runtime_check_status(cudaMemsetAsync(found, 0, sizeof(int), cumo_cuda_stream()));
+        s->nan_mark = 0;
+    }
+    c->nan_mark = ++s->nan_mark;
     cumo_cusolver_find_nan_kernel_launch(
             c->a, (uint64_t)m, (uint64_t)n, c->dtype == CUDA_R_64F || c->dtype == CUDA_C_64F,
             c->dtype == CUDA_C_32F || c->dtype == CUDA_C_64F, uplo, c->nan_mark, found);
