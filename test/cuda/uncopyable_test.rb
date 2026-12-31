@@ -26,9 +26,9 @@ module Cumo::CUDA
     test "an object that destroys a handle refuses to be copied" do |(klass, make, use)|
       object = make.call
       20.times do
-        assert_raise_message("can't dup #{klass}") { object.dup }
-        assert_raise_message("can't clone #{klass}") { object.clone }
-        assert_raise(TypeError) { object.clone(freeze: true) }
+        assert_raise(TypeError.new("can't dup #{klass}")) { object.dup }
+        assert_raise(TypeError.new("can't clone #{klass}")) { object.clone }
+        [true, false].each { |freeze| assert_raise(TypeError) { object.clone(freeze: freeze) } }
       end
       GC.start
       assert(use.call(object))
