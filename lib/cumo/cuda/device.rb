@@ -21,7 +21,7 @@ module Cumo::CUDA
       else
         @id = Runtime.cudaGetDevice
       end
-      @_device_stack = []
+      @device_stacks = {}
     end
 
     # Makes this the current device of the calling thread.
@@ -32,23 +32,32 @@ module Cumo::CUDA
     # Runs the block with this as the current device of the calling thread,
     # restores the previous one after, and returns the value of the block.
     # @raise [::RuntimeError] without a block.
-    def with
-      raise unless block_given?
+    def with(&block)
+      raise unless block
+      return Device.new(@id).with(&block) if @device_stacks.frozen?
+
       prev_id = Runtime.cudaGetDevice
-      @_device_stack << prev_id
+      # CUDA keeps the current device for each thread, and its Fibers share it.
+      thread_id = Thread.current.object_id
+      stack = (@device_stacks[thread_id] ||= [])
+      stack << prev_id
       begin
         Runtime.cudaSetDevice(@id) if prev_id != @id
         yield
       ensure
-        prev_id = @_device_stack.pop
+        prev_id = stack.pop
+        @device_stacks.delete(thread_id) if stack.empty?
         Runtime.cudaSetDevice(prev_id)
       end
     end
 
-    # Waits for everything queued on the current device of the calling
-    # thread, which is this device only when id is the current device's.
+    # Waits for everything queued on this device. A context made with Driver
+    # stays the current one only if this is the current device.
     def synchronize
-      Runtime.cudaDeviceSynchronize
+      return Runtime.cudaDeviceSynchronize if Runtime.cudaGetDevice == @id
+
+      # Not the with of a subclass, which may call this method.
+      Device.new(@id).with { Runtime.cudaDeviceSynchronize }
     end
 
     # The compute capability as a String of the major and the minor numbers,

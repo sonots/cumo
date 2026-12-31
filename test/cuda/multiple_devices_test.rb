@@ -187,4 +187,105 @@ class Cumo::CUDA::MultipleDevicesTest < Test::Unit::TestCase
       assert_equal(0, Device.current_id)
     end
   end
+
+  test "Threads that share a Device each go back to the device they came from" do
+    device = Device.new(1)
+    entered = Queue.new
+    leave = [Queue.new, Queue.new]
+    threads = [0, 1].map do |id|
+      thread = Thread.new do
+        Cumo::CUDA::Runtime.cudaSetDevice(id)
+        device.with do
+          entered << id
+          leave[id].pop
+        end
+        Device.current_id
+      ensure
+        entered << id
+      end
+      entered.pop
+      thread
+    end
+    back = threads.each_with_index.map do |thread, id|
+      leave[id] << true
+      thread.value
+    end
+    assert_equal([0, 1], back)
+  end
+
+  data("not frozen", false)
+  data("frozen", true)
+  test "Fibers that take turns inside with of the same Device both use it" do |frozen|
+    Cumo::CUDA::Runtime.cudaSetDevice(0)
+    device = Device.new(1)
+    device.freeze if frozen
+    used = []
+    fibers = Array.new(2) do
+      Fiber.new do
+        device.with do
+          Fiber.yield
+          used << Device.current_id
+        end
+      end
+    end
+    2.times { fibers.each(&:resume) }
+    assert_equal([[1, 1], 0], [used, Device.current_id])
+  end
+
+  test "with goes back although an Enumerator is left inside with of another Device" do
+    Cumo::CUDA::Runtime.cudaSetDevice(0)
+    left = Enumerator.new do |y|
+      Device.new(0).with do
+        y << 1
+        y << 2
+      end
+    end
+    assert_equal(1, Device.new(1).with { left.next })
+    assert_equal(0, Device.current_id)
+  end
+
+  test "with goes back however its block ends" do
+    on(0) do
+      on(1) do
+        on(0) { assert_equal(0, Device.current_id) }
+        assert_equal(1, Device.current_id)
+      end
+      assert_equal(0, Device.current_id)
+      assert_raise(ArgumentError) { on(1) { raise ArgumentError } }
+      assert_equal(0, Device.current_id)
+      on(0) { Device.new(1).use }
+      assert_equal(0, Device.current_id)
+    end
+  end
+
+  test "synchronize of a subclass whose with calls it" do
+    Cumo::CUDA::Runtime.cudaSetDevice(0)
+    waiting = Class.new(Device) do
+      def with(&block)
+        synchronize
+        super
+      end
+    end
+    assert_equal([1, 0], [waiting.new(1).with { Device.current_id }, Device.current_id])
+  end
+
+  test "synchronize waits for its own device only" do
+    a = on(0) { ints(1) }
+    b = on(1) { ints(1) }
+    c = on(1) { ints(-1) }
+    wait_for_both
+    busy_on(1)
+    on(1) { c.store(b) }
+    on(0) do
+      Device.new(1).synchronize
+      assert_equal(0, Device.current_id)
+    end
+    assert_true(on(1) { Cumo::CUDA::Runtime.cudaStreamQuery(0) })
+
+    busy_on(0)
+    on(0) { a.store(a + 1) }
+    on(0) { Device.new(1).synchronize }
+    assert_still_busy(0)
+    assert_equal([2], a.to_a.uniq)
+  end
 end
