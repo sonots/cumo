@@ -306,10 +306,7 @@ typedef struct {
     VALUE feedvalue;
     VALUE stop_exc;
     VALUE size;
-    // incompatible below depending on ruby version
-    //VALUE procs;                      // ruby 2.4
-    //rb_enumerator_size_func *size_fn; // ruby 2.1-2.4
-    //VALUE (*size_fn)(ANYARGS);        // ruby 2.0
+    // The members after these depend on the version of Ruby.
 } cumo_enumerator_t;
 
 static inline cumo_narray_t *
