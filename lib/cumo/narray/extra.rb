@@ -1441,7 +1441,7 @@ module Cumo
     GEMM_TYPES = [BFloat, HFloat, SFloat, DFloat, SComplex, DComplex].freeze
     private_constant :GEMM_TYPES
 
-    # Returns the dot product of self and b. Two 1-dimensional arrays give their inner product. Otherwise it sums over the last axis of self and the second-to-last axis of b, or the only axis of a 1-dimensional b, as matrix multiplication does. Leading axes that stack matrices broadcast against each other. Two 0-dimensional arrays are multiplied. Otherwise a number or a 0-dimensional array counts as an array of length 1. A complex array is not conjugated.
+    # Returns the dot product of self and b. Two 1-dimensional arrays give their inner product. Otherwise it sums over the last axis of self and the second-to-last axis of b, or the only axis of a 1-dimensional b, as matrix multiplication does. Leading axes that stack matrices broadcast against each other. Two 0-dimensional arrays are multiplied. Otherwise a number or a 0-dimensional array counts as an array of length 1. A Cumo::Bit array counts as 0 and 1 of the other's type. A complex array is not conjugated.
     # @param b [Cumo::NArray, Array, Numeric]
     # @return [Cumo::NArray, Numeric]  return dot product, a Ruby number under
     #   compatible mode where the result is 0-dimensional and not a product of
@@ -1450,11 +1450,14 @@ module Cumo
     #   length, even where one of them has length 1
 
     def dot(b)
+      b = NArray.asarray(b) if is_a?(Bit) && !b.is_a?(NArray)
       t = self.class::UPCAST[b.class]
       # Cumo::Bit names every other type but no table names Bit, so a pair can be
       # declared on one side only. cumo_na_upcast reads both tables; do the same
       # here, or the pair silently takes the slow route.
       t ||= b.class::UPCAST[self.class] if b.is_a?(NArray)
+      # Bit has neither * nor mulsum.
+      return t.cast(self).dot(b) if is_a?(Bit) && t && t != Bit
       if ndim == 0 && b.is_a?(NArray) && b.ndim == 0
         # The product must not overwrite an array with the inplace flag. A view
         # is taken only then, because it moves a number kept on the host to the

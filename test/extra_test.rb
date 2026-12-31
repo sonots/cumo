@@ -1075,6 +1075,35 @@ class NArrayExtraTest < CumoTestBase
     assert_equal(Cumo::DFloat[32], Cumo::DFloat[1, 2, 3].dot(Cumo::Int32[[4], [5], [6]]))
   end
 
+  def test_dot_of_bit_with_another_type
+    [*TYPES, Cumo::RObject].each do |dtype|
+      c = Cumo::Bit.cast(1).dot(dtype.cast(3))
+      assert_equal([dtype, [], [3]], [c.class, c.shape, c.to_a])
+      assert_equal(0, Cumo::Bit.cast(0).dot(dtype.cast(3)), dtype.name)
+      assert_equal(5, Cumo::Bit[1, 0, 1].dot(dtype[2, 7, 3]), dtype.name)
+      assert_equal([2, 7], Cumo::Bit.cast(1).dot(dtype[[2, 7]]).to_a, dtype.name)
+      c = Cumo::Bit[[1, 0, 1], [0, 1, 1]].dot(dtype[[1, 2], [3, 4], [5, 6]])
+      assert_equal([dtype, [[6, 8], [8, 10]]], [c.class, c.to_a])
+    end
+  end
+
+  def test_dot_of_bit_with_numbers
+    [3, 2.5, 2i].each { |v| assert_equal(v, Cumo::Bit.cast(1).dot(v)) }
+    c = Cumo::Bit[[1, 0], [1, 1]].dot([3, 4])
+    assert_equal([Cumo::Int32, [3, 7]], [c.class, c.to_a])
+    c = Cumo::Bit[[1, 0], [1, 1]].dot([1.5, 2])
+    assert_equal([Cumo::DFloat, [1.5, 3.5]], [c.class, c.to_a])
+    assert_raise(Cumo::NArray::ShapeError) { Cumo::Bit[1, 0].dot([1, 2, 3]) }
+  end
+
+  def test_dot_of_bit_with_inplace_flag
+    a = Cumo::Bit.cast(1).inplace!
+    b = Cumo::DFloat.cast(3).inplace!
+    c = a.dot(b).inplace!
+    c.store(5)
+    assert_equal([[1], [3.0]], [a.to_a, b.to_a])
+  end
+
   def test_inner
     TYPES.each do |dtype|
       a = dtype[1, 2, 3]
@@ -1814,6 +1843,17 @@ class NArrayExtraTest < CumoTestBase
     assert_equal([1, 0], Cumo::NArray.cast([nil, 1.5]).isnan.to_a)
     assert_equal([1, 0], Cumo::NArray.concatenate([[nil], [1.5]]).isnan.to_a)
     assert_equal([nil], Cumo::RObject.cast([nil]).to_a)
+  end
+
+  def test_the_type_of_integers_at_the_ends_of_int32
+    { -2**31 => Cumo::Int32, (2**31) - 1 => Cumo::Int32, (-2**31) - 1 => Cumo::Int64, 2**31 => Cumo::Int64 }.each do |v, dtype|
+      assert_equal(dtype, Cumo::NArray.array_type([v]), v)
+      a = Cumo::NArray[1, v]
+      assert_equal([dtype, [1, v]], [a.class, a.to_a])
+      assert_equal(dtype, Cumo::NArray[v..v].class, v)
+    end
+    assert_equal(Cumo::Int32, Cumo::NArray[-2**31, (2**31) - 1].class)
+    assert_equal(Cumo::Int64, Cumo::NArray[-2**31, 2**31].class)
   end
 
   def test_triu_indices
