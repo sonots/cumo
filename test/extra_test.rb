@@ -1175,6 +1175,7 @@ class NArrayExtraTest < CumoTestBase
     c = Cumo::Bit[1, 0].outer([2.5, 3])
     assert_equal([Cumo::DFloat, [[2.5, 3], [0, 0]]], [c.class, c.to_a])
     assert_equal([[2, 3], [0, 0]], Cumo::Bit[1, 0].outer(Class.new(Cumo::Int32).new(2).store([2, 3])).to_a)
+    assert_equal([[2, 3], [0, 0]], Class.new(Cumo::Bit).new(2).store([1, 0]).outer(Cumo::Int32[2, 3]).to_a)
     assert_raise(NoMethodError) { Cumo::Bit[1, 0].outer(Cumo::Bit[1, 1]) }
   end
 
@@ -1263,16 +1264,19 @@ class NArrayExtraTest < CumoTestBase
     c = Cumo::Bit[1, 0].kron([2.5, 3])
     assert_equal([Cumo::DFloat, [2.5, 3, 0, 0]], [c.class, c.to_a])
     assert_equal([2, 3, 0, 0], Cumo::Bit[1, 0].kron(Class.new(Cumo::Int32).new(2).store([2, 3])).to_a)
+    assert_equal([2, 3, 0, 0], Class.new(Cumo::Bit).new(2).store([1, 0]).kron(Cumo::Int32[2, 3]).to_a)
     assert_raise(NoMethodError) { Cumo::Bit[1, 0].kron(Cumo::Bit[1, 1]) }
   end
 
   def test_outer_and_kron_of_bit_with_inplace_flag
     %i[outer kron].each do |name|
-      a = Cumo::Bit[1, 0].inplace!
+      a = Cumo::Bit[1].inplace!
       b = Cumo::Int32[2, 3].inplace!
       c = a.public_send(name, b)
-      assert_equal([2, 3, 0, 0], c.flatten.to_a, name)
-      assert_equal([[1, 0], [2, 3], true, true, false], [a.to_a, b.to_a, a.inplace?, b.inplace?, c.inplace?], name)
+      assert_equal([2, 3], c.flatten.to_a, name)
+      assert_equal([true, true, false], [a, b, c].map(&:inplace?), name)
+      c.store(5)
+      assert_equal([[1], [2, 3]], [a.to_a, b.to_a], name)
     end
   end
 
