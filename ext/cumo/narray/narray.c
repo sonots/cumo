@@ -722,7 +722,7 @@ cumo_na_without_inplace(VALUE v)
     @param [Numeric] x1   The start value
     @param [Numeric] x2   The end value
     @param [Integer] n    The number of elements. (default is 100). With 1,
-      the result is x1 alone.
+      the result is x1 alone. A fraction is dropped.
     @return [Cumo::NArray]  result array.
 
   @example
@@ -734,22 +734,18 @@ static VALUE
 cumo_na_s_linspace(int argc, VALUE *argv, VALUE klass)
 {
     VALUE obj, vx1, vx2, vstep, vsize;
-    double n;
+    ssize_t n;
     int narg;
 
     narg = rb_scan_args(argc,argv,"21",&vx1,&vx2,&vsize);
-    if (narg==3) {
-        n = NUM2DBL(vsize);
-    } else {
-        n = 100;
-        vsize = INT2FIX(100);
-    }
+    n = (narg==3) ? NUM2SSIZET(vsize) : 100;
+    vsize = SSIZET2NUM(n);
 
     vx1 = cumo_na_without_inplace(cumo_na_one_element_to_num(vx1));
     vx2 = cumo_na_without_inplace(cumo_na_one_element_to_num(vx2));
     obj = rb_funcall(vx2, '-', 1, vx1);
     vstep = (n == 1) ? rb_funcall(obj, '*', 1, DBL2NUM(0))
-                     : rb_funcall(obj, '/', 1, DBL2NUM(n-1));
+                     : rb_funcall(obj, '/', 1, DBL2NUM((double)n-1));
 
     obj = rb_class_new_instance(1, &vsize, klass);
     return rb_funcall(obj, cumo_id_linspace_points, 3, vx1, vstep, vx2);
@@ -765,7 +761,7 @@ cumo_na_s_linspace(int argc, VALUE *argv, VALUE klass)
     @param [Numeric] a  The start value
     @param [Numeric] b  The end value
     @param [Integer] n  The number of elements. (default is 50). With 1, the
-      result is base**a alone.
+      result is base**a alone. A fraction is dropped.
     @param [Numeric] base  The base of log space. (default is 10)
     @return [Cumo::NArray]  result array.
 
@@ -782,15 +778,11 @@ static VALUE
 cumo_na_s_logspace(int argc, VALUE *argv, VALUE klass)
 {
     VALUE obj, vx1, vx2, vstep, vsize, vbase;
-    double n;
+    ssize_t n;
 
     rb_scan_args(argc,argv,"22",&vx1,&vx2,&vsize,&vbase);
-    if (vsize == Qnil) {
-        vsize = INT2FIX(50);
-        n = 50;
-    } else {
-        n = NUM2DBL(vsize);
-    }
+    n = NIL_P(vsize) ? 50 : NUM2SSIZET(vsize);
+    vsize = SSIZET2NUM(n);
     if (vbase == Qnil) {
         vbase = DBL2NUM(10);
     }
@@ -800,7 +792,7 @@ cumo_na_s_logspace(int argc, VALUE *argv, VALUE klass)
     vx2 = cumo_na_without_inplace(cumo_na_one_element_to_num(vx2));
     obj = rb_funcall(vx2, '-', 1, vx1);
     vstep = (n == 1) ? rb_funcall(obj, '*', 1, DBL2NUM(0))
-                     : rb_funcall(obj, '/', 1, DBL2NUM(n-1));
+                     : rb_funcall(obj, '/', 1, DBL2NUM((double)n-1));
 
     obj = rb_class_new_instance(1, &vsize, klass);
     return rb_funcall(obj, cumo_id_logspace_points, 4, vx1, vstep, vx2, vbase);
