@@ -2823,12 +2823,20 @@ class NArrayTest < Test::Unit::TestCase
       [Cumo::Int32[5, 6], 0..3] => [[5, 6, 0, 0], [0, 1, 2, 3]],
       [0..2, [[1, 2], [3, 4]]] => [[[0, 1, 2], [0, 0, 0]], [[1, 2, 0], [3, 4, 0]]],
       [Cumo::Int32[[1, 2], [3, 4]], 0..2] => [[[1, 2, 0], [3, 4, 0]], [[0, 1, 2], [0, 0, 0]]],
-      [0..2, [0..4, [1]]] => [[[0, 1, 2, 0, 0], [0, 0, 0, 0, 0]], [[0, 1, 2, 3, 4], [1, 0, 0, 0, 0]]]
+      [0..2, [0..4, [1]]] => [[[0, 1, 2, 0, 0], [0, 0, 0, 0, 0]], [[0, 1, 2, 3, 4], [1, 0, 0, 0, 0]]],
+      [[[[[0..2, 0..1, [5]]]]]] => [[[[[[0, 1, 2], [0, 1, 0], [5, 0, 0]]]]]]
     }.each do |ary, expected|
       got = Cumo::Int32.cast(ary)
       assert_equal(expected, got.to_a, ary.inspect)
       assert_equal(got.shape, Cumo::NArray.array_shape(ary), ary.inspect)
     end
+  end
+
+  test "an Array that a Range among its rows empties keeps the rows it had" do
+    rows = [[1, 2]]
+    range = Class.new(Range) { define_method(:begin) { rows.clear && super() } }
+    rows << range.new(0, 1)
+    assert_equal([[0, 0], [0, 0]], Cumo::Int32.cast(rows).to_a)
   end
 
   test "a Range among the rows of an Array of indices is one row" do

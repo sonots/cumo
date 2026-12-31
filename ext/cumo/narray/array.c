@@ -267,8 +267,9 @@ cumo_na_mdai_investigate(cumo_na_mdai_t *mdai, int ndim)
         }
     }
 
-    if (mdai->item[ndim-1].places < (size_t)RARRAY_LEN(val)) {
-        mdai->item[ndim-1].places = RARRAY_LEN(val);
+    // Not the length, since a method of a Range can have emptied the Array.
+    if (mdai->item[ndim-1].places < (size_t)i) {
+        mdai->item[ndim-1].places = i;
     }
     if (len==0) return 1; /* this array is empty */
     if (mdai->item[ndim-1].shape < len) {
