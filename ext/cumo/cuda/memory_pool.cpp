@@ -510,8 +510,8 @@ rb_memory_pool_free_bytes(VALUE self)
   It counts the free blocks the pool keeps as well as the ones handed out, so
   it tells how much the program took rather than how much is alive. It falls
   when free blocks go back to CUDA, which free_all_blocks and Stream#destroy
-  do, and so does an allocation that runs out of memory. The destroy of a raw
-  handle does not: the pool keeps what it held for the stream, for an
+  do, and so does an allocation when the GPU is short of room. The destroy of
+  a raw handle does not: the pool keeps what it held for the stream, for an
   allocation to take once nothing can be writing it. It counts the pool of the
   current device.
 

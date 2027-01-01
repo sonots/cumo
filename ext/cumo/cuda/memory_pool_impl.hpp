@@ -217,15 +217,38 @@ public:
 //   cudaMalloc.
 // - If the cudaMalloc fails, the allocator will free all cached blocks that
 //   are not split and retry the allocation.
+// - Managed memory does not fail when the GPU is full. It moves to the memory
+//   of the host. So the allocator frees the same blocks ahead of that, except
+//   those of the other streams.
 class SingleDeviceMemoryPool : public DevicePool {
 private:
+    // How much comes from CUDA between two looks at the room there is, since
+    // asking CUDA takes longer than an allocation does.
+    static constexpr size_t kLookBytes = size_t{256} << 20;
+
     int device_id_;
     std::unordered_map<intptr_t, std::shared_ptr<Chunk>> in_use_; // ptr => Chunk
     std::unordered_map<cudaStream_t, Arena> free_;
     std::unordered_map<cudaStream_t, ArenaIndexMap> index_;
     // The largest write count a whole-device wait that has come back began at.
     size_t waited_after_writes_ = 0;
+    // Of each stream, since each has to free its own.
+    std::unordered_map<cudaStream_t, size_t> bytes_since_look_;
+    // As of the last look. The first one is before the pool holds much, and so
+    // is close.
+    size_t taken_by_others_ = std::numeric_limits<size_t>::max();
     std::recursive_mutex mutex_;
+
+    // Frees what is cached if the GPU has no room for `size` more from CUDA.
+    void MakeRoom(size_t size, cudaStream_t stream_ptr);
+
+protected:
+    struct DeviceMemory {
+        size_t free;
+        size_t total;
+    };
+
+    virtual DeviceMemory GetDeviceMemory();
 
 public:
     SingleDeviceMemoryPool() {
