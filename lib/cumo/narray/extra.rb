@@ -1111,7 +1111,7 @@ module Cumo
       ref = [true] * ary.ndim
       ref.insert(axis + 1, :new)
       dst = self.class.new(*ary.shape.insert(axis + 1, count))
-      dst.store(ary[*ref]) unless ary.empty?
+      dst.store(ary[*ref])
       dst.reshape!(*shp)
     end
     private :repeat_each

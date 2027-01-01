@@ -5,6 +5,8 @@ require "stringio"
 require_relative "test_helper"
 
 class NArrayExtraTest < CumoTestBase
+  include CumoChildProcess
+
   # instance methods
 
   def test_new_narray
@@ -2276,6 +2278,38 @@ class NArrayExtraTest < CumoTestBase
           assert_equal([Cumo::Int32, [expected.size], expected], [idx.class, idx.shape, idx.to_a], [name, m, n, k].to_s)
         end
       end
+    end
+  end
+
+  def test_indices_of_rows_and_columns_beyond_one_launch
+    idx = Cumo::NArray.triu_indices(2, 200_000, 1)
+    assert_equal([*1..199_999, *200_002..399_999], idx.to_a)
+    idx = Cumo::NArray.tril_indices(70_000, 2, -1)
+    assert_equal([2, *4..139_999], idx.to_a)
+  end
+
+  def test_indices_of_a_matrix_too_large_to_hold
+    max = (2**63) - 1
+    [
+      [:diag_indices, 1, max, max - 1, [max - 1]],
+      [:diag_indices, max, 1, 1 - max, [max - 1]],
+      [:triu_indices, 1, max, max - 2, [max - 2, max - 1]],
+      [:triu_indices, 2**50, 1, 0, [0]],
+      [:tril_indices, max, 1, 2 - max, [max - 2, max - 1]],
+      [:tril_indices, 1, 2**50, 0, [0]]
+    ].each do |name, m, n, k, expected|
+      idx = Cumo::NArray.public_send(name, m, n, k)
+      assert_equal([Cumo::Int64, expected], [idx.class, idx.to_a], [name, m, n, k].to_s)
+    end
+    [max - 1, max].each { |k| assert_raise(RangeError) { Cumo::NArray.tril_indices(1, max, k) } }
+  end
+
+  def test_indices_refuse_an_array_that_allocate_made_smaller
+    %i[triu_indices tril_indices].each do |name|
+      assert_child_raises("the index array no longer holds the 6 elements the call needs", <<~RUBY)
+        Cumo::Int32.prepend(Reshaping)
+        Cumo::NArray.#{name}(3, 3)
+      RUBY
     end
   end
 

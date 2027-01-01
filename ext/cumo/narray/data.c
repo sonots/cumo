@@ -1120,8 +1120,10 @@ cumo_na_s_diagonal_positions(VALUE klass, VALUE vm, VALUE vn, VALUE vk)
     size_t row = d.k < 0 ? (size_t)-d.k : 0;
     size_t col = d.k > 0 ? (size_t)d.k : 0;
     size_t len = MIN(d.m - row, d.n - col);
+    // A single row can be so wide that the step is past Int64, where seq counts in doubles.
+    size_t step = len > 1 ? d.n + 1 : 0;
 
-    return rb_funcall(cumo_na_new(d.type, 1, &len), rb_intern("seq"), 2, SIZET2NUM(row * d.n + col), SIZET2NUM(d.n + 1));
+    return rb_funcall(cumo_na_new(d.type, 1, &len), rb_intern("seq"), 2, SIZET2NUM(row * d.n + col), SIZET2NUM(step));
 }
 
 // What triu_indices and tril_indices answer for an Integer k.
@@ -1130,11 +1132,16 @@ cumo_na_s_triangle_positions(VALUE klass, VALUE vm, VALUE vn, VALUE vk, VALUE vu
 {
     na_diagonal_t d = na_diagonal_args(vm, vn, vk);
     int upper = RTEST(vupper);
-    size_t len = cumo_na_triangle_size(d.m, d.n, d.k, upper);
-    VALUE idx = cumo_na_new(d.type, 1, &len);
+    size_t len;
+    VALUE idx;
 
+    // The lower triangle is what the upper one leaves that starts a diagonal later.
+    if (!upper && d.k < (ssize_t)d.n) { ++d.k; }
+    len = cumo_na_triangle_size(d.m, d.n, d.k, upper);
+    idx = cumo_na_new(d.type, 1, &len);
     if (len > 0) {
-        cumo_na_triangle_indices_kernel_launch(cumo_na_get_pointer_for_write(idx), d.type == cumo_cInt64, d.m, d.n, d.k, upper);
+        cumo_na_arg_ready(idx, CUMO_NA_ARG_WRITE);
+        cumo_na_triangle_indices_kernel_launch(cumo_na_arg_pointer(idx, CUMO_NA_ARG_WRITE, "the index array", len), d.type == cumo_cInt64, d.m, d.n, d.k, upper);
     }
     return idx;
 }
