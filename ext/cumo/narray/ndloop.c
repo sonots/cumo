@@ -743,6 +743,7 @@ ndloop_set_stepidx(cumo_na_md_loop_t *lp, int j, VALUE vna, int *dim_map, int rw
     int i, k, nd;
     cumo_stridx_t sdx;
     cumo_narray_t *na;
+    bool launches = CUMO_NDF_TEST(lp->ndfunc,CUMO_NDF_INDEXER_LOOP);
 
     LARG(lp,j).value = vna;
     lp->xargs[j].is_bit = RTEST(rb_obj_is_kind_of(vna, cumo_cBit));
@@ -750,13 +751,15 @@ ndloop_set_stepidx(cumo_na_md_loop_t *lp, int j, VALUE vna, int *dim_map, int rw
     ndloop_lock_arg(lp, j, vna);
     LARG(lp,j).elmsz = cumo_na_element_stride(vna);
     if (rwflag == CUMO_NDL_READ) {
-        LARG(lp,j).ptr = cumo_na_get_pointer_for_read(vna);
+        LARG(lp,j).ptr = launches ? cumo_na_get_pointer_for_launch(vna, false)
+                                  : cumo_na_get_pointer_for_read(vna);
     } else
     if (rwflag == CUMO_NDL_WRITE) {
         LARG(lp,j).ptr = cumo_na_get_pointer_for_write(vna);
     } else
     if (rwflag == CUMO_NDL_READ_WRITE) {
-        LARG(lp,j).ptr = cumo_na_get_pointer_for_read_write(vna);
+        LARG(lp,j).ptr = launches ? cumo_na_get_pointer_for_launch(vna, true)
+                                  : cumo_na_get_pointer_for_read_write(vna);
     } else {
         rb_bug("invalid value for read-write flag");
     }
@@ -2004,6 +2007,36 @@ ndloop_copy_aliased_args(cumo_ndfunc_t *nf, cumo_na_md_loop_t *lp, VALUE args)
     }
 }
 
+// An array can hold a number whose fill is queued on the null stream of the
+// GPU that was current. Giving the other arrays their buffers runs Ruby, which
+// can have switched the stream or the GPU since. The marks go last, because an
+// input can be the output as well.
+static void
+ndloop_follow_fills(cumo_na_md_loop_t *lp)
+{
+    int j;
+    bool queued = false;
+    cumo_narray_t *na;
+
+    for (j=0; j<lp->narg; j++) {
+        na = lp->xargs[j].lock;
+        if (na == NULL || !(na->flag[1] & CUMO_NA_FL1_FILL_QUEUED)) continue;
+        cumo_cuda_memory_before_use(LARG(lp,j).ptr, (lp->xargs[j].flag & CUMO_NDL_WRITE) != 0);
+        queued = true;
+    }
+    if (!queued || cumo_cuda_stream() == 0) {
+        return;
+    }
+    CUMO_SHOW_SYNCHRONIZE_WARNING_ONCE("ndloop_follow_fills", "any");
+    cumo_cuda_runtime_device_synchronize();
+    for (j=0; j<lp->narg; j++) {
+        na = lp->xargs[j].lock;
+        if (na != NULL && (na->flag[1] & CUMO_NA_FL1_FILL_QUEUED)) {
+            na->flag[1] &= ~CUMO_NA_FL1_FILL_QUEUED;
+        }
+    }
+}
+
 static VALUE
 ndloop_run(VALUE vlp)
 {
@@ -2022,6 +2055,7 @@ ndloop_run(VALUE vlp)
     // setup ndloop iterator with arguments
     ndloop_init_args(nf, lp, args);
     results = ndloop_set_output(nf, lp, args);
+    ndloop_follow_fills(lp);
     if (CUMO_NDF_TEST(nf,CUMO_NDF_HOST_WRITE)) {
         ndloop_alloc_host_result(lp);
     }

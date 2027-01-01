@@ -26,7 +26,10 @@ static VALUE
     switch(CUMO_NA_TYPE(na)) {
     case CUMO_NARRAY_DATA_T:
         ptr = CUMO_NA_DATA_PTR(na);
-        if (na->size > 0 && ptr == NULL) {
+        if (ptr != NULL) {
+            break;
+        }
+        if (na->size > 0) {
             if (na->size > SIZE_MAX / sizeof(dtype)) {
                 rb_raise(rb_eRangeError, "total byte size of data is too large");
             }
@@ -62,10 +65,12 @@ static VALUE
                     rb_ivar_set(self, cumo_id_pending_scalar, Qnil);
                 }
                 cumo_<%=type_name%>_new_dim0_kernel_launch((dtype*)CUMO_NA_DATA_PTR(na), m_num_to_data(num));
-                // Callers that read on the host synchronize before they ask for
-                // the pointer, which is before this fill was even launched.
-                CUMO_SHOW_SYNCHRONIZE_WARNING_ONCE("allocate", "<%=type_name%>");
-                cumo_cuda_runtime_device_synchronize();
+                if (cumo_cuda_stream() == 0) {
+                    CUMO_NA_FL1_SET(self, CUMO_NA_FL1_FILL_QUEUED);
+                } else {
+                    CUMO_SHOW_SYNCHRONIZE_WARNING_ONCE("allocate", "<%=type_name%>");
+                    cumo_cuda_runtime_device_synchronize();
+                }
             }
         }
         <% end %>
