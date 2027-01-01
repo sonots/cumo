@@ -295,7 +295,7 @@ ndloop_cast_args(cumo_ndfunc_t *nf, VALUE args)
 {
     int j;
     unsigned int copy_flag=0;
-    VALUE type, value;
+    VALUE type, value, cast;
 
     for (j=0; j<nf->nin; j++) {
 
@@ -307,7 +307,11 @@ ndloop_cast_args(cumo_ndfunc_t *nf, VALUE args)
             continue;
 
         if (ndloop_castable_type(type)) {
-            RARRAY_ASET(args,j,cumo_na_dtype_cast(type, value));
+            cast = cumo_na_dtype_cast(type, value);
+            if (CUMO_NDF_TEST(nf,CUMO_NDF_INDEXER_LOOP) && cumo_na_has_pending_scalar(cast)) {
+                CUMO_NA_FL1_SET(cast, CUMO_NA_FL1_KERNEL_ONLY);
+            }
+            RARRAY_ASET(args,j,cast);
             copy_flag |= 1<<j;
         } else {
             ndloop_cast_error(type, value);

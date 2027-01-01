@@ -64,8 +64,12 @@ static VALUE
                 cumo_<%=type_name%>_new_dim0_kernel_launch((dtype*)CUMO_NA_DATA_PTR(na), m_num_to_data(num));
                 // Callers that read on the host synchronize before they ask for
                 // the pointer, which is before this fill was even launched.
-                CUMO_SHOW_SYNCHRONIZE_WARNING_ONCE("allocate", "<%=type_name%>");
-                cumo_cuda_runtime_device_synchronize();
+                if (CUMO_NA_FL1_TEST(self, CUMO_NA_FL1_KERNEL_ONLY)) {
+                    CUMO_NA_FL1_UNSET(self, CUMO_NA_FL1_KERNEL_ONLY);
+                } else {
+                    CUMO_SHOW_SYNCHRONIZE_WARNING_ONCE("allocate", "<%=type_name%>");
+                    cumo_cuda_runtime_device_synchronize();
+                }
             }
         }
         <% end %>

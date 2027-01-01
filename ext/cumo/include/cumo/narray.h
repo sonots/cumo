@@ -425,6 +425,10 @@ _cumo_na_get_narray_t(VALUE obj, unsigned char cumo_na_type)
 // made under the larger shape reach past what it holds now, so that is when
 // they have to be measured; until then there is nothing to measure against.
 #define CUMO_NA_FL1_SHRUNK         (0x1<<2)
+// Set on a number that a loop cast for itself and only a kernel reads. Nothing
+// else can reach the array, so the fill that gives it its value is in order on
+// the stream already and is not waited for.
+#define CUMO_NA_FL1_KERNEL_ONLY    (0x1<<3)
 
 #define CUMO_TEST_COLUMN_MAJOR(x)   CUMO_NA_FL0_TEST(x,CUMO_NA_FL0_COLUMN_MAJOR)
 #define CUMO_SET_COLUMN_MAJOR(x)    CUMO_NA_FL0_SET(x,CUMO_NA_FL0_COLUMN_MAJOR)

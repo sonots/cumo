@@ -2650,6 +2650,66 @@ class NArrayTest < Test::Unit::TestCase
     assert { r == [2, 1, 2] }
   end
 
+  test "a number given to maximum, divmod, poly and real= does not synchronize" do
+    script = <<~'RUBY'
+      require "cumo/narray"
+      $stderr.sync = true
+      [Cumo::SFloat, Cumo::Int32].each do |dtype|
+        x = dtype.new(64).seq(1)
+        dtype.maximum(x, 2)
+        dtype.minimum(2, x)
+        x.poly(1, 2, 3)
+      end
+      x = Cumo::DFloat.new(64).seq(1)
+      Cumo::DFloat.maximum(x, 2.0, nan: true)
+      x.divmod(0.5)
+      Cumo::DComplex.new(64).seq.real = 2.0
+      print "done"
+    RUBY
+    out = run_child(script, env: { "RUBYOPT" => nil, "CUMO_SHOW_WARNING" => "1" })
+    assert_equal("done", out.lines.last)
+    assert_not_include(out, "synchronizes with CPU")
+  end
+
+  test "a number given while the GPU is busy reaches the kernel" do
+    slow = Cumo::SFloat.new(3000, 3000).seq
+    (store_types - [Cumo::RObject, Cumo::Bit]).each do |dtype|
+      x = dtype.new(4).seq(1)
+      calls = { "poly" => [-> { x.poly(1, 2) }, [3, 5, 7, 9]] }
+      calls["maximum"] = [-> { dtype.maximum(x, 3) }, [3, 3, 3, 4]] if dtype.respond_to?(:maximum)
+      calls["divmod"] = [-> { x.divmod(3)[0] }, [0, 0, 1, 1]] if x.respond_to?(:divmod)
+      calls["real="] = [-> { x.dup.tap { |y| y.real = 5 } }, [5] * 4] if x.respond_to?(:real=)
+      calls.each do |name, (call, want)|
+        4.times { dtype.new(1).fill(9).free }
+        slow.dot(slow).free
+        assert_equal(dtype[*want].to_a, call.call.to_a, "#{dtype} #{name}")
+      end
+    end
+  end
+
+  # Only the number a loop casts for itself is not waited for. This one can be
+  # read on a stream that is not ordered after the one that filled it.
+  test "an array cast from a number is ready for another stream once used" do
+    one = Cumo::CUDA::Stream.new(non_blocking: true)
+    other = Cumo::CUDA::Stream.new(non_blocking: true)
+    slow = Cumo::SFloat.new(3000, 3000).seq
+    x = Cumo::SFloat[1, 7]
+    Cumo::CUDA::Runtime.cudaDeviceSynchronize
+    3.times do
+      number = Cumo::SFloat.cast(5)
+      one.use
+      4.times { Cumo::SFloat.new(1).fill(9).free }
+      3.times { slow.dot(slow).free }
+      Cumo::SFloat.maximum(x, number)
+      other.use
+      result = Cumo::SFloat.maximum(x, number)
+      Cumo::CUDA::Runtime.cudaDeviceSynchronize
+      assert_equal([5, 7], result.to_a)
+    end
+  ensure
+    Cumo::CUDA::Stream.null.use
+  end
+
   # sum and the like answer one of these where Numo answers a Ruby number, so
   # an Array of them has to mean what an Array of the numbers does.
   test "a 0-dimensional array in an Array counts as its element" do
