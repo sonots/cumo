@@ -426,8 +426,8 @@ _cumo_na_get_narray_t(VALUE obj, unsigned char cumo_na_type)
 // they have to be measured; until then there is nothing to measure against.
 #define CUMO_NA_FL1_SHRUNK         (0x1<<2)
 // Set once allocate has queued the kernel that puts the number the array holds
-// on the device. Only what is launched next on the same stream comes after it,
-// so whoever else takes the pointer waits first, which takes the mark off.
+// on the device. It is on the null stream, so a kernel launched there comes
+// after it. Whoever else takes the pointer waits, which takes the mark off.
 #define CUMO_NA_FL1_FILL_QUEUED    (0x1<<3)
 
 #define CUMO_TEST_COLUMN_MAJOR(x)   CUMO_NA_FL0_TEST(x,CUMO_NA_FL0_COLUMN_MAJOR)

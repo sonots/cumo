@@ -2692,20 +2692,22 @@ class NArrayTest < Test::Unit::TestCase
     end
   end
 
-  # A stream is not ordered after the one that a number was filled on.
+  # A non-blocking stream is ordered after no other, the null stream included.
   def each_number_on_two_streams
-    one = Cumo::CUDA::Stream.new(non_blocking: true)
-    other = Cumo::CUDA::Stream.new(non_blocking: true)
+    null = Cumo::CUDA::Stream.null
+    one, other = Array.new(2) { Cumo::CUDA::Stream.new(non_blocking: true) }
     slow = Cumo::SFloat.new(3000, 3000).seq
     slow.dot(slow).free
-    3.times do
-      Cumo::CUDA::Runtime.cudaDeviceSynchronize
-      one.use
-      4.times { Cumo::SFloat.new(1).fill(9).free }
-      3.times { slow.dot(slow).free }
-      result = yield(other)
-      Cumo::CUDA::Runtime.cudaDeviceSynchronize
-      assert_equal([5, 7], result.to_a)
+    { "null" => [null, one], "one" => [one, other], "one to null" => [one, null] }.each do |name, (first, second)|
+      3.times do
+        Cumo::CUDA::Runtime.cudaDeviceSynchronize
+        first.use
+        4.times { Cumo::SFloat.new(1).fill(9).free }
+        3.times { slow.dot(slow).free }
+        result = yield(second)
+        Cumo::CUDA::Runtime.cudaDeviceSynchronize
+        assert_equal([5, 7], result.to_a, name)
+      end
     end
   ensure
     Cumo::CUDA::Stream.null.use
@@ -2736,6 +2738,39 @@ class NArrayTest < Test::Unit::TestCase
     end
     x = Cumo::SFloat[0, 2]
     each_number_on_two_streams { |other| x.poly(5, switching.new(other)) + x }
+  end
+
+  # The quotient goes into the array that the loop cast for the divisor, so the
+  # second allocate is the one of the remainder.
+  test "a number is ready when giving the output its memory switches the stream" do
+    script = <<~'RUBY'
+      require "cumo/narray"
+      other = Cumo::CUDA::Stream.new(non_blocking: true)
+      slow = Cumo::SFloat.new(3000, 3000).seq
+      slow.dot(slow).free
+      x = Cumo::SFloat.cast(15)
+      x.to_a
+      left = 0
+      Cumo::SFloat.prepend(Module.new do
+        define_method(:allocate) do
+          other.use if (left -= 1).zero?
+          super()
+        end
+      end)
+      answers = Array.new(3) do
+        Cumo::CUDA::Runtime.cudaDeviceSynchronize
+        4.times { Cumo::SFloat.new(1).fill(9).free }
+        3.times { slow.dot(slow).free }
+        left = 2
+        quotient, = x.divmod(3)
+        switched = !Cumo::CUDA::Stream.current.null?
+        Cumo::CUDA::Stream.null.use
+        Cumo::CUDA::Runtime.cudaDeviceSynchronize
+        [switched, quotient.to_a]
+      end
+      print answers.uniq.inspect
+    RUBY
+    assert_equal("[[true, [5.0]]]", run_child(script, env: { "RUBYOPT" => nil }))
   end
 
   # The cast asks for the number once, and putting it on the device asks again.

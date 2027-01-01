@@ -72,7 +72,12 @@ static VALUE
                 rb_ivar_set(self, cumo_id_pending_scalar, Qnil);
             }
             cumo_<%=type_name%>_new_dim0_kernel_launch((dtype*)CUMO_NA_DATA_PTR(na), x);
-            CUMO_NA_FL1_SET(self, CUMO_NA_FL1_FILL_QUEUED);
+            if (cumo_cuda_stream() == 0) {
+                CUMO_NA_FL1_SET(self, CUMO_NA_FL1_FILL_QUEUED);
+            } else {
+                CUMO_SHOW_SYNCHRONIZE_WARNING_ONCE("allocate", "<%=type_name%>");
+                cumo_cuda_runtime_device_synchronize();
+            }
         }
         <% end %>
         break;

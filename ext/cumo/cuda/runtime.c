@@ -153,12 +153,6 @@ bind_stream(size_t stream, size_t serial)
     cumo_atomic_size_fetch_add(&stream_bind_epoch, 1);
 }
 
-size_t
-cumo_cuda_stream_binds(void)
-{
-    return cumo_atomic_size_load(&stream_bind_epoch);
-}
-
 void
 cumo_cuda_stream_set(cudaStream_t stream)
 {

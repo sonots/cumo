@@ -27,9 +27,6 @@ cudaStream_t cumo_cuda_stream(void);
 // is handed what the wait for a stream that is gone answered.
 cudaStream_t cumo_cuda_stream_no_raise(cudaError_t *status);
 void cumo_cuda_stream_set(cudaStream_t stream);
-// How many times a thread has been given a stream. The same number twice says
-// that what was launched in between went to one stream.
-size_t cumo_cuda_stream_binds(void);
 // The stream an Integer handle names: 0, or one this process created.
 cudaStream_t cumo_cuda_stream_get(VALUE stream);
 // The same from a handle already converted, for a caller that must run no
