@@ -409,6 +409,41 @@ static void cumo_na_zero_triangle_launch(char* p, uint64_t rows, uint64_t m, uin
     cumo_na_zero_triangle_kernel<V><<<grid, CUMO_MAX_BLOCK_DIM, 0, cumo_cuda_stream()>>>((V*)p, rows, m, n, k, below);
 }
 
+// How many elements with column >= row + k the first rows of an n wide matrix have.
+__host__ __device__ static uint64_t cumo_na_upper_size(uint64_t rows, uint64_t n, int64_t k)
+{
+    uint64_t full = k < 0 ? (uint64_t)-k : 0;
+    uint64_t width = k < (int64_t)n ? n - (k > 0 ? (uint64_t)k : 0) : 0;
+    uint64_t cut = rows > full ? rows - full : 0;
+    if (cut > width) { cut = width; }
+    return (rows < full ? rows : full) * n + cut * width - cut * (cut - 1) / 2;
+}
+
+template<typename I>
+__global__ void cumo_na_triangle_indices_kernel(I* idx, uint64_t m, uint64_t n, int64_t k, bool upper)
+{
+    for (uint64_t i = blockIdx.y; i < m; i += gridDim.y) {
+        uint64_t above = cumo_na_upper_size(i, n, k);
+        int64_t lo = (int64_t)i + k;
+        if (lo < 0) { lo = 0; }
+        if (lo > (int64_t)n) { lo = (int64_t)n; }
+        int64_t hi = upper ? (int64_t)n : lo;
+        if (!upper) { lo = 0; }
+        I* row = idx + (upper ? above : i * n - above) - lo;
+        for (int64_t j = lo + (int64_t)(blockIdx.x * blockDim.x + threadIdx.x); j < hi; j += (int64_t)gridDim.x * blockDim.x) {
+            row[j] = (I)(i * n + j);
+        }
+    }
+}
+
+template<typename I>
+static void cumo_na_triangle_indices_launch(char* idx, uint64_t m, uint64_t n, int64_t k, bool upper)
+{
+    uint64_t gx = (n + CUMO_MAX_BLOCK_DIM - 1) / CUMO_MAX_BLOCK_DIM;
+    dim3 grid((unsigned int)(gx < 1024 ? gx : 1024), (unsigned int)(m < 65535 ? m : 65535));
+    cumo_na_triangle_indices_kernel<I><<<grid, CUMO_MAX_BLOCK_DIM, 0, cumo_cuda_stream()>>>((I*)idx, m, n, k, upper);
+}
+
 #if defined(__cplusplus)
 extern "C" {
 #if 0
@@ -473,6 +508,25 @@ cumo_na_zero_triangle_kernel_launch(char* p, size_t elmsz, uint64_t rows, uint64
     }
     cumo_cuda_runtime_check_kernel_launch();
     return 1;
+}
+
+uint64_t
+cumo_na_triangle_size(uint64_t m, uint64_t n, int64_t k, int upper)
+{
+    return upper ? cumo_na_upper_size(m, n, k) : m * n - cumo_na_upper_size(m, n, k + 1);
+}
+
+// The lower triangle on and below the k-th diagonal is what the upper one above it leaves.
+void
+cumo_na_triangle_indices_kernel_launch(char* idx, int wide, uint64_t m, uint64_t n, int64_t k, int upper)
+{
+    if (!upper) { ++k; }
+    if (wide) {
+        cumo_na_triangle_indices_launch<int64_t>(idx, m, n, k, upper);
+    } else {
+        cumo_na_triangle_indices_launch<int32_t>(idx, m, n, k, upper);
+    }
+    cumo_cuda_runtime_check_kernel_launch();
 }
 
 // Launches nothing and answers 0 unless the last dimension is contiguous and aligned on both sides.

@@ -1077,7 +1077,7 @@ module Cumo
         if !arg.kind_of?(Integer) || arg < 1
           raise ArgumentError, "argument should be positive integer"
         end
-        idx = Array.new(c.shape[axis] * arg) { |k| k / arg }
+        return repeat_each(c, arg, axis)
       else
         arg = arg.to_a
         if arg.size != c.shape[axis]
@@ -1094,6 +1094,27 @@ module Cumo
       ref[axis] = idx
       c[*ref].copy
     end
+
+    # CUMO_NA_MAX_DIMENSION in cumo/narray.h
+    MAX_DIMENSION = 12
+    private_constant :MAX_DIMENSION
+
+    # Stores ary into an array with one more axis, which is then joined to the
+    # one before it.
+    def repeat_each(ary, count, axis)
+      shp = ary.shape
+      shp[axis] *= count
+      if ary.ndim == MAX_DIMENSION
+        ary = ary.reshape(shp[0...axis].reduce(1, :*), ary.shape[axis], shp[(axis + 1)..].reduce(1, :*))
+        axis = 1
+      end
+      ref = [true] * ary.ndim
+      ref.insert(axis + 1, :new)
+      dst = self.class.new(*ary.shape.insert(axis + 1, count))
+      dst.store(ary[*ref]) unless ary.empty?
+      dst.reshape!(*shp)
+    end
+    private :repeat_each
 
     # Calculate the n-th discrete difference along given axis.
     # @example
@@ -1198,6 +1219,8 @@ module Cumo
 
     # Return the indices for the upper-triangle on and above the k-th diagonal.
     def self.triu_indices(m, n, k=0)
+      return triangle_positions(m, n, k, true) if k.is_a?(Integer)
+
       x = Cumo::Int64.new(m, 1).seq + k
       y = Cumo::Int64.new(1, n).seq
       (x <= y).where
@@ -1241,6 +1264,8 @@ module Cumo
 
     # Return the indices for the lower-triangle on and below the k-th diagonal.
     def self.tril_indices(m, n, k=0)
+      return triangle_positions(m, n, k, false) if k.is_a?(Integer)
+
       x = Cumo::Int64.new(m, 1).seq + k
       y = Cumo::Int64.new(1, n).seq
       (x >= y).where
@@ -1257,6 +1282,8 @@ module Cumo
 
     # Returns the positions of the k-th diagonal of an m by n matrix, counted in the matrix flattened. A positive k is above the main diagonal.
     def self.diag_indices(m, n, k=0)
+      return diagonal_positions(m, n, k) if k.is_a?(Integer)
+
       x = Cumo::Int64.new(m, 1).seq + k
       y = Cumo::Int64.new(1, n).seq
       (x.eq y).where
