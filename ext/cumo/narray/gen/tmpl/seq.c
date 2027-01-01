@@ -16,6 +16,14 @@ typedef struct {
     size_t count;
     seq_data_t end;
     size_t end_at;
+<% if is_int && !is_object %>
+    bool exact;
+    bool is_signed;
+    uint64_t int_beg;
+    uint64_t int_step;
+    uint64_t rem;
+    uint64_t den;
+<% end %>
 } seq_opt_t;
 
 #define SEQ_NO_END SIZE_MAX
@@ -39,6 +47,10 @@ seq_object_at(VALUE beg, VALUE step, size_t i, VALUE end, size_t end_at)
 <% else %>
 void <%="cumo_#{c_iter}_kernel_launch"%>(cumo_na_iarray_t* a1, cumo_na_indexer_t* indexer, seq_data_t beg, seq_data_t step, size_t c, seq_data_t end, uint64_t end_at);
 void <%="cumo_#{c_iter}_stridx_kernel_launch"%>(cumo_na_iarray_stridx_t* a1, cumo_na_indexer_t* indexer, seq_data_t beg, seq_data_t step, size_t c, seq_data_t end, uint64_t end_at);
+<% if is_int %>
+void <%="cumo_#{c_iter}_exact_kernel_launch"%>(cumo_na_iarray_t* a1, cumo_na_indexer_t* indexer, uint64_t beg, uint64_t step, uint64_t rem, uint64_t den, bool is_signed, size_t c);
+void <%="cumo_#{c_iter}_exact_stridx_kernel_launch"%>(cumo_na_iarray_stridx_t* a1, cumo_na_indexer_t* indexer, uint64_t beg, uint64_t step, uint64_t rem, uint64_t den, bool is_signed, size_t c);
+<% end %>
 <% end %>
 
 static void
@@ -85,9 +97,19 @@ static void
 
         if (cumo_na_loop_has_index(lp)) {
             cumo_na_iarray_stridx_t b1 = cumo_na_make_iarray_stridx(&lp->args[0]);
+            <% if is_int %>
+            if (g->exact) {
+                <%="cumo_#{c_iter}_exact_stridx_kernel_launch"%>(&b1,&indexer,g->int_beg,g->int_step,g->rem,g->den,g->is_signed,c);
+            } else
+            <% end %>
             <%="cumo_#{c_iter}_stridx_kernel_launch"%>(&b1,&indexer,beg,step,c,g->end,g->end_at-c);
         } else {
             cumo_na_iarray_t a1 = cumo_na_make_iarray(&lp->args[0]);
+            <% if is_int %>
+            if (g->exact) {
+                <%="cumo_#{c_iter}_exact_kernel_launch"%>(&a1,&indexer,g->int_beg,g->int_step,g->rem,g->den,g->is_signed,c);
+            } else
+            <% end %>
             <%="cumo_#{c_iter}_kernel_launch"%>(&a1,&indexer,beg,step,c,g->end,g->end_at-c);
         }
         g->count += indexer.total_size;
@@ -147,6 +169,22 @@ static VALUE
 <% if is_object %>
     vbeg = cumo_na_without_inplace(vbeg);
     vstep = cumo_na_without_inplace(vstep);
+<% end %>
+<% if is_int && !is_object %>
+    {
+        VALUE b = NIL_P(vbeg) ? INT2FIX(0) : cumo_na_one_element_to_num(vbeg);
+        VALUE s = NIL_P(vstep) ? INT2FIX(1) : cumo_na_one_element_to_num(vstep);
+        int beg_fits = cumo_na_integer_to_bits(b, &g->int_beg);
+        int step_fits = cumo_na_integer_to_bits(s, &g->int_step);
+
+        g->exact = <%= type_name == "uint64" ? "beg_fits && step_fits" : "abs(beg_fits) == 1 && abs(step_fits) == 1" %>;
+        g->is_signed = false;
+        g->rem = 0;
+        g->den = 1;
+    }
+    if (g->exact) {
+        return <%=c_func%>_fill(self, g);
+    }
 <% end %>
     if (vbeg!=Qnil) {g->beg = SEQ_NUM_TO_DTYPE(vbeg);}
     if (vstep!=Qnil) {g->step = SEQ_NUM_TO_DTYPE(vstep);}

@@ -10213,6 +10213,69 @@ class NArrayTest < Test::Unit::TestCase
     assert_equal([3i, 1.5 + 1.5i, 3], Cumo::DComplex.linspace(3i, 3, 3).to_a)
   end
 
+  test "an integer seq from an Integer is exact past 2**53" do
+    wrap = ->(x, bits, signed) { ((x + (signed ? 2**(bits - 1) : 0)) % (2**bits)) - (signed ? 2**(bits - 1) : 0) }
+    ints = {
+      Cumo::Int8 => [8, true], Cumo::Int16 => [16, true], Cumo::Int32 => [32, true], Cumo::Int64 => [64, true],
+      Cumo::UInt8 => [8, false], Cumo::UInt16 => [16, false], Cumo::UInt32 => [32, false], Cumo::UInt64 => [64, false],
+    }
+    ints.each do |dtype, (bits, signed)|
+      [[2**53 + 1, 1], [-(2**53) - 1, -3], [2**63 - 3, 1], [-(2**63), 2], [7, 2**53 + 1], [5, -2]].each do |beg, step|
+        want = Array.new(6) { |i| wrap.call(beg + (step * i), bits, signed) }
+        assert_equal(want, dtype.new(6).seq(beg, step).to_a, "#{dtype} #{beg} #{step}")
+        assert_equal(want.each_slice(2).to_a, dtype.zeros(2, 3).transpose.seq(beg, step).to_a, "#{dtype} #{beg} #{step}")
+        picked = dtype.zeros(12)
+        picked[[0, 3, 4, 7, 8, 11]].seq(beg, step)
+        assert_equal(want, picked[[0, 3, 4, 7, 8, 11]].to_a, "#{dtype} #{beg} #{step}")
+      end
+    end
+    assert_equal([2**64 - 3, 2**64 - 2, 2**64 - 1, 0], Cumo::UInt64.new(4).seq(2**64 - 3).to_a)
+    assert_equal([2**64 - 1, 2**64 - 2], Cumo::UInt64.new(2).seq(2**64 - 1, -1).to_a)
+    assert_equal([0, 2**63 + 1, 2], Cumo::UInt64.new(3).seq(0, 2**63 + 1).to_a)
+    assert_equal([0, 2**53 + 1], Cumo::Int64.new(2).seq(nil, Cumo::Int64[2**53 + 1]).to_a)
+
+    last = 2**53 + 1
+    [Cumo::Int64[last], Cumo::Int64[[last]], Cumo::Int64[last - 1, last].max].each do |beg|
+      assert_equal([last, last + 1], Cumo::Int64.new(2).seq(beg).to_a)
+    end
+  end
+
+  test "an integer seq from a Float or a number out of 64 bits keeps its values" do
+    assert_equal([1, 2, 2, 3], Cumo::Int64.new(4).seq(1.5, 0.5).to_a)
+    assert_equal([-1, 0, 0, 1], Cumo::Int64.new(4).seq(-1.5).to_a)
+    assert_equal([2**53, 2**53], Cumo::Int64.new(2).seq(2.0**53, 1).to_a)
+    assert_equal([2**63 - 1] * 2, Cumo::Int64.new(2).seq(2**63).to_a)
+    assert_equal([2**64 - 1] * 2, Cumo::UInt64.new(2).seq(2**64).to_a)
+    [-(2**63) - 1, -(2**64) - 1].each do |beg|
+      assert_equal([-(2**63)] * 2, Cumo::Int64.new(2).seq(beg, -1).to_a, beg)
+      assert_equal([2**63] * 2, Cumo::UInt64.new(2).seq(beg, -1).to_a, beg)
+    end
+    assert_equal([2, 2], Cumo::Int64.new(2).seq(2, Cumo::RObject[nil]).to_a, "the to_f of a nil")
+    assert_equal([Cumo::Int64[5], Cumo::Int64[6]], Cumo::RObject.new(2).seq(Cumo::Int64[5]).to_a)
+    assert_raise(TypeError) { Cumo::Int64.new(2).seq(Cumo::Int64[1, 2]) }
+    assert_raise(TypeError) { Cumo::Int64.new(2).seq("1") }
+  end
+
+  test "an integer linspace between Integers is exact past 2**53" do
+    big = 2**53 + 1
+    signed = [[big, big + 3], [big, big + 1000], [big + 1000, big], [-big, -big - 1000], [-big - 1000, -big],
+              [0, 2**62 + 3], [-(2**63), 2**63 - 1], [2**63 - 1, -(2**63)]]
+    unsigned = [[big, big + 1000], [0, 2**64 - 1], [2**64 - 1, 0], [2**64 - 4, 2**64 - 1]]
+    { Cumo::Int64 => signed, Cumo::UInt64 => signed + unsigned, Cumo::Int32 => signed, Cumo::UInt8 => signed }.each do |dtype, ends|
+      ends.each do |x1, x2|
+        [2, 4, 7, 1000].each do |n|
+          points = Array.new(n) { |i| (x1 + Rational((x2 - x1) * i, n - 1)).truncate }
+          want = Cumo::UInt64.cast(points.map { |x| x % 2**64 })
+          assert_equal(dtype.cast(want).to_a, dtype.linspace(x1, x2, n).to_a, "#{dtype}.linspace(#{x1}, #{x2}, #{n})")
+        end
+        assert_equal(dtype.cast(Cumo::UInt64[x1 % 2**64]).to_a, dtype.linspace(x1, x2, 1).to_a)
+      end
+    end
+    assert_equal([2**53, 2**53], Cumo::Int64.linspace(big, 2.0**53, 2).to_a, "a Float end")
+    assert_equal([2**53, 2**63 - 1], Cumo::Int64.linspace(big, 2**63, 2).to_a, "an end out of 64 bits")
+    assert_equal([2**64 - 1, 2**62, 2**63], Cumo::UInt64.linspace(-1, 2**63, 3).to_a, "ends that share no 64-bit type")
+  end
+
   test "linspace and logspace drop the fraction of the number of points" do
     counts = { 3.9 => 3, Rational(7, 2) => 3, 2.5 => 2, 1.9 => 1, 0.5 => 0, -0.5 => 0 }
     [Cumo::DFloat, Cumo::SFloat, Cumo::Int32, Cumo::RObject].each do |dtype|
@@ -10431,6 +10494,7 @@ class NArrayTest < Test::Unit::TestCase
 
   test "an integer seq of a whole step is exact where the product passes 2**53" do
     assert_equal([-2, 2**53 - 3], Cumo::Int64.new(4).seq(-2**54, 2**53 - 1).to_a[2..])
+    assert_equal([-2, 2**53 - 3], Cumo::Int64.new(4).seq(-2.0**54, 2.0**53 - 1).to_a[2..])
   end
 
   test "seq wraps an out-of-range start the way fill and cast do" do
