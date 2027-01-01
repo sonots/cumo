@@ -1049,6 +1049,25 @@ cumo_na_concat_parts(VALUE self, VALUE parts, VALUE vaxis)
     return cumo_na_concat_kernel_launch(dst, srcs, row_bytes, used, rows) ? Qtrue : Qfalse;
 }
 
+// An array of the class of self, made without initialize, which a subclass can
+// give arguments of its own.
+static VALUE
+cumo_na_new_of_shape(VALUE self, VALUE vshape)
+{
+    size_t shape[CUMO_NA_MAX_DIMENSION];
+    long i, n;
+
+    Check_Type(vshape, T_ARRAY);
+    n = RARRAY_LEN(vshape);
+    if (n > CUMO_NA_MAX_DIMENSION) {
+        rb_raise(cumo_na_eDimensionError, "ndim=%ld is too many", n);
+    }
+    for (i = 0; i < n; ++i) {
+        shape[i] = NUM2SIZET(RARRAY_AREF(vshape, i));
+    }
+    return cumo_na_new(rb_obj_class(self), (int)n, shape);
+}
+
 static VALUE
 cumo_na_zero_triangle(VALUE self, VALUE vk, int below)
 {
@@ -1157,6 +1176,7 @@ Init_cumo_na_data(void)
 
     rb_define_method(cNArray, "flatten", cumo_na_flatten, 0);
     rb_define_private_method(cNArray, "concatenate_parts", cumo_na_concat_parts, 2);
+    rb_define_private_method(cNArray, "new_of_shape", cumo_na_new_of_shape, 1);
     rb_define_private_method(cNArray, "zero_below_diagonal", cumo_na_zero_below_diagonal, 1);
     rb_define_private_method(cNArray, "zero_above_diagonal", cumo_na_zero_above_diagonal, 1);
     rb_define_private_method(rb_singleton_class(cNArray), "diagonal_positions", cumo_na_s_diagonal_positions, 3);

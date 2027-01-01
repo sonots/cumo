@@ -409,11 +409,12 @@ static void cumo_na_zero_triangle_launch(char* p, uint64_t rows, uint64_t m, uin
     cumo_na_zero_triangle_kernel<V><<<grid, CUMO_MAX_BLOCK_DIM, 0, cumo_cuda_stream()>>>((V*)p, rows, m, n, k, below);
 }
 
-// How many elements with column >= row + k the first rows of an n wide matrix have.
+// How many elements with column >= row + k the first rows of an n wide matrix
+// have. k is n at most.
 __host__ __device__ static uint64_t cumo_na_upper_size(uint64_t rows, uint64_t n, int64_t k)
 {
     uint64_t full = k < 0 ? (uint64_t)-k : 0;
-    uint64_t width = k < (int64_t)n ? n - (k > 0 ? (uint64_t)k : 0) : 0;
+    uint64_t width = n - (k > 0 ? (uint64_t)k : 0);
     uint64_t cut = rows > full ? rows - full : 0;
     if (cut > width) { cut = width; }
     return (rows < full ? rows : full) * n + cut * width - cut * (cut - 1) / 2;

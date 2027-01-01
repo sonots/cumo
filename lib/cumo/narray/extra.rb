@@ -1110,7 +1110,7 @@ module Cumo
       end
       ref = [true] * ary.ndim
       ref.insert(axis + 1, :new)
-      dst = self.class.new(*ary.shape.insert(axis + 1, count))
+      dst = new_of_shape(ary.shape.insert(axis + 1, count))
       dst.store(ary[*ref])
       dst.reshape!(*shp)
     end

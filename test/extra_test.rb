@@ -671,9 +671,10 @@ class NArrayExtraTest < CumoTestBase
   end
 
   def test_repeat_keeps_a_subclass
-    dtype = Class.new(Cumo::DFloat)
-    a = dtype.new(2).seq
+    dtype = Class.new(Cumo::DFloat) { def initialize(width) = super(2, width) }
+    a = dtype.new(1).seq
     assert_equal([dtype, [0, 0, 1, 1]], [a.repeat(2).class, a.repeat(2).to_a])
+    assert_equal([dtype, [[0, 0], [1, 1]]], [a.repeat(2, axis: 1).class, a.repeat(2, axis: 1).to_a])
   end
 
   def test_repeat_of_a_zero_dimensional_array
