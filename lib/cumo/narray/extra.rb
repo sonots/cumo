@@ -1077,12 +1077,10 @@ module Cumo
         if !arg.kind_of?(Integer) || arg < 1
           raise ArgumentError, "argument should be positive integer"
         end
-        # The copy of an RObject array runs one loop for every row, which a new
-        # axis of a few elements would make many of.
-        if c.ndim < MAX_DIMENSION && c.row_major? && !c.is_a?(RObject)
+        if (v = c.send(:repeated_view, axis, arg))
           shp = c.shape
           shp[axis] *= arg
-          return c.__send__(:repeated_view, axis, arg).copy.reshape!(*shp)
+          return v.copy.reshape!(*shp)
         end
         idx = Array.new(c.shape[axis] * arg) { |k| k / arg }
       else

@@ -658,6 +658,7 @@ class NArrayExtraTest < CumoTestBase
   def test_repeat_of_an_empty_array
     a = Cumo::Int32.new(0, 3)
     assert_equal([[0], [0, 3], [0, 6]], [a.repeat(2), a.repeat(2, axis: 0), a.repeat(2, axis: 1)].map(&:shape))
+    assert_equal([[0], [0, 3]], [a.repeat(2**64), a.repeat(2**64, axis: 0)].map(&:shape))
   end
 
   def test_repeat_at_the_limit_of_dimensions
@@ -2318,6 +2319,7 @@ class NArrayExtraTest < CumoTestBase
     [
       [:diag_indices, 1, max, max - 1, [max - 1]],
       [:diag_indices, max, 1, 1 - max, [max - 1]],
+      [:diag_indices, 2, 2**61, 0, [0, (2**61) + 1]],
       [:triu_indices, 1, max, max - 2, [max - 2, max - 1]],
       [:triu_indices, 2**50, 1, 0, [0]],
       [:tril_indices, max, 1, 2 - max, [max - 2, max - 1]],

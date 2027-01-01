@@ -12,8 +12,8 @@ require "yard"
 class DocumentedConstantTest < CumoTestBase
   GEN_DIR = File.expand_path("../ext/cumo/narray/gen", __dir__)
   EXT_DIR = File.expand_path("../ext/cumo", __dir__)
-  # @private keeps these out of the docs, so they document no value.
-  WITHOUT_VALUE = ["Cumo::CUDA::Cusolver::BATCHED_SVD_MAX", "Cumo::NArray::MAX_DIMENSION"].freeze
+  # @private keeps this one out of the docs, so it documents no value.
+  WITHOUT_VALUE = ["Cumo::CUDA::Cusolver::BATCHED_SVD_MAX"].freeze
 
   class << self
     def documented_values

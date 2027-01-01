@@ -2124,13 +2124,13 @@ cumo_na_expand_dims(VALUE self, VALUE vdim)
     return cumo_na_insert_axis(self, dim, 1);
 }
 
-// The elements of a row major array with each one repeated count times along a
-// new axis after the given one.
+// A view that repeats every element count times along a new axis after the
+// given one, or false where repeat has to list the indices.
 static VALUE
 cumo_na_repeated_view(VALUE self, VALUE vaxis, VALUE vcount)
 {
     int axis = NUM2INT(vaxis);
-    ssize_t count = NUM2SSIZET(vcount);
+    ssize_t count;
     cumo_narray_t *na;
 
     CumoGetNArray(self,na);
@@ -2138,6 +2138,13 @@ cumo_na_repeated_view(VALUE self, VALUE vaxis, VALUE vcount)
         rb_raise(cumo_na_eDimensionError,"invalid axis (%d for %dD NArray)",
                  axis,na->ndim);
     }
+    // The copy of an RObject array runs one loop for every row, which a new
+    // axis of a few elements would make many of.
+    if (na->ndim == CUMO_NA_MAX_DIMENSION || na->shape[axis] == 0 ||
+        CUMO_TEST_COLUMN_MAJOR(self) || rb_obj_is_kind_of(self, cumo_cRObject)) {
+        return Qfalse;
+    }
+    count = NUM2SSIZET(vcount);
     if (count < 1) {
         rb_raise(rb_eArgError, "count must be positive");
     }
@@ -3312,8 +3319,6 @@ Init_cumo_narray()
       to create data array instances.
     */
     cNArray = rb_define_class_under(mCumo, "NArray", rb_cObject);
-    /* @private */
-    rb_define_const(cNArray, "MAX_DIMENSION", INT2FIX(CUMO_NA_MAX_DIMENSION));
 
     rb_cArithSeq = rb_path2class("Enumerator::ArithmeticSequence");
 
