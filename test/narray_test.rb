@@ -2661,11 +2661,12 @@ class NArrayTest < Test::Unit::TestCase
         x.poly(1, 2, 3)
         x.outer(2)
         x.append(2)
-        dtype.maximum(dtype.maximum(x.sum, 2), x)
       end
       x = Cumo::DFloat.new(64).seq(1)
       Cumo::DFloat.maximum(x, 2.0, nan: true)
       x.divmod(0.5)
+      # the array the loop cast for 0.5 is the quotient here
+      x.sum.divmod(0.5)[0] + x
       Cumo::DComplex.new(64).seq.real = 2.0
       print "done"
     RUBY

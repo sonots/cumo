@@ -71,7 +71,6 @@ static VALUE
             if (!OBJ_FROZEN(self)) {
                 rb_ivar_set(self, cumo_id_pending_scalar, Qnil);
             }
-            cumo_cuda_memory_before_use(CUMO_NA_DATA_PTR(na), true);
             cumo_<%=type_name%>_new_dim0_kernel_launch((dtype*)CUMO_NA_DATA_PTR(na), x);
             CUMO_NA_FL1_SET(self, CUMO_NA_FL1_FILL_QUEUED);
         }
