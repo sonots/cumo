@@ -10779,6 +10779,39 @@ class NArrayTest < Test::Unit::TestCase
     assert(((Rational(got.imag) + exact) / exact).abs < 1e-15, "complex imaginary part")
   end
 
+  test "kahan_sum of values with an infinity is the infinity" do
+    inf = Float::INFINITY
+    nan = Float::NAN
+    max = Float::MAX
+
+    a = Cumo::DFloat[[inf, 1, 2], [1, -inf, 2], [2, inf, inf], [max, max, -1], [1, 1e16, -1e16]]
+    sums = [inf, -inf, inf, inf, 1.0]
+    assert_equal(sums, a.kahan_sum(axis: 1).to_a)
+    assert_equal(sums, a.kahan_sum(axis: 1, nan: true).to_a)
+
+    mixed = Cumo::DFloat[[inf, -inf, 1], [inf, nan, 1]]
+    assert_equal([1, 1], mixed.kahan_sum(axis: 1).isnan.to_a)
+    assert_equal([1, 0], mixed.kahan_sum(axis: 1, nan: true).isnan.to_a)
+    assert_equal(inf, mixed.kahan_sum(axis: 1, nan: true)[1])
+
+    # a reduce axis long enough to be split across blocks
+    long = Cumo::DFloat.ones(3, 30_000)
+    long[0, 12_345] = inf
+    long[1, 29_999] = -inf
+    assert_equal([inf, -inf, 30_000.0], long.kahan_sum(axis: 1).to_a)
+
+    c = Cumo::DComplex[[Complex(inf, 1), Complex(1, 1e16), Complex(2, -1e16)],
+                       [Complex(1, 3), Complex(1e16, -inf), Complex(-1e16, 4)]]
+    [{}, { nan: true }].each do |opts|
+      got = c.kahan_sum(axis: 1, **opts)
+      assert_equal([inf, 1.0], got.real.to_a)
+      assert_equal([1.0, -inf], got.imag.to_a)
+    end
+    got = Cumo::DComplex[[Complex(inf, nan), Complex(2, 3)], [Complex(5, -inf), Complex(nan, 7)]].kahan_sum(axis: 1, nan: true)
+    assert_equal([2.0, 5.0], got.real.to_a)
+    assert_equal([3.0, -inf], got.imag.to_a)
+  end
+
   test "the index reductions answer the earliest extreme, and the first NaN with nan" do
     nan = Float::NAN
     inf = Float::INFINITY
