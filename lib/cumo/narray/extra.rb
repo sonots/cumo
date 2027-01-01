@@ -1024,7 +1024,7 @@ module Cumo
         src_shp << true
         res_shp << n * m
       end
-      # reshape takes no empty array.
+      # The arrays below have up to twice the dimensions, which has a limit.
       return self.class.new(*res_shp) if empty?
 
       self.class.new(*new_shp).store(self[*src_shp]).reshape(*res_shp)
@@ -1177,8 +1177,11 @@ module Cumo
         *shp, m, n = shape
         idx = tril_indices(k - 1)
         reshape!(*shp, m * n)
-        self[false, idx] = 0
-        reshape!(*shp, m, n)
+        begin
+          self[false, idx] = 0
+        ensure
+          reshape!(*shp, m, n)
+        end
       end
       self
     end
@@ -1217,8 +1220,11 @@ module Cumo
         idx = triu_indices(k + 1)
         *shp, m, n = shape
         reshape!(*shp, m * n)
-        self[false, idx] = 0
-        reshape!(*shp, m, n)
+        begin
+          self[false, idx] = 0
+        ensure
+          reshape!(*shp, m, n)
+        end
       end
       self
     end
@@ -1677,9 +1683,7 @@ module Cumo
       adim = [:new] * (2 * [ndb - nda, 0].max) + [true, :new] * nda
       bdim = [:new] * (2 * [nda - ndb, 0].max) + [:new, true] * ndb
       shpr = (-[nda, ndb].max..-1).map { |i| (shpa[i] || 1) * (shpb[i] || 1) }
-      product = self[*adim] * b[*bdim]
-      # reshape takes no empty array.
-      product.empty? ? product.class.new(*shpr) : product.reshape(*shpr)
+      (self[*adim] * b[*bdim]).reshape(*shpr)
     end
 
 

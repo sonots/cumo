@@ -454,9 +454,6 @@ cumo_na_check_reshape(int argc, VALUE *argv, VALUE self, size_t *shape)
         rb_raise(rb_eArgError, "No argrument");
     }
     CumoGetNArray(self,na);
-    if (CUMO_NA_SIZE(na) == 0) {
-        rb_raise(rb_eRuntimeError, "cannot reshape empty array");
-    }
 
     /* get shape from argument */
     for (i=0; i<argc; ++i) {
