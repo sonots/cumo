@@ -174,8 +174,9 @@ cumo_na_rary_element(VALUE v)
     return RB_TYPE_P(v, T_DATA) ? cumo_na_extract_dim0(v) : v;
 }
 
-// The values of a Range or an arithmetic sequence. is_int tells that they are
-// Integers of 64 bits, and rounds that the doubles do not hold all of them.
+// The values of a Range or an arithmetic sequence. is_exact tells that they are
+// all Integers or Rationals, is_int that they are Integers of 64 bits, and
+// rounds that the doubles do not hold all of them.
 typedef struct {
     size_t len;
     double beg;
@@ -183,8 +184,11 @@ typedef struct {
     double step;
     bool is_int;
     bool rounds;
+    bool is_exact;
     uint64_t int_beg;
     uint64_t int_step;
+    VALUE obj_beg;
+    VALUE obj_step;
 } cumo_na_step_t;
 
 static inline uint64_t

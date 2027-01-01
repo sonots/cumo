@@ -99,13 +99,19 @@ cumo_na_step_array_index(VALUE obj, size_t ary_size,
     if (pstep) *pstep = step;
 }
 
-// The length in doubles is off past 2**53.
+// Arithmetic on these never rounds, which that on a BigDecimal can.
+static inline bool
+cumo_na_is_exact(VALUE v)
+{
+    return RB_INTEGER_TYPE_P(v) || RB_TYPE_P(v, T_RATIONAL);
+}
+
+// The length in doubles is off where they round a number.
 static void
-cumo_na_step_integers(VALUE vbeg, VALUE vend, VALUE vstep, bool excl, cumo_na_step_t *s)
+cumo_na_step_exact(VALUE vbeg, VALUE vend, VALUE vstep, bool excl, cumo_na_step_t *s)
 {
     VALUE width, index, last;
     uint64_t bits;
-    bool on_end;
 
     if (FIXNUM_P(vbeg) && FIXNUM_P(vend) && FIXNUM_P(vstep)) {
         int64_t beg = FIX2LONG(vbeg);
@@ -119,9 +125,8 @@ cumo_na_step_integers(VALUE vbeg, VALUE vend, VALUE vstep, bool excl, cumo_na_st
         return;
     }
     width = rb_funcall(vend, '-', 1, vbeg);
-    on_end = rb_funcall(width, '%', 1, vstep) == INT2FIX(0);
     index = rb_funcall(width, rb_intern("div"), 1, vstep);
-    if (excl && on_end) {
+    if (excl && RTEST(rb_equal(rb_funcall(width, '%', 1, vstep), INT2FIX(0)))) {
         index = rb_funcall(index, '-', 1, INT2FIX(1));
     }
     if (RTEST(rb_funcall(index, '<', 1, INT2FIX(0)))) {
@@ -130,6 +135,9 @@ cumo_na_step_integers(VALUE vbeg, VALUE vend, VALUE vstep, bool excl, cumo_na_st
     }
     s->len = NUM2SIZET(rb_funcall(index, '+', 1, INT2FIX(1)));
 
+    if (!RB_INTEGER_TYPE_P(vbeg) || !RB_INTEGER_TYPE_P(vstep)) {
+        return;
+    }
     last = rb_funcall(rb_funcall(index, '*', 1, vstep), '+', 1, vbeg);
     s->is_int = cumo_na_integer_to_bits(vbeg, &s->int_beg) && cumo_na_integer_to_bits(last, &bits);
     // The low 64 bits of the step are enough, since the sums are in range.
@@ -161,15 +169,18 @@ cumo_na_step_sequence(VALUE obj)
     s.step = dstep;
     s.rounds = fabs(dbeg) + fabs(dend) >= 9007199254740992.0;
 
-    if (RB_INTEGER_TYPE_P(x.begin) && isfinite(dend - dbeg)) {
+    if (cumo_na_is_exact(x.begin) && cumo_na_is_exact(vstep) && vstep != INT2FIX(0) && isfinite(dend - dbeg)) {
         // Range#each counts from an Integer to any number.
-        if (!RB_INTEGER_TYPE_P(vend) && rb_obj_is_kind_of(obj, rb_cRange)) {
+        if (RB_INTEGER_TYPE_P(x.begin) && !RB_INTEGER_TYPE_P(vend) && rb_obj_is_kind_of(obj, rb_cRange)) {
             bool excl = RTEST(x.exclude_end);
             VALUE whole = rb_check_funcall(vend, excl ? rb_intern("ceil") : rb_intern("floor"), 0, NULL);
             vend = RB_INTEGER_TYPE_P(whole) ? whole : rb_dbl2big(excl ? ceil(dend) : floor(dend));
         }
-        if (RB_INTEGER_TYPE_P(vend) && RB_INTEGER_TYPE_P(vstep) && vstep != INT2FIX(0)) {
-            cumo_na_step_integers(x.begin, vend, vstep, RTEST(x.exclude_end), &s);
+        if (cumo_na_is_exact(vend)) {
+            cumo_na_step_exact(x.begin, vend, vstep, RTEST(x.exclude_end), &s);
+            s.is_exact = true;
+            s.obj_beg = x.begin;
+            s.obj_step = vstep;
             return s;
         }
     }

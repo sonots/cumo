@@ -3122,8 +3122,48 @@ class NArrayTest < Test::Unit::TestCase
     a = Cumo::RObject.zeros(6)
     a[(0..-1).step(2)] = [t...t + 3]
     a[[5, 3, 1]] = [b.step(b + 4, 2)]
-    assert_equal([t, b + 4, t + 1, b + 2, t + 2, b].map(&:to_f), a.to_a)
+    assert_equal([t, b + 4, t + 1, b + 2, t + 2, b], a.to_a)
     assert_equal([1, 1, 1], Cumo::Bit[t...t + 3].to_a)
+  end
+
+  test "an RObject takes the elements of a Range or a sequence as its to_a gives them" do
+    t = 1_798_790_000_123_456_789
+    [
+      1..3, 1...3, 3..1, -2..2, 1..3.5, 1...3.0, 1..7/2r, 1...3r,
+      1.step(10, 3), 10.step(1, -3), (1...10) % 3, 1.step(5.5, 2), 0.step(1, 0.1), (1..3.5) % 1,
+      1.step(2, 1/2r), 0r.step(1, 1/10r), (0...1) % (1/3r), (0..1) % (1/3r), 1.step(0, -1/4r), 1.step(3, 1r), 0r.step(2, 1), 1.step(7/2r), 1r.step(0r, 1/3r), (0r...0r) % (1/3r), 0.step(Rational(10**17 - 1, 10**17), 1), 0.step(1, 0.1.to_r),
+      0.step(Rational(3, 10**400), Rational(1, 10**400)), (0...Rational(-3, 10**400)) % Rational(-1, 10**400), (2**60).step(2**60 + Rational(3, 10**17), Rational(1, 10**17)),
+      t..t + 2, 2**62 - 2..2**62 + 1, -(2**62) - 1..-(2**62) + 1, 2**63 - 1..2**63 + 1, 2**64 - 1..2**64 + 1, -1.step(2**63, 2**62), (2**70).step(2**70 + 5, 2),
+      -(2**63)..-(2**63) + 2, -(2**63) - 1..-(2**63) + 1, 2**64 - 2..2**64 - 1, (-(2**63)).step(2**64 - 1, 3 * 2**63 - 1), (2**64 - 1).step(-(2**63), -(3 * 2**63 - 1)),
+    ].each do |seq|
+      want = seq.to_a
+      assert_equal([want, want.map(&:class)], [Cumo::RObject[seq].to_a, Cumo::RObject[seq].to_a.map(&:class)], seq.inspect)
+      assert_equal(want.size, Cumo::DFloat[seq].size, seq.inspect)
+    end
+    a = Cumo::RObject[1r..3].to_a
+    assert_equal([[1r, 2r, 3r], [Rational] * 3], [a, a.map(&:class)])
+    assert_equal([0.5, 1.5, 2.5].inspect, Cumo::RObject[0.5..3].to_a.inspect)
+    assert_equal([1, 2, 3, "a"].inspect, Cumo::NArray[1..3, "a"].to_a.inspect)
+    a = Cumo::RObject.zeros(6)
+    a[[4, 2, 0]] = [1r.step(2, 1/3r)]
+    a[(1..-1).step(2)] = [0.step(1, 1/3r)]
+    assert_equal([5/3r, 0, 4/3r, 1/3r, 1r, 2/3r].inspect, a.to_a.inspect)
+  end
+
+  test "a sequence of a Numeric that is not built in gives Floats" do
+    number = Class.new(Numeric) do
+      attr_accessor :to_f
+
+      def to_r = raise("not to be called")
+      def <=>(other) = to_f <=> other.to_f
+    end
+    one, three = [1.0, 3.0].map { |value| number.new.tap { |x| x.to_f = value } }
+    [one..three, 1r.step(three, 1), 1.step(three), one.step(3, 1)].each do |seq|
+      a = Cumo::RObject[seq].to_a
+      assert_equal([[1.0, 2.0, 3.0], [Float] * 3], [a, a.map(&:class)], seq.inspect)
+    end
+    assert_equal([1, 2, 3].inspect, Cumo::RObject[1..three].to_a.inspect)
+    assert_equal([1, 2], Cumo::Int32[one...three].to_a)
   end
 
   test "a sequence of Integers out of 64 bits has the length of its to_a" do

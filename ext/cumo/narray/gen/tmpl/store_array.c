@@ -6,6 +6,28 @@ void <%="cumo_#{c_iter}_stride_scalar_kernel_launch"%>(char *p1, ssize_t s1, dty
 
 //<% end %>
 
+//<% if c_iter.include? 'robject' %>
+// COLDFUNC keeps this call from slowing down the loop for the other values.
+COLDFUNC static VALUE
+store_step_add(VALUE before, VALUE step)
+{
+    return m_add(before,step);
+}
+
+static inline VALUE
+store_step_object(const cumo_na_step_t *s, size_t c, VALUE before)
+{
+    if (!s->is_exact) {
+        return m_from_double(cumo_na_step_value(s,c));
+    }
+    if (s->is_int) {
+        uint64_t v = cumo_na_step_bits(s,c);
+        return s->beg + s->step * c < 4611686018427387904.0 ? m_from_int64((int64_t)v) : m_from_uint64(v);
+    }
+    return c == 0 ? s->obj_beg : store_step_add(before,s->obj_step);
+}
+//<% end %>
+
 static void
 <%=c_iter%>(cumo_na_loop_t *const lp)
 {
@@ -16,7 +38,9 @@ static void
     size_t s1, *idx1;
     VALUE  x;
     bool   single;
+    //<% unless c_iter.include? 'robject' %>
     double y;
+    //<% end %>
     dtype  z;
     size_t c;
     cumo_na_step_t seq;
@@ -76,9 +100,9 @@ static void
                 if (!single && (rb_obj_is_kind_of(x, rb_cRange) || rb_obj_is_kind_of(x, rb_cArithSeq)))
                 {
                     seq = cumo_na_step_sequence(x);
+                    z = Qnil;
                     for (c=0; c<seq.len && i<n; c++,i++) {
-                        y = cumo_na_step_value(&seq,c);
-                        z = m_from_double(y);
+                        z = store_step_object(&seq,c,z);
                         CUMO_SET_DATA_INDEX(p1, idx1, dtype, z);
                     }
                 }
@@ -94,9 +118,9 @@ static void
                 if (!single && (rb_obj_is_kind_of(x, rb_cRange) || rb_obj_is_kind_of(x, rb_cArithSeq)))
                 {
                     seq = cumo_na_step_sequence(x);
+                    z = Qnil;
                     for (c=0; c<seq.len && i<n; c++,i++) {
-                        y = cumo_na_step_value(&seq,c);
-                        z = m_from_double(y);
+                        z = store_step_object(&seq,c,z);
                         CUMO_SET_DATA_STRIDE(p1, s1, dtype, z);
                     }
                 }
