@@ -33,8 +33,33 @@ check_status(CUresult status)
         if (named != CUDA_SUCCESS && named != CUDA_ERROR_INVALID_VALUE) {
             rb_raise(cumo_cuda_eDriverError, "the NVIDIA driver was not loaded. Install it if it is missing. The CUDA Toolkit may not include it (error=%d)", status);
         }
+        // bind_context_if_none gives the errors only the runtime has as well, such
+        // as a driver too old for it.
+        if (errname == NULL) {
+            errname = cudaGetErrorName((cudaError_t)status);
+            errstring = cudaGetErrorString((cudaError_t)status);
+        }
         rb_raise(cumo_cuda_eDriverError, "%s %s (error=%d)", errname, errstring, status);
     }
+}
+
+// The runtime API binds the primary context to a thread at its first call that
+// needs one. The driver API never does, and answers CUDA_ERROR_INVALID_CONTEXT.
+static CUresult
+bind_context_if_none(void)
+{
+    CUcontext context;
+    int device;
+    CUresult status = cuCtxGetCurrent(&context);
+    cudaError_t failed;
+
+    if (status != CUDA_SUCCESS || context != NULL) { return status; }
+    failed = cudaGetDevice(&device);
+    if (failed == cudaSuccess) { failed = cudaSetDevice(device); }
+    // The next kernel launch would raise the error the runtime keeps.
+    if (failed != cudaSuccess) { cudaGetLastError(); }
+    // An error that both APIs have has the same number in them.
+    return (CUresult)failed;
 }
 
 ///////////////////////////////////////////////
@@ -274,7 +299,8 @@ cuLinkCreate_without_gvl_cb(void *param)
 {
     struct cuLinkCreateParam *p = param;
     CUresult status;
-    status = cuLinkCreate(p->numOptions, p->options, p->optionValues, p->state);
+    status = bind_context_if_none();
+    if (status == CUDA_SUCCESS) { status = cuLinkCreate(p->numOptions, p->options, p->optionValues, p->state); }
     return (void *)status;
 }
 
@@ -444,7 +470,8 @@ cuModuleLoad_without_gvl_cb(void *param)
 {
     struct cuModuleLoadParam *p = param;
     CUresult status;
-    status = cuModuleLoad(p->module, p->fname);
+    status = bind_context_if_none();
+    if (status == CUDA_SUCCESS) { status = cuModuleLoad(p->module, p->fname); }
     return (void *)status;
 }
 
@@ -481,7 +508,8 @@ cuModuleLoadData_without_gvl_cb(void *param)
 {
     struct cuModuleLoadDataParam *p = param;
     CUresult status;
-    status = cuModuleLoadData(p->module, p->image);
+    status = bind_context_if_none();
+    if (status == CUDA_SUCCESS) { status = cuModuleLoadData(p->module, p->image); }
     return (void *)status;
 }
 
@@ -787,6 +815,7 @@ rb_cuLaunchKernel(VALUE self, VALUE hfunc,
 #if CUDA_VERSION >= 12040
     check_params(f, n, sizes);
 #endif
+    check_status(bind_context_if_none());
     if (given_memory) {
         cumo_cuda_stream_follow_current((cudaStream_t)_stream);
     }
@@ -859,14 +888,14 @@ Init_cumo_cuda_driver()
 
     // A driver API call needs a current context, and the runtime API only
     // creates its primary one once an array operation happens, so this covers
-    // the gap in between. It has to be the primary context and not one of our
-    // own: cudaSetDevice binds the primary one, so anything built in a
-    // different context stops working the moment a caller sets the device,
-    // including the events a cuBLAS handle keeps inside itself.
-    // Losing it is not fatal -- everything but a driver call made before any
-    // array operation still works -- so a device that refuses a context is
-    // left for that call to report. cuDeviceGet leaves cuDevice untouched
-    // when it fails, hence the guard.
+    // the gap in between, as bind_context_if_none does in the other threads.
+    // It has to be the primary context and not one of our own: cudaSetDevice
+    // binds the primary one, so anything built in a different context stops
+    // working the moment a caller sets the device, including the events a
+    // cuBLAS handle keeps inside itself.
+    // Losing it is not fatal -- the next call tries again -- so a device that
+    // refuses a context is left for that call to report. cuDeviceGet leaves
+    // cuDevice untouched when it fails, hence the guard.
     if (cuDeviceGet(&cuDevice, 0) == CUDA_SUCCESS) {
         if (cuDevicePrimaryCtxRetain(&context, cuDevice) == CUDA_SUCCESS) {
             cuCtxSetCurrent(context);
