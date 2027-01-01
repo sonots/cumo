@@ -3276,6 +3276,8 @@ Init_cumo_narray()
       to create data array instances.
     */
     cNArray = rb_define_class_under(mCumo, "NArray", rb_cObject);
+    /* @private */
+    rb_define_const(cNArray, "MAX_DIMENSION", INT2FIX(CUMO_NA_MAX_DIMENSION));
 
     rb_cArithSeq = rb_path2class("Enumerator::ArithmeticSequence");
 

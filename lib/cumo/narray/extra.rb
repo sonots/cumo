@@ -1095,8 +1095,6 @@ module Cumo
       c[*ref].copy
     end
 
-    private_constant :MAX_DIMENSION
-
     # Stores ary into an array with one more axis, which is then joined to the
     # one before it.
     def repeat_each(ary, count, axis)

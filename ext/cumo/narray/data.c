@@ -1174,7 +1174,6 @@ Init_cumo_na_data(void)
 
     rb_define_method(cNArray, "flatten", cumo_na_flatten, 0);
     rb_define_private_method(cNArray, "concatenate_parts", cumo_na_concat_parts, 2);
-    rb_define_const(cNArray, "MAX_DIMENSION", INT2FIX(CUMO_NA_MAX_DIMENSION));
     rb_define_private_method(cNArray, "new_of_shape", cumo_na_new_of_shape, 1);
     rb_define_private_method(cNArray, "zero_below_diagonal", cumo_na_zero_below_diagonal, 1);
     rb_define_private_method(cNArray, "zero_above_diagonal", cumo_na_zero_above_diagonal, 1);
