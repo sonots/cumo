@@ -232,7 +232,7 @@ cumo_na_mdai_investigate(cumo_na_mdai_t *mdai, int ndim)
         else
         if (rb_obj_is_kind_of(v, rb_cRange) || rb_obj_is_kind_of(v, rb_cArithSeq))
         {
-            cumo_na_step_sequence(v,&length,NULL,NULL,NULL);
+            length = cumo_na_step_sequence(v).len;
             len += length-1;
             if (mdai->item[ndim-1].range < length) {
                 mdai->item[ndim-1].range = length;

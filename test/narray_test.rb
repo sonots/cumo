@@ -3097,6 +3097,50 @@ class NArrayTest < Test::Unit::TestCase
     end
   end
 
+  test "a sequence of Integers past 2**53 gives the values of its to_a" do
+    b = 2**53 + 1
+    t = 1_798_790_000_123_456_789
+    signed = [
+      b..b + 2, b...b + 3, b - 3..b, -b - 2..-b, b..(b + 3).to_f, b...(b + 3).to_f, -b - 2..(-b).to_f, -b - 2...(-b).to_f, b..b.to_r, b - 1...b - 1/2r, t..t + 99, t...t + 3, 2**63 - 3..2**63 - 1, -(2**63)..-(2**63) + 2,
+      b.step(b + 4, 2), (b + 4).step(b, -2), (b...b + 4) % 2, (b...b + 5) % 2, 0.step(3 * b, b), t.step(t + 10**9, 5 * 10**8),
+      (-(2**63)).step(2**63 - 1, 2**62), -1.step(2**63, 2**62), (2 - b).step(b - 2, 2**52 + 1), b.step(b + 1, 2**70), b..b - 1, b...b,
+    ]
+    unsigned = [2**63 - 1..2**63 + 1, 2**64 - 3..2**64 - 1, 2**64 - 3...2**64, -146.step(2**64 - 1, 2**61 + 1), (2**64 - 1).step(0, -(2**64 - 1)), (-(2**63)).step(2**64 - 1, 3 * 2**63 - 1), 1.step(2**64 - 1, 2**63 + 1)]
+    { Cumo::Int64 => signed, Cumo::UInt64 => signed + unsigned, Cumo::DFloat => signed + unsigned, Cumo::SFloat => signed + unsigned }.each do |klass, seqs|
+      seqs.each do |seq|
+        want = seq.to_a
+        want = klass[*want].to_a unless want.empty?
+        assert_equal(want, klass[seq].to_a, "#{klass}[#{seq.inspect}]")
+      end
+    end
+    assert_equal([100], Cumo::RObject[t..t + 99].shape)
+    assert_equal([[t, t + 1], [5, 6]], Cumo::NArray[[t..t + 1], [5, 6]].to_a)
+    a = Cumo::Int64.zeros(6)
+    a[(0..-1).step(2)] = [t..t + 2]
+    a[[5, 3, 1]] = [b.step(b + 4, 2)]
+    assert_equal([t, b + 4, t + 1, b + 2, t + 2, b], a.to_a)
+    a = Cumo::RObject.zeros(6)
+    a[(0..-1).step(2)] = [t...t + 3]
+    a[[5, 3, 1]] = [b.step(b + 4, 2)]
+    assert_equal([t, b + 4, t + 1, b + 2, t + 2, b].map(&:to_f), a.to_a)
+    assert_equal([1, 1, 1], Cumo::Bit[t...t + 3].to_a)
+  end
+
+  test "a sequence of Integers out of 64 bits has the length of its to_a" do
+    [
+      2**70..2**70 + 2, -(2**70)...-(2**70) + 2, 2**64 - 1..2**64 + 1, 0.step(-(2**70), -(2**69)), (2**70).step(2**70 + 5, 2),
+      2**70..2**69, 2**70...2**70, 0.step(2**70, -5),
+    ].each do |seq|
+      assert_equal(seq.to_a.map(&:to_f), Cumo::DFloat[seq].to_a, seq.inspect)
+    end
+    [0..2**64, 0...2**64, 0..2**64 - 1, -(2**70)..0].each do |seq|
+      assert_raise(RangeError, seq.inspect) { Cumo::Int8[seq] }
+    end
+    [10**400..10**400 + 2, (-(10**308)).step(10**308, 2 * 10**308)].each do |seq|
+      assert_raise(ArgumentError) { Cumo::DFloat[seq] }
+    end
+  end
+
   test "an infinite step gives only the first value" do
     inf = Float::INFINITY
     [0.0.step(10.0, inf), (0.0...10.0).step(inf), 5.0.step(1.0, -inf), 1.0.step(5.0, -inf)].each do |seq|

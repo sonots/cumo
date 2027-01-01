@@ -99,57 +99,96 @@ cumo_na_step_array_index(VALUE obj, size_t ary_size,
     if (pstep) *pstep = step;
 }
 
-void
-cumo_na_step_sequence( VALUE obj, size_t *plen, double *pbeg, double *pend, double *pstep )
+// The length in doubles is off past 2**53.
+static void
+cumo_na_step_integers(VALUE vbeg, VALUE vend, VALUE vstep, bool excl, cumo_na_step_t *s)
 {
+    VALUE width, index, last;
+    uint64_t bits;
+    bool on_end;
+
+    if (FIXNUM_P(vbeg) && FIXNUM_P(vend) && FIXNUM_P(vstep)) {
+        int64_t beg = FIX2LONG(vbeg);
+        int64_t step = FIX2LONG(vstep);
+        int64_t w = FIX2LONG(vend) - beg;
+
+        s->len = (step > 0 ? w < 0 : w > 0) ? 0 : (size_t)(w / step) + !(excl && w % step == 0);
+        s->is_int = true;
+        s->int_beg = beg;
+        s->int_step = step;
+        return;
+    }
+    width = rb_funcall(vend, '-', 1, vbeg);
+    on_end = rb_funcall(width, '%', 1, vstep) == INT2FIX(0);
+    index = rb_funcall(width, rb_intern("div"), 1, vstep);
+    if (excl && on_end) {
+        index = rb_funcall(index, '-', 1, INT2FIX(1));
+    }
+    if (RTEST(rb_funcall(index, '<', 1, INT2FIX(0)))) {
+        s->len = 0;
+        return;
+    }
+    s->len = NUM2SIZET(rb_funcall(index, '+', 1, INT2FIX(1)));
+
+    last = rb_funcall(rb_funcall(index, '*', 1, vstep), '+', 1, vbeg);
+    s->is_int = cumo_na_integer_to_bits(vbeg, &s->int_beg) && cumo_na_integer_to_bits(last, &bits);
+    // The low 64 bits of the step are enough, since the sums are in range.
+    cumo_na_integer_to_bits(vstep, &s->int_step);
+}
+
+cumo_na_step_t
+cumo_na_step_sequence(VALUE obj)
+{
+    cumo_na_step_t s = {0};
     VALUE vend, vstep;
-    double dbeg, dend, dstep=1, dsize, err;
-    size_t size;
+    double dbeg, dend, dstep, dsize, err;
 
     rb_arithmetic_sequence_components_t x;
     rb_arithmetic_sequence_extract(obj, &x);
 
-    vstep = x.step;
-    dbeg = NUM2DBL(x.begin);
+    vstep = RTEST(x.step) ? x.step : INT2FIX(1);
     vend = x.end;
-
-    if (!RTEST(vstep)) {
-        dstep = 1;
-    } else {
-        dstep = NUM2DBL(vstep);
-    }
-    if (RTEST(vend)) {
-        dend = NUM2DBL(vend);
-        // Zero times an infinite step is a NaN, and only the first value is reached.
-        if (isinf(dstep)) dstep = copysign(DBL_MAX, dstep);
-        // Range#each counts from an Integer without allowing for rounding.
-        if (rb_obj_is_kind_of(obj, rb_cRange) && RB_INTEGER_TYPE_P(x.begin)) {
-            dsize = RTEST(x.exclude_end) ? ceil(dend) - dbeg : floor(dend) - dbeg + 1;
-            if (dsize<0) dsize=0;
-        } else {
-            err = (fabs(dbeg)+fabs(dend)+fabs(dend-dbeg))/fabs(dstep)*DBL_EPSILON;
-            if (err>0.5) err=0.5;
-            dsize = (dend-dbeg)/dstep;
-            if (dsize < 0 || (dsize == 0 && RTEST(x.exclude_end))) {
-                dsize = 0;
-            } else {
-                if (RTEST(x.exclude_end))
-                    dsize -= err;
-                else
-                    dsize += err;
-                dsize = floor(dsize) + 1;
-            }
-        }
-        if (isinf(dsize) || isnan(dsize)) {
-            rb_raise(rb_eArgError, "not finite size");
-        }
-        size = dsize;
-    } else {
+    dbeg = NUM2DBL(x.begin);
+    dstep = NUM2DBL(vstep);
+    if (!RTEST(vend)) {
         rb_raise(rb_eArgError, "cannot determine length argument");
     }
+    dend = NUM2DBL(vend);
+    // Zero times an infinite step is a NaN, and only the first value is reached.
+    if (isinf(dstep)) dstep = copysign(DBL_MAX, dstep);
+    s.beg = dbeg;
+    s.end = dend;
+    s.step = dstep;
+    s.rounds = fabs(dbeg) + fabs(dend) >= 9007199254740992.0;
 
-    if (plen) *plen = size;
-    if (pbeg) *pbeg = dbeg;
-    if (pend) *pend = dend;
-    if (pstep) *pstep = dstep;
+    if (RB_INTEGER_TYPE_P(x.begin) && isfinite(dend - dbeg)) {
+        // Range#each counts from an Integer to any number.
+        if (!RB_INTEGER_TYPE_P(vend) && rb_obj_is_kind_of(obj, rb_cRange)) {
+            bool excl = RTEST(x.exclude_end);
+            VALUE whole = rb_check_funcall(vend, excl ? rb_intern("ceil") : rb_intern("floor"), 0, NULL);
+            vend = RB_INTEGER_TYPE_P(whole) ? whole : rb_dbl2big(excl ? ceil(dend) : floor(dend));
+        }
+        if (RB_INTEGER_TYPE_P(vend) && RB_INTEGER_TYPE_P(vstep) && vstep != INT2FIX(0)) {
+            cumo_na_step_integers(x.begin, vend, vstep, RTEST(x.exclude_end), &s);
+            return s;
+        }
+    }
+
+    err = (fabs(dbeg)+fabs(dend)+fabs(dend-dbeg))/fabs(dstep)*DBL_EPSILON;
+    if (err>0.5) err=0.5;
+    dsize = (dend-dbeg)/dstep;
+    if (dsize < 0 || (dsize == 0 && RTEST(x.exclude_end))) {
+        dsize = 0;
+    } else {
+        if (RTEST(x.exclude_end))
+            dsize -= err;
+        else
+            dsize += err;
+        dsize = floor(dsize) + 1;
+    }
+    if (isinf(dsize) || isnan(dsize)) {
+        rb_raise(rb_eArgError, "not finite size");
+    }
+    s.len = dsize;
+    return s;
 }
