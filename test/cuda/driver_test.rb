@@ -139,10 +139,10 @@ module Cumo::CUDA
       assert_raise(ArgumentError) { Driver.cuModuleGetGlobal(hmod, "cumo_test_global") }
     end
 
-    # The context Init_cumo_cuda_driver creates is what lets this work: the
-    # runtime API only makes its primary context once an array operation
-    # happens. In-process the suite has always run one by now, so this needs a
-    # fresh interpreter to mean anything.
+    # The context cumo binds on its own is what lets this work: the runtime API
+    # only makes its primary context once an array operation happens. In-process
+    # the suite has always run one by now, so this needs a fresh interpreter to
+    # mean anything.
     def test_driver_call_works_before_any_array_operation
       lib = File.expand_path("../../../lib", __FILE__)
       script = <<~RUBY
@@ -153,6 +153,48 @@ module Cumo::CUDA
       RUBY
       out = IO.popen([RbConfig.ruby, "-I#{lib}", "-e", script], err: %i[child out], &:read)
       assert_equal("ok", out)
+    end
+
+    # A thread the process made already may have a context, so this takes a
+    # fresh interpreter, and threads that stay until it ends.
+    test "the first CUDA call of a new thread can load, link and launch a kernel" do
+      out = run_child(<<~RUBY)
+        require "cumo"
+        require "tmpdir"
+        include Cumo::CUDA
+        Thread.abort_on_exception = true
+        def in_new_thread
+          answer = Queue.new
+          Thread.new do
+            raise "the thread has a context" unless Driver.cuCtxGetCurrent == 0
+            answer << yield
+            sleep
+          end
+          answer.pop
+        end
+
+        ptx = Compiler.new.compile_using_nvrtc('extern "C" __global__ void k(int *p) { *p += 3; }')
+        x = Cumo::Int32[1]
+        mod = in_new_thread { Cumo::CUDA::Module.new.tap { |m| m.load(ptx) } }
+        in_new_thread { mod.get_function("k").launch([x], grid: 1, block: 1) }
+        in_new_thread do
+          Dir.mktmpdir do |dir|
+            path = File.join(dir, "k.ptx")
+            File.binwrite(path, ptx)
+            Cumo::CUDA::Module.new.load_file(path)
+          end
+        end
+        in_new_thread { LinkState.new(&:complete) }
+        kernel = ElementwiseKernel.new("T x", "T y", "y = x * 2", "twice")
+        in_new_thread { kernel.call(x, x) }
+        in_new_thread do
+          context = Driver.cuCtxCreate(0, Driver.cuDeviceGet(0))
+          Cumo::CUDA::Module.new.load(ptx)
+          raise "another context took the place of this one" unless Driver.cuCtxGetCurrent == context
+        end
+        print x.to_a
+      RUBY
+      assert_equal("[8]", out)
     end
 
     def error_of_loading(**env)
