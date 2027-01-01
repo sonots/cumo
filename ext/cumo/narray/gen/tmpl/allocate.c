@@ -20,27 +20,16 @@ static VALUE
 {
     cumo_narray_t *na;
     void *ptr;
-    <% if !is_object && !is_bit %>
-    VALUE num;
-    dtype x;
-    <% end %>
 
     CumoGetNArray(self,na);
 
     switch(CUMO_NA_TYPE(na)) {
     case CUMO_NARRAY_DATA_T:
-        <% if !is_object && !is_bit %>
-        // A scalar cast lazily kept its value on the Ruby side. Converting it
-        // can run Ruby, which is free to switch the stream or to give this
-        // array its memory, so that comes before any is taken.
-        num = rb_attr_get(self, cumo_id_pending_scalar);
-        if (!NIL_P(num)) {
-            x = m_num_to_data(num);
-            num = rb_attr_get(self, cumo_id_pending_scalar);
-        }
-        <% end %>
         ptr = CUMO_NA_DATA_PTR(na);
-        if (na->size > 0 && ptr == NULL) {
+        if (ptr != NULL) {
+            break;
+        }
+        if (na->size > 0) {
             if (na->size > SIZE_MAX / sizeof(dtype)) {
                 rb_raise(rb_eRangeError, "total byte size of data is too large");
             }
@@ -65,18 +54,23 @@ static VALUE
             <% end %>
         }
         <% if !is_object && !is_bit %>
-        // No buffer is taken for an empty array, and the fill would hand the
-        // kernel a pointer to nothing.
-        if (!NIL_P(num) && CUMO_NA_DATA_PTR(na) != NULL) {
-            if (!OBJ_FROZEN(self)) {
-                rb_ivar_set(self, cumo_id_pending_scalar, Qnil);
-            }
-            cumo_<%=type_name%>_new_dim0_kernel_launch((dtype*)CUMO_NA_DATA_PTR(na), x);
-            if (cumo_cuda_stream() == 0) {
-                CUMO_NA_FL1_SET(self, CUMO_NA_FL1_FILL_QUEUED);
-            } else {
-                CUMO_SHOW_SYNCHRONIZE_WARNING_ONCE("allocate", "<%=type_name%>");
-                cumo_cuda_runtime_device_synchronize();
+        // A scalar cast lazily kept its value on the Ruby side; giving it
+        // memory is where it reaches the device.
+        {
+            VALUE num = rb_attr_get(self, cumo_id_pending_scalar);
+            // No buffer is taken for an empty array, and the fill below would
+            // hand the kernel a pointer to nothing.
+            if (!NIL_P(num) && CUMO_NA_DATA_PTR(na) != NULL) {
+                if (!OBJ_FROZEN(self)) {
+                    rb_ivar_set(self, cumo_id_pending_scalar, Qnil);
+                }
+                cumo_<%=type_name%>_new_dim0_kernel_launch((dtype*)CUMO_NA_DATA_PTR(na), m_num_to_data(num));
+                if (cumo_cuda_stream() == 0) {
+                    CUMO_NA_FL1_SET(self, CUMO_NA_FL1_FILL_QUEUED);
+                } else {
+                    CUMO_SHOW_SYNCHRONIZE_WARNING_ONCE("allocate", "<%=type_name%>");
+                    cumo_cuda_runtime_device_synchronize();
+                }
             }
         }
         <% end %>

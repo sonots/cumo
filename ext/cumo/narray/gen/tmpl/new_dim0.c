@@ -12,7 +12,10 @@ static VALUE
 {
     VALUE v;
 
-    m_num_to_data(num); // raises for a value the element cannot hold, as filling it did
+    // Raises for a value the element cannot hold, as filling it did. The number
+    // kept is the converted one: to_f of a Numeric subclass is Ruby that could
+    // switch the stream or free the array when it ran again for the fill.
+    num = m_data_to_num(m_num_to_data(num));
     v = cumo_na_new(cT, 0, NULL);
     rb_ivar_set(v, cumo_id_pending_scalar, num);
     return v;

@@ -2668,6 +2668,11 @@ class NArrayTest < Test::Unit::TestCase
       # the array the loop cast for 0.5 is the quotient here
       x.sum.divmod(0.5)[0] + x
       Cumo::DComplex.new(64).seq.real = 2.0
+      # the fill was of the memory that is let go of
+      reused = Cumo::SFloat.cast(5)
+      reused.allocate
+      reused.free
+      reused.fill(1)
       print "done"
     RUBY
     out = run_child(script, env: { "RUBYOPT" => nil, "CUMO_SHOW_WARNING" => "1" })
@@ -2745,26 +2750,9 @@ class NArrayTest < Test::Unit::TestCase
     end
   end
 
-  test "a number is ready when taking another argument switches the stream" do
-    switching = Class.new(Numeric) do
-      def initialize(stream)
-        super()
-        @stream = stream
-      end
-
-      def to_f
-        @stream&.use if @asked
-        @asked = true
-        0.0
-      end
-    end
-    x = Cumo::SFloat[0, 2]
-    each_number_on_two_streams { |other| x.poly(5, switching.new(other)) + x }
-  end
-
   # The quotient goes into the array that the loop cast for the divisor, so the
-  # second allocate is the one of the remainder.
-  test "a number is ready when giving the output its memory switches the stream" do
+  # second allocate is the one of the remainder. In poly it is the one of the 0.
+  test "a number is ready when giving another array its memory switches the stream" do
     script = <<~'RUBY'
       require "cumo/narray"
       other = Cumo::CUDA::Stream.new(non_blocking: true)
@@ -2779,44 +2767,41 @@ class NArrayTest < Test::Unit::TestCase
           super()
         end
       end)
-      answers = Array.new(3) do
+      calls = [-> { x.divmod(3)[0] }, -> { x.poly(5, 0) }]
+      answers = (calls * 3).map do |call|
         Cumo::CUDA::Runtime.cudaDeviceSynchronize
         4.times { Cumo::SFloat.new(1).fill(9).free }
         3.times { slow.dot(slow).free }
         left = 2
-        quotient, = x.divmod(3)
+        answer = call.call
         switched = !Cumo::CUDA::Stream.current.null?
         Cumo::CUDA::Stream.null.use
         Cumo::CUDA::Runtime.cudaDeviceSynchronize
-        [switched, quotient.to_a]
+        [switched, answer.to_a]
       end
       print answers.uniq.inspect
     RUBY
     assert_equal("[[true, [5.0]]]", run_child(script, env: { "RUBYOPT" => nil }))
   end
 
-  # The cast asks for the number once, and putting it on the device asks again.
-  test "a number whose second conversion fails or frees the array" do
+  test "casting a number converts it once" do
     number = Class.new(Numeric) do
-      attr_accessor :second
+      attr_reader :calls
 
       def to_f
-        second&.call
+        @calls = @calls.to_i + 1
         5.0
       end
+    end.new
+    [Cumo::SFloat.cast(number), Cumo::SFloat.cast(number).freeze].each do |a|
+      a.allocate
+      assert_equal([5], a.to_a)
+      a.allocate
+      assert_equal([5], a.to_a)
     end
-    failing = number.new
-    a = Cumo::SFloat.cast(failing)
-    failing.second = -> { raise "not now" }
-    assert_raise(RuntimeError) { a.allocate }
-    failing.second = nil
-    assert_equal([5], a.to_a)
-
-    freeing = number.new
-    b = Cumo::SFloat.cast(freeing)
-    freeing.second = -> { b.free }
-    b.allocate
-    assert_equal([5], b.to_a)
+    assert_equal(2, number.calls)
+    assert_equal([5, 7], Cumo::SFloat.maximum(Cumo::SFloat[1, 7], number).to_a)
+    assert_equal(3, number.calls)
   end
 
   # sum and the like answer one of these where Numo answers a Ruby number, so

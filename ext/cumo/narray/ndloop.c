@@ -2019,7 +2019,7 @@ ndloop_follow_fills(cumo_na_md_loop_t *lp)
     for (j=0; j<lp->narg; j++) {
         na = lp->xargs[j].lock;
         if (na == NULL || !(na->flag[1] & CUMO_NA_FL1_FILL_QUEUED)) continue;
-        cumo_cuda_memory_before_use(LARG(lp,j).ptr, false);
+        cumo_cuda_memory_before_use(LARG(lp,j).ptr, (lp->xargs[j].flag & CUMO_NDL_WRITE) != 0);
         if (cumo_cuda_stream_no_raise(NULL) != 0) {
             cumo_cuda_runtime_device_synchronize();
             na->flag[1] &= ~CUMO_NA_FL1_FILL_QUEUED;

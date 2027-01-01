@@ -954,6 +954,7 @@ cumo_na_data_byte_size(VALUE self)
 static void
 cumo_na_free_data_ptr(VALUE self, void *ptr, size_t byte_size)
 {
+    CUMO_NA_FL1_UNSET(self, CUMO_NA_FL1_FILL_QUEUED);
     if (rb_obj_is_kind_of(self, cumo_cRObject)) {
         xfree(ptr);
     } else {
