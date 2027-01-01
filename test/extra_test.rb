@@ -812,6 +812,17 @@ class NArrayExtraTest < CumoTestBase
     end
   end
 
+  def test_diag_of_an_empty_array
+    [*TYPES, Cumo::Bit, Cumo::RObject].each do |dtype|
+      assert_equal([dtype, [0, 0]], dtype.new(0).diag.then { |a| [a.class, a.shape] })
+      assert_equal(dtype.zeros(2, 2), dtype.new(0).diag(2))
+      assert_equal(dtype.zeros(1, 1), dtype.new(0).diag(-1))
+      assert_equal(dtype.zeros(3, 1, 1), dtype.new(3, 0).diag(1))
+      assert_equal([3, 0, 0], dtype.new(3, 0).diag.shape)
+      assert_equal([0, 3, 3], dtype.new(0, 2).diag(1).shape)
+    end
+  end
+
   def argsort_ref_3d(ary, axis)
     res = Cumo::Int32.zeros(*ary.shape)
     d0, d1 = [0, 1, 2] - [axis]
@@ -1225,6 +1236,22 @@ class NArrayExtraTest < CumoTestBase
     end
   end
 
+  def test_inner_of_zero_dimensional_arrays
+    [*TYPES, Cumo::RObject].each do |dtype|
+      c = dtype.cast(3).inner(dtype.cast(4))
+      assert_equal([dtype, [], dtype.cast(12)], [c.class, c.shape, c])
+    end
+
+    a = Cumo::Int32.cast(3)
+    b = Cumo::Int32.cast(4)
+    assert_equal(12, a.inplace.inner(b.inplace))
+    assert_equal([3, 4], [a, b])
+    c = a.inner(Cumo::DFloat.cast(2.5))
+    assert_equal([Cumo::DFloat, 7.5], [c.class, c])
+    assert_equal(33, a.inner(Cumo::Int32[5, 6]))
+    assert_raise(Cumo::NArray::DimensionError) { a.inner(a, axis: 1) }
+  end
+
   def test_outer
     TYPES.each do |dtype|
       a = dtype[1, 2]
@@ -1289,6 +1316,19 @@ class NArrayExtraTest < CumoTestBase
         assert_equal(Cumo::DFloat[4.6, 6.5, 10.2], a.percentile(90, axis: 0))
         assert_equal(Cumo::DFloat[2.8, 10.2],      a.percentile(90, axis: 1))
       end
+    end
+  end
+
+  def test_percentile_of_a_zero_dimensional_array
+    [Cumo::DFloat, Cumo::SFloat, Cumo::Int32, Cumo::UInt8].each do |dtype|
+      a = dtype.cast(5)
+      [a, a.inplace, dtype[1, 5][1]].product([0, 33.3, 100]) do |x, q|
+        b = x.percentile(q)
+        assert_equal([dtype, [], [5]], [b.class, b.shape, b.to_a])
+        b.store(7)
+        assert_equal([5], x.to_a)
+      end
+      assert_raise(Cumo::NArray::DimensionError) { a.percentile(50, axis: 0) }
     end
   end
 
@@ -2038,6 +2078,20 @@ class NArrayExtraTest < CumoTestBase
       na = dtype.hstack([a, b])
       assert_equal(dtype[1, 2, 3, 4], na)
     end
+  end
+
+  def test_hstack_of_zero_dimensional_arrays
+    [*TYPES, Cumo::Bit, Cumo::RObject].each do |dtype|
+      assert_equal(dtype[1, 0], dtype.hstack([dtype.cast(1), 0]))
+      assert_equal(dtype[1, 0, 1], dtype.hstack([dtype.cast(1), dtype[0, 1]]))
+    end
+    a = Cumo::NArray.hstack([1, 2.5])
+    assert_equal([Cumo::DFloat, [1, 2.5]], [a.class, a.to_a])
+    b = Cumo::NArray.hstack([a[1]])
+    assert_equal([2.5], b.to_a)
+    b.store(7)
+    assert_equal([1, 2.5], a.to_a)
+    assert_raise(ArgumentError) { Cumo::NArray.hstack([]) }
   end
 
   def test_dstack

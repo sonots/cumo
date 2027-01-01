@@ -676,6 +676,7 @@ module Cumo
         nd = a.ndim if a.ndim > nd
         a
       end
+      arys.map! { |a| a.expand_dims(0) } if nd == 0
       dim = (nd >= 2) ? 1 : 0
       concatenate(arys, axis:dim)
     end
@@ -1267,7 +1268,7 @@ module Cumo
       *shp, n = shape
       n += k.abs
       a = self.class.zeros(*shp, n, n)
-      a.diagonal(k).store(self)
+      a.diagonal(k).store(self) unless empty?
       a
     end
 
@@ -1546,12 +1547,13 @@ module Cumo
     # Same as `mulsum(b, axis: axis)`, which accumulates in the dtype of the
     # product. `(a*b).sum(axis: axis)` differs, since sum of an integer dtype
     # accumulates in Int64 or UInt64. Both let the product itself overflow.
+    # A 0-dimensional self counts as an array of length 1.
     # @param b [Cumo::NArray]
     # @param axis [Integer] applied axis
     # @return [Cumo::NArray, Numeric]  return mulsum(b, axis: axis), a Ruby number when the result is 0-dimensional under compatible mode
 
     def inner(b, axis:-1)
-      mulsum(b, axis:axis)
+      (ndim == 0 ? expand_dims(0) : self).mulsum(b, axis:axis)
     end
 
     # Outer product of two arrays.
@@ -1618,7 +1620,7 @@ module Cumo
       x = inplace? ? view : self
       unless axis
         axis = 0
-        x = x.flatten
+        x = x.ndim == 0 ? x.expand_dims(0) : x.flatten
       end
       raise ShapeError, "cannot reduce empty NArray" if x.size == 0
 
