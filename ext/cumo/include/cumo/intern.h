@@ -10,6 +10,8 @@ VALUE cumo_na_debug_info(VALUE);
 
 VALUE cumo_na_make_view(VALUE self);
 VALUE cumo_na_without_inplace(VALUE v);
+VALUE cumo_na_one_element_to_num(VALUE v);
+int cumo_na_integer_to_bits(VALUE v, uint64_t *bits);
 
 VALUE cumo_na_s_allocate(VALUE klass);
 VALUE cumo_na_s_allocate_view(VALUE klass);

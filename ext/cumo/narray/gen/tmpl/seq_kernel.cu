@@ -41,4 +41,35 @@ void <%="cumo_#{c_iter}_#{pfx}kernel_launch"%>(<%=atype%>* a1, cumo_na_indexer_t
     cumo_cuda_runtime_check_kernel_launch();
 }
 <% end %>
+
+<% if is_int %>
+<% layouts.each do |pfx, atype, at| %>
+<% indexer_dims(pfx.empty?).each do |idim| %>
+__global__ void <%="cumo_#{c_iter}_exact_#{pfx}kernel_dim#{idim}"%>(<%=atype%> a1, cumo_na_indexer_t indexer, uint64_t beg, uint64_t step, uint64_t rem, uint64_t den, bool is_signed, size_t c)
+{
+    for (uint64_t i = blockIdx.x * blockDim.x + threadIdx.x; i < indexer.total_size; i += blockDim.x * gridDim.x) {
+        cumo_na_indexer_set_dim<%=idim%>(&indexer, i);
+        uint64_t k = c + i;
+        uint64_t v = beg + step * k;
+        if (rem != 0) {
+            v += rem * k / den;
+            // rem and den round down, and the double path rounds toward zero
+            if (is_signed && (int64_t)v < 0 && rem * k % den != 0) { ++v; }
+        }
+        *(dtype*)<%=at%><%=idim%>(&a1, &indexer) = (dtype)v;
+    }
+}
+<% end %>
+<% end %>
+
+<% layouts.each do |pfx, atype, at| %>
+void <%="cumo_#{c_iter}_exact_#{pfx}kernel_launch"%>(<%=atype%>* a1, cumo_na_indexer_t* indexer, uint64_t beg, uint64_t step, uint64_t rem, uint64_t den, bool is_signed, size_t c)
+{
+    size_t grid_dim = cumo_get_grid_dim(indexer->total_size);
+    size_t block_dim = cumo_get_block_dim(indexer->total_size);
+    <%= indexer_switch("cumo_#{c_iter}_exact_#{pfx}kernel", "*a1,*indexer,beg,step,rem,den,is_signed,c", narrow: (%w[a1] if pfx.empty?)) %>
+    cumo_cuda_runtime_check_kernel_launch();
+}
+<% end %>
+<% end %>
 <% end %>

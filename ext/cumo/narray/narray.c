@@ -693,13 +693,36 @@ cumo_na_s_ones(int argc, VALUE *argv, VALUE klass)
 
 // The width of two arrays, such as x.min and x.max, would wrap in a small integer
 // type.
-static VALUE
+VALUE
 cumo_na_one_element_to_num(VALUE v)
 {
     if (CumoIsNArray(v) && CUMO_RNARRAY_NDIM(v) > 0 && CUMO_RNARRAY_SIZE(v) == 1) {
         return rb_funcall(v, cumo_id_aref_cpu, 1, INT2FIX(0));
     }
     return cumo_na_extract_dim0(v);
+}
+
+// Sets bits to an Integer that 64 bits hold. Returns -1 for a negative one, 1 for
+// one that int64_t and uint64_t hold, 2 for one that only uint64_t holds, and 0
+// for anything else.
+int
+cumo_na_integer_to_bits(VALUE v, uint64_t *bits)
+{
+    int sign;
+
+    if (FIXNUM_P(v)) {
+        *bits = (uint64_t)(int64_t)FIX2LONG(v);
+        return FIX2LONG(v) < 0 ? -1 : 1;
+    }
+    if (!RB_INTEGER_TYPE_P(v)) {
+        return 0;
+    }
+    sign = rb_integer_pack(v, bits, 1, sizeof(*bits), 0,
+        INTEGER_PACK_LSWORD_FIRST|INTEGER_PACK_NATIVE_BYTE_ORDER|INTEGER_PACK_2COMP);
+    if (sign < 0) {
+        return (sign == -1 && *bits >> 63) ? -1 : 0;
+    }
+    return (sign == 2) ? 0 : 1 + (int)(*bits >> 63);
 }
 
 // An operation on an array marked inplace would write into it.
