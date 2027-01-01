@@ -2043,17 +2043,11 @@ cumo_na_expand_dims_alloc_stridx(VALUE n)
     return (VALUE)ZALLOC_N(cumo_stridx_t, (size_t)n);
 }
 
-/*
- *  Expand the shape of an array. Insert a new axis with size=1
- *  at a given dimension.
- *  @overload expand_dims(dim)
- *    @param [Integer] dim  dimension at which new axis is inserted.
- *    @return [Cumo::NArray]  result narray view.
- */
+// A view with one more axis at dim. Every index of it reads the same elements.
 static VALUE
-cumo_na_expand_dims(VALUE self, VALUE vdim)
+cumo_na_insert_axis(VALUE self, int dim, size_t length)
 {
-    int  i, j, nd, dim, state;
+    int  i, j, nd, state;
     size_t *shape, *na2_shape;
     cumo_stridx_t *stridx, *na2_stridx;
     cumo_narray_t *na;
@@ -2066,15 +2060,6 @@ cumo_na_expand_dims(VALUE self, VALUE vdim)
     // CUMO_NA_MAX_DIMENSION entries, so a view past that limit is written and
     // read outside those structures.
     cumo_na_check_ndim(nd+1);
-
-    dim = NUM2INT(vdim);
-    if (dim < -nd-1 || dim > nd) {
-        rb_raise(cumo_na_eDimensionError,"invalid axis (%d for %dD NArray)",
-                 dim,nd);
-    }
-    if (dim < 0) {
-        dim += nd+1;
-    }
 
     view = cumo_na_make_view(self);
     CumoGetNArrayView(view, na2);
@@ -2090,7 +2075,7 @@ cumo_na_expand_dims(VALUE self, VALUE vdim)
 
     for (i=j=0; i<=nd; i++) {
         if (i==dim) {
-            shape[i] = 1;
+            shape[i] = length;
             CUMO_SDX_SET_STRIDE(stridx[i],0);
         } else {
             shape[i] = na2_shape[j];
@@ -2106,9 +2091,60 @@ cumo_na_expand_dims(VALUE self, VALUE vdim)
         xfree(na2_shape);
     }
     na2->base.ndim++;
-    cumo_na_set_newaxis_strides(na2, &dim, 1, nd+1,
-            (ssize_t)cumo_na_element_stride(self));
+    na2->base.size *= length;
+    if (length == 1) {
+        cumo_na_set_newaxis_strides(na2, &dim, 1, nd+1,
+                (ssize_t)cumo_na_element_stride(self));
+    }
     return view;
+}
+
+/*
+ *  Expand the shape of an array. Insert a new axis with size=1
+ *  at a given dimension.
+ *  @overload expand_dims(dim)
+ *    @param [Integer] dim  dimension at which new axis is inserted.
+ *    @return [Cumo::NArray]  result narray view.
+ */
+static VALUE
+cumo_na_expand_dims(VALUE self, VALUE vdim)
+{
+    int nd, dim = NUM2INT(vdim);
+    cumo_narray_t *na;
+
+    CumoGetNArray(self,na);
+    nd = na->ndim;
+    if (dim < -nd-1 || dim > nd) {
+        rb_raise(cumo_na_eDimensionError,"invalid axis (%d for %dD NArray)",
+                 dim,nd);
+    }
+    if (dim < 0) {
+        dim += nd+1;
+    }
+    return cumo_na_insert_axis(self, dim, 1);
+}
+
+// The elements of a row major array with each one repeated count times along a
+// new axis after the given one.
+static VALUE
+cumo_na_repeated_view(VALUE self, VALUE vaxis, VALUE vcount)
+{
+    int axis = NUM2INT(vaxis);
+    ssize_t count = NUM2SSIZET(vcount);
+    cumo_narray_t *na;
+
+    CumoGetNArray(self,na);
+    if (axis < 0 || axis >= na->ndim) {
+        rb_raise(cumo_na_eDimensionError,"invalid axis (%d for %dD NArray)",
+                 axis,na->ndim);
+    }
+    if (count < 1) {
+        rb_raise(rb_eArgError, "count must be positive");
+    }
+    if (na->size > SSIZE_MAX / (size_t)count) {
+        rb_raise(rb_eRangeError, "total number of elements is too large");
+    }
+    return cumo_na_insert_axis(self, axis + 1, count);
 }
 
 //----------------------------------------------------------------------
@@ -3351,6 +3387,7 @@ Init_cumo_narray()
 
     rb_define_method(cNArray, "view", cumo_na_make_view, 0);
     rb_define_method(cNArray, "expand_dims", cumo_na_expand_dims, 1);
+    rb_define_private_method(cNArray, "repeated_view", cumo_na_repeated_view, 2);
     rb_define_method(cNArray, "reverse", cumo_na_reverse, -1);
 
     rb_define_singleton_method(cNArray, "upcast", cumo_na_upcast, 1);

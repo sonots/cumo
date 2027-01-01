@@ -672,10 +672,33 @@ class NArrayExtraTest < CumoTestBase
   end
 
   def test_repeat_keeps_a_subclass
-    dtype = Class.new(Cumo::DFloat) { def initialize(width) = super(2, width) }
+    dtype = Class.new(Cumo::DFloat) do
+      def initialize(width) = super(2, width)
+      def store(other) = super(Cumo::DFloat.cast(other) * 2)
+    end
     a = dtype.new(1).seq
     assert_equal([dtype, [0, 0, 1, 1]], [a.repeat(2).class, a.repeat(2).to_a])
     assert_equal([dtype, [[0, 0], [1, 1]]], [a.repeat(2, axis: 1).class, a.repeat(2, axis: 1).to_a])
+    b = Class.new(Cumo::Bit).new(2).store([0, 1])
+    assert_equal(b.repeat([2, 2]).class, b.repeat(2).class)
+  end
+
+  def test_repeat_of_a_column_major_array
+    a = Cumo::Int32.allocate
+    a.marshal_load([1, [2, 3], 2, Cumo::Int32.new(2, 3).seq.to_binary])
+    assert_predicate(a, :column_major?)
+    [nil, 0, 1].each do |axis|
+      assert_equal(a.repeat([2] * (axis ? a.shape[axis] : 6), axis:), a.repeat(2, axis:))
+    end
+  end
+
+  def test_repeat_refuses_a_result_too_large_to_hold
+    [Cumo::Int8, Cumo::Bit].each do |dtype|
+      a = dtype.new(4).fill(1)
+      assert_raise(RangeError) { a.repeat(2**62) }
+      assert_raise(RangeError) { a.repeat((2**62) - 1) }
+      assert_raise(RangeError) { a.repeat(2**64) }
+    end
   end
 
   def test_repeat_of_a_zero_dimensional_array

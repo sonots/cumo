@@ -1077,7 +1077,14 @@ module Cumo
         if !arg.kind_of?(Integer) || arg < 1
           raise ArgumentError, "argument should be positive integer"
         end
-        return repeat_each(c, arg, axis)
+        # The copy of an RObject array runs one loop for every row, which a new
+        # axis of a few elements would make many of.
+        if c.ndim < MAX_DIMENSION && c.row_major? && !c.is_a?(RObject)
+          shp = c.shape
+          shp[axis] *= arg
+          return c.__send__(:repeated_view, axis, arg).copy.reshape!(*shp)
+        end
+        idx = Array.new(c.shape[axis] * arg) { |k| k / arg }
       else
         arg = arg.to_a
         if arg.size != c.shape[axis]
@@ -1094,23 +1101,6 @@ module Cumo
       ref[axis] = idx
       c[*ref].copy
     end
-
-    # Stores ary into an array with one more axis, which is then joined to the
-    # one before it.
-    def repeat_each(ary, count, axis)
-      shp = ary.shape
-      shp[axis] *= count
-      if ary.ndim == MAX_DIMENSION
-        ary = ary.reshape(shp[0...axis].reduce(1, :*), ary.shape[axis], shp[(axis + 1)..].reduce(1, :*))
-        axis = 1
-      end
-      ref = [true] * ary.ndim
-      ref.insert(axis + 1, :new)
-      dst = new_of_shape(ary.shape.insert(axis + 1, count))
-      dst.store(ary[*ref])
-      dst.reshape!(*shp)
-    end
-    private :repeat_each
 
     # Calculate the n-th discrete difference along given axis.
     # @example
