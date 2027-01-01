@@ -1761,14 +1761,18 @@ module Cumo
         warn("Degrees of freedom <= 0 for slice")
         fact = 0.0
       end
-      if weights.empty?
-        m -= m.mean(axis:-1, keepdims:true)
-        mw = m
-      else
+      if w
         w = m.class.cast(w)
-        m -= (m * w).sum(axis:-1, keepdims:true) / m.class.cast(w_sum)
-        mw = m * w
+        w_sum = w.sum # of the rounded weights, as in the sums below
       end
+      mean = ->(x) { w ? (x * w).sum(axis:-1, keepdims:true) / w_sum : x.mean(axis:-1, keepdims:true) }
+      m -= mean.call(m)
+      # What rounding left of the mean is the mean of the result. Where that is not
+      # finite, rest * 0 makes it NaN for the sum along this axis of length 1 to
+      # leave out. Assigning by a mask would wait for the GPU.
+      rest = mean.call(m)
+      m -= (rest + (rest * 0)).sum(axis:-1, keepdims:true, nan:true)
+      mw = w ? m * w : m
       c = m.dot(mw.transpose.conj) / fact
       m.instance_of?(type) ? c : type.cast(c).extract
     end

@@ -1621,6 +1621,66 @@ class NArrayExtraTest < CumoTestBase
     assert_equal([[Float::INFINITY, 49984], [49984, 0.5]], c.to_a)
   end
 
+  def test_cov_of_values_whose_mean_is_not_representable
+    large = {
+      Cumo::SFloat => 2.0**24,
+      Cumo::SComplex => 2.0**24,
+      Cumo::DFloat => 2.0**53,
+      Cumo::DComplex => 2.0**53,
+      Cumo::RObject => 2.0**53
+    }
+    large.each do |dtype, n|
+      x = dtype[n, n + 2]
+      y = dtype[n + 2, n]
+      assert_equal(2, x.cov.to_a[0], dtype)
+      assert_equal([[2, -2], [-2, 2]], x.cov(y).to_a, dtype)
+      assert_equal([[2, -2], [-2, 2]], dtype[[n, n + 2], [n + 2, n]].cov.to_a, dtype)
+      assert_equal(2, x.inplace.cov.to_a[0], dtype)
+      assert_equal([n, n + 2], x.to_a, dtype)
+    end
+    assert_equal([[2, 2i], [-2i, 2]], Cumo::SComplex[Complex(0, 2**24), Complex(0, 2**24 + 2)].cov(Cumo::SComplex[0, 2]).to_a)
+  end
+
+  def test_cov_of_an_outlier_and_small_values
+    { Cumo::SFloat => 2**24, Cumo::DFloat => 2**53 }.each do |dtype, big|
+      # y is at its mean where x has the outlier, so the other values decide
+      x = dtype[big, *([0, 0.25] * 500)]
+      y = dtype[0.5, *([0, 1] * 500)]
+      [[x, y], [x.reverse, y.reverse]].each do |a, b|
+        assert_in_delta(62.5 / 1000, a.cov(b)[0, 1].to_f, 1e-4, dtype)
+        assert_in_delta(62.5 / 1001, a.cov(b, ddof: 0, fweights: [1] * 1001)[0, 1].to_f, 1e-4, dtype)
+      end
+    end
+  end
+
+  def test_cov_past_the_range_of_the_type
+    inf = Float::INFINITY
+    { Cumo::SFloat => 3e38, Cumo::DFloat => 1.5e308 }.each do |dtype, big|
+      # the sum of the values does not fit, then only their difference
+      n = 2 / dtype::EPSILON.to_f
+      c = dtype[[big, big, 0], [n, n + 2, n]].cov.to_a
+      assert_equal(inf, c[0][0], dtype)
+      assert_in_delta(4.0 / 3, c[1][1], 1e-6, dtype)
+      assert_equal(inf, dtype[big, big, 0].cov(fweights: [1, 1, 1]).to_a[0], dtype)
+      c = dtype[[-big, big], [0, 1]].cov.to_a
+      assert_equal([inf, 0.5], [c[0][0], c[1][1]], dtype)
+      assert_in_epsilon(big, c[0][1], 1e-6, dtype)
+    end
+  end
+
+  def test_cov_with_weights_of_values_whose_mean_is_not_representable
+    { Cumo::SFloat => 2**24, Cumo::DFloat => 2**53 }.each do |dtype, n|
+      eps = dtype::EPSILON.to_f * 8
+      assert_in_delta(0.75, dtype[n, n + 2].cov(ddof: 0, fweights: [1, 3]).to_a[0], eps, dtype)
+      assert_in_delta(2, dtype[n, n + 2].cov(aweights: dtype[1, 3]).to_a[0], eps * 2, dtype)
+      # an observation that counts little says nothing about where the others are
+      assert_in_delta(2, dtype[0, n, n + 2].cov(fweights: [0, 1, 1]).to_a[0], eps * 2, dtype)
+      assert_in_delta(2, dtype[n, n + 2, 0].cov(fweights: [1, 1, 0]).to_a[0], eps * 2, dtype)
+    end
+    # the weights are rounded as well
+    assert_equal([[0]], Cumo::SFloat[[2**60, 2**60]].cov(ddof: 0, fweights: [2, 2**25 + 1]).to_a)
+  end
+
   def test_cov_invalid_argument
     x = Cumo::DFloat[[3, 1, 2], [2, 5, 8]]
     a = Cumo::DFloat.new(2, 2, 3).seq
