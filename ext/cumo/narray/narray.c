@@ -866,7 +866,7 @@ cumo_na_s_eye(int argc, VALUE *argv, VALUE klass)
 // For a caller that has already run the Ruby that gives an array its buffer:
 // asking for one again here would run that Ruby a second time.
 #define NOALLOC 4
-// Only for a kernel that is launched next.
+// For a caller that checks CUMO_NA_FL1_FILL_QUEUED itself before its launch.
 #define LAUNCH 8
 
 // A view reads through the array it was made from, so that is where its type
@@ -1163,8 +1163,7 @@ cumo_na_get_pointer_for_rw(VALUE self, int flag)
 
     if (flag & (READ|WRITE)) {
         cumo_cuda_memory_before_use(ptr, (flag & WRITE) != 0);
-        if ((na->flag[1] & CUMO_NA_FL1_FILL_QUEUED) &&
-                !((flag & LAUNCH) && cumo_cuda_stream_no_raise(NULL) == 0)) {
+        if ((na->flag[1] & CUMO_NA_FL1_FILL_QUEUED) && !(flag & LAUNCH)) {
             CUMO_SHOW_SYNCHRONIZE_WARNING_ONCE("cumo_na_get_pointer_for_rw", "any");
             cumo_cuda_runtime_device_synchronize();
             na->flag[1] &= ~CUMO_NA_FL1_FILL_QUEUED;
@@ -1179,8 +1178,8 @@ cumo_na_get_pointer_for_read(VALUE self)
     return cumo_na_get_pointer_for_rw(self, READ);
 }
 
-// For a caller that only hands the pointer to a kernel. The number that an
-// array was filled with is not waited for where that kernel comes after it.
+// For a caller that only hands the pointer to a kernel. It leaves the fill of
+// a number queued, so the caller makes sure that its kernel comes after it.
 char *
 cumo_na_get_pointer_for_launch(VALUE self, bool write)
 {

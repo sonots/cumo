@@ -2723,6 +2723,28 @@ class NArrayTest < Test::Unit::TestCase
     end
   end
 
+  test "an array cast from a number is ready for another stream once allocated" do
+    x = Cumo::SFloat[1, 7]
+    each_number_on_two_streams do |other|
+      number = Cumo::SFloat.cast(5)
+      number.allocate
+      other.use
+      Cumo::SFloat.maximum(x, number)
+    end
+  end
+
+  test "a number does not come after what another stream writes over it" do
+    x = Cumo::SFloat[1, 7]
+    each_number_on_two_streams do |other|
+      number = Cumo::SFloat.cast(3)
+      number.allocate
+      other.use
+      number.fill(5)
+      Cumo::CUDA::Runtime.cudaDeviceSynchronize
+      Cumo::SFloat.maximum(x, number)
+    end
+  end
+
   test "a number is ready when taking another argument switches the stream" do
     switching = Class.new(Numeric) do
       def initialize(stream)
