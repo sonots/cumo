@@ -197,7 +197,11 @@ struct cumo_<%=type_name%>_kahan_sum_impl {
         CUMO_IMAG(accum.comp) += CUMO_IMAG(next.comp) + ci;
         accum.sum = t;
     }
-    __device__ dtype MapOut(SumAndComp accum) { return c_add(accum.sum, accum.comp); }
+    __device__ static rtype Compensate(rtype sum, rtype comp) { return isfinite(sum) ? sum + comp : sum; }
+    __device__ dtype MapOut(SumAndComp accum) {
+        return c_new(Compensate(CUMO_REAL(accum.sum), CUMO_REAL(accum.comp)),
+                     Compensate(CUMO_IMAG(accum.sum), CUMO_IMAG(accum.comp)));
+    }
 };
 
 struct cumo_<%=type_name%>_kahan_sum_nan_impl : cumo_<%=type_name%>_kahan_sum_impl {

@@ -163,7 +163,8 @@ struct cumo_<%=type_name%>_kahan_sum_impl {
         accum.comp += next.comp + c;
         accum.sum = t;
     }
-    __device__ dtype MapOut(SumAndComp accum) { return accum.sum + accum.comp; }
+    // Beside a sum that reached an infinity the compensation is infinite or NaN.
+    __device__ dtype MapOut(SumAndComp accum) { return isfinite(accum.sum) ? accum.sum + accum.comp : accum.sum; }
 };
 
 struct cumo_<%=type_name%>_kahan_sum_nan_impl : cumo_<%=type_name%>_kahan_sum_impl {
