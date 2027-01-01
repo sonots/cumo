@@ -638,7 +638,8 @@ class NArrayExtraTest < CumoTestBase
       list.map { |e| repeated[e, axis - 1, count] }
     end
     [*TYPES, Cumo::Bit, Cumo::RObject].each do |dtype|
-      a = dtype.cast(Array.new(4) { |i| Array.new(3) { |j| Array.new(5) { |k| (i + j + k) % 2 } } })
+      kinds = dtype == Cumo::Bit ? 2 : 60
+      a = dtype.cast(Array.new(60) { |i| (i * 7) % kinds }).reshape(4, 3, 5)
       views = [a, a[1..2, true, (0..4) % 2], a[true, [2, 0, 0], true], a.transpose, a.reverse(0), a.inplace]
       views.each do |v|
         before = v.to_a

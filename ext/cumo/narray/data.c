@@ -1055,16 +1055,14 @@ static VALUE
 cumo_na_new_of_shape(VALUE self, VALUE vshape)
 {
     size_t shape[CUMO_NA_MAX_DIMENSION];
-    long i, n;
+    long n;
 
     Check_Type(vshape, T_ARRAY);
     n = RARRAY_LEN(vshape);
     if (n > CUMO_NA_MAX_DIMENSION) {
         rb_raise(cumo_na_eDimensionError, "ndim=%ld is too many", n);
     }
-    for (i = 0; i < n; ++i) {
-        shape[i] = NUM2SIZET(RARRAY_AREF(vshape, i));
-    }
+    cumo_na_array_to_internal_shape(Qnil, vshape, shape);
     return cumo_na_new(rb_obj_class(self), (int)n, shape);
 }
 
@@ -1176,6 +1174,7 @@ Init_cumo_na_data(void)
 
     rb_define_method(cNArray, "flatten", cumo_na_flatten, 0);
     rb_define_private_method(cNArray, "concatenate_parts", cumo_na_concat_parts, 2);
+    rb_define_const(cNArray, "MAX_DIMENSION", INT2FIX(CUMO_NA_MAX_DIMENSION));
     rb_define_private_method(cNArray, "new_of_shape", cumo_na_new_of_shape, 1);
     rb_define_private_method(cNArray, "zero_below_diagonal", cumo_na_zero_below_diagonal, 1);
     rb_define_private_method(cNArray, "zero_above_diagonal", cumo_na_zero_above_diagonal, 1);

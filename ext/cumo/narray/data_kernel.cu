@@ -441,8 +441,9 @@ __global__ void cumo_na_triangle_indices_kernel(I* idx, uint64_t first, uint64_t
 template<typename I>
 static void cumo_na_triangle_indices_launch(char* idx, uint64_t m, uint64_t n, int64_t k, bool upper)
 {
-    uint64_t first = !upper && k <= 0 ? (uint64_t)1 - k : 0;
-    uint64_t last = upper && m > n - k ? n - k : m;
+    uint64_t first = !upper && k <= 0 ? 1 + (uint64_t)-k : 0;
+    uint64_t cols = n - (uint64_t)k;
+    uint64_t last = upper && m > cols ? cols : m;
     uint64_t gx = (n + CUMO_MAX_BLOCK_DIM - 1) / CUMO_MAX_BLOCK_DIM;
     uint64_t gy = last - first;
     dim3 grid((unsigned int)(gx < 1024 ? gx : 1024), (unsigned int)(gy < 65535 ? gy : 65535));

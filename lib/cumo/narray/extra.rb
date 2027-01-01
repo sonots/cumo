@@ -1095,8 +1095,6 @@ module Cumo
       c[*ref].copy
     end
 
-    # CUMO_NA_MAX_DIMENSION in cumo/narray.h
-    MAX_DIMENSION = 12
     private_constant :MAX_DIMENSION
 
     # Stores ary into an array with one more axis, which is then joined to the
