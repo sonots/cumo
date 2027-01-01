@@ -174,13 +174,40 @@ cumo_na_rary_element(VALUE v)
     return RB_TYPE_P(v, T_DATA) ? cumo_na_extract_dim0(v) : v;
 }
 
-// Rounding can carry the last value past the end, and Ruby answers the end there.
-static inline double
-cumo_na_step_value(double beg, double end, double step, size_t c)
-{
-    double y = beg + step * c;
+// The values of a Range or an arithmetic sequence. is_int tells that they are
+// Integers of 64 bits, and rounds that the doubles do not hold all of them.
+typedef struct {
+    size_t len;
+    double beg;
+    double end;
+    double step;
+    bool is_int;
+    bool rounds;
+    uint64_t int_beg;
+    uint64_t int_step;
+} cumo_na_step_t;
 
-    return (step > 0 ? y > end : y < end) ? end : y;
+static inline uint64_t
+cumo_na_step_bits(const cumo_na_step_t *s, size_t c)
+{
+    return s->int_beg + s->int_step * c;
+}
+
+static inline double
+cumo_na_step_value(const cumo_na_step_t *s, size_t c)
+{
+    double y = s->beg + s->step * c;
+
+    if (!s->is_int) {
+        // Rounding can carry the last value past the end, and Ruby answers the end there.
+        return (s->step > 0 ? y > s->end : y < s->end) ? s->end : y;
+    }
+    if (s->rounds) {
+        uint64_t v = cumo_na_step_bits(s, c);
+        // y is near enough to tell a negative value from one that int64_t cannot hold.
+        return y < 4611686018427387904.0 ? (double)(int64_t)v : (double)v;
+    }
+    return y;
 }
 
 // The store_array loops run Ruby code for every element -- m_num_to_data calls
