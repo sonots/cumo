@@ -2021,6 +2021,7 @@ ndloop_follow_fills(cumo_na_md_loop_t *lp)
         if (na == NULL || !(na->flag[1] & CUMO_NA_FL1_FILL_QUEUED)) continue;
         cumo_cuda_memory_before_use(LARG(lp,j).ptr, (lp->xargs[j].flag & CUMO_NDL_WRITE) != 0);
         if (cumo_cuda_stream_no_raise(NULL) != 0) {
+            CUMO_SHOW_SYNCHRONIZE_WARNING_ONCE("ndloop_follow_fills", "any");
             cumo_cuda_runtime_device_synchronize();
             na->flag[1] &= ~CUMO_NA_FL1_FILL_QUEUED;
         }
