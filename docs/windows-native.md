@@ -2,7 +2,7 @@
 
 Cumo builds and runs on Windows without WSL2, with a Ruby that is built with MSVC (mswin). This is new and has been tried on one PC only. For the setup with WSL2, see [windows-wsl2.md](windows-wsl2.md).
 
-These steps were tested on Windows 11 with a GeForce RTX 5070 Ti Laptop GPU, NVIDIA driver 621.47, Visual Studio 2022 Build Tools 17.14, CUDA 13.5.1, rbmanager 0.3.0, and Ruby 4.0.10 and 4.1.0 (`x64-mswin64_140`).
+These steps were tested on Windows 11 with a GeForce RTX 5070 Ti Laptop GPU, NVIDIA driver 621.47, Visual Studio 2022 Build Tools 17.14, CUDA 13.5.1, rbmanager 0.3.0 from its releases page, and Ruby 4.0.10 and 4.1.0 (`x64-mswin64_140`).
 
 Use v0.20.0 or later. Do not run v0.19.1 or older on Windows. They put arrays in managed memory, which the CPU must not touch there while the GPU is running.
 
@@ -34,11 +34,13 @@ nvcc --version
 
 ## 4. Install Ruby
 
-[rbmanager](https://github.com/ruby/rbmanager) installs the mswin builds of Ruby. Download `rb-x64.exe` from its releases page and run `setup`, which copies `rb` to a directory in your `PATH`.
+[rbmanager](https://github.com/ruby/rbmanager) installs the mswin builds of Ruby and switches between them. Its command is `rb`.
 
 ```powershell
-.\rb-x64.exe setup
+winget install --id Ruby.RubyInstallManager -e --source winget
 ```
+
+Without winget, download `rb-x64.exe` from the [releases page](https://github.com/ruby/rbmanager/releases) and run `.\rb-x64.exe setup`.
 
 Open a new terminal and install Ruby. `ruby -v` must show `x64-mswin64_140`.
 
@@ -54,6 +56,8 @@ The mswin build of Ruby 4.1 is compiled with `clang-cl`, and extensions need it 
 ```powershell
 & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\setup.exe" modify --installPath "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\BuildTools" --channelId VisualStudio.17.Release --add Microsoft.VisualStudio.Component.VC.Llvm.Clang --passive
 ```
+
+If you use a coding agent such as Claude Code or Codex, `rb skill setup` teaches it to run Ruby and build gems on the PC. It needs rb 0.3.1 or later, which `rb version` shows.
 
 ## 5. Install Cumo
 
