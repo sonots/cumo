@@ -785,6 +785,194 @@ public:
 
 };
 
+// Believes the device to be as large and as free as it is told.
+class ToldPool : public SingleDeviceMemoryPool {
+public:
+    size_t device_free = static_cast<size_t>(1) << 30;
+    size_t device_total = static_cast<size_t>(1) << 30;
+    int looks = 0;
+
+protected:
+    DeviceMemory GetDeviceMemory() override {
+        ++looks;
+        return {device_free, device_total};
+    }
+};
+
+class TestRoomOnTheDevice {
+private:
+    static constexpr size_t kMiB = static_cast<size_t>(1) << 20;
+    std::shared_ptr<ToldPool> pool_;
+
+public:
+    void Run() {
+        for (auto test : {&TestRoomOnTheDevice::TestGrowingSizesStayOnTheDevice,
+                          &TestRoomOnTheDevice::TestWhatOthersTakeCounts,
+                          &TestRoomOnTheDevice::TestWhatOthersTakeCountsAheadOfTheWrites,
+                          &TestRoomOnTheDevice::TestOthersThatComeLaterCount,
+                          &TestRoomOnTheDevice::TestOthersThatLeaveDoNotCount,
+                          &TestRoomOnTheDevice::TestCacheStaysWhileThereIsRoom,
+                          &TestRoomOnTheDevice::TestStreamsLeaveEachOtherTheirCache,
+                          &TestRoomOnTheDevice::TestStreamsThatGrowStayOnTheDevice,
+                          &TestRoomOnTheDevice::TestWhatADestroyedStreamLeftGoesToo,
+                          &TestRoomOnTheDevice::TestWhatIsInUseStays,
+                          &TestRoomOnTheDevice::TestWhatIsInUseCounts,
+                          &TestRoomOnTheDevice::TestHugeSizeDoesNotWrapAround,
+                          &TestRoomOnTheDevice::TestCountsAnewAfterALook,
+                          &TestRoomOnTheDevice::TestSmallAllocationsDoNotLook}) {
+            pool_ = std::make_shared<ToldPool>();
+            (this->*test)();
+            pool_.reset();
+        }
+    }
+
+    void Cache(size_t size, uintptr_t stream = 0) {
+        pool_->Free(pool_->Malloc(size, reinterpret_cast<cudaStream_t>(stream)), 0);
+    }
+
+    // A freed chunk is always a little too small for the next size. Nothing
+    // writes them, so the device says it is free all along.
+    void TestGrowingSizesStayOnTheDevice() {
+        for (size_t i = 0; i < 200; ++i) {
+            Cache((64 + i) * kMiB);
+            assert(pool_->GetTotalBytes() <= pool_->device_total);
+        }
+    }
+
+    void TestWhatOthersTakeCounts() {
+        Cache(300 * kMiB);
+        pool_->device_free = 500 * kMiB;
+        intptr_t p = pool_->Malloc(310 * kMiB);
+        assert(pool_->GetFreeBytes() == 0);
+        pool_->Free(p, 0);
+    }
+
+    void TestWhatOthersTakeCountsAheadOfTheWrites() {
+        pool_->device_free = 600 * kMiB;
+        for (size_t i = 0; i < 200; ++i) {
+            Cache((64 + i) * kMiB);
+            assert(pool_->GetTotalBytes() <= 600 * kMiB);
+        }
+    }
+
+    // The first two are written by the time the others come, the third is not.
+    void TestOthersThatComeLaterCount() {
+        pool_->device_total = pool_->device_free = 2000 * kMiB;
+        Cache(300 * kMiB);
+        Cache(310 * kMiB);
+        pool_->device_free = (2000 - 610 - 500) * kMiB;
+        Cache(320 * kMiB);
+        assert(pool_->GetNumFreeBlocks() == 3);
+        Cache(330 * kMiB);
+        assert(pool_->GetNumFreeBlocks() == 1);
+    }
+
+    void TestOthersThatLeaveDoNotCount() {
+        pool_->device_free = 100 * kMiB;
+        Cache(300 * kMiB);
+        pool_->device_free = pool_->device_total;
+        Cache(310 * kMiB);
+        assert(pool_->looks == 2);
+        assert(pool_->GetNumFreeBlocks() == 2);
+    }
+
+    void TestCacheStaysWhileThereIsRoom() {
+        pool_->device_free = pool_->device_total = 4096 * kMiB;
+        for (size_t i = 0; i < 8; ++i) {
+            Cache((256 + i) * kMiB);
+        }
+        assert(pool_->looks == 8);
+        assert(pool_->GetNumFreeBlocks() == 8);
+    }
+
+    void TestStreamsLeaveEachOtherTheirCache() {
+        pool_->device_free = pool_->device_total = 500 * kMiB;
+        for (int i = 0; i < 4; ++i) {
+            Cache(300 * kMiB, 1);
+            Cache(300 * kMiB, 2);
+            assert(pool_->GetNumFreeBlocks() == 2);
+        }
+        assert(pool_->looks == 2);
+    }
+
+    void TestStreamsThatGrowStayOnTheDevice() {
+        for (size_t i = 0; i < 200; ++i) {
+            Cache((64 + i) * kMiB, 1);
+            Cache((64 + i) * kMiB, 2);
+            assert(pool_->GetTotalBytes() <= pool_->device_total + 256 * kMiB);
+        }
+    }
+
+    void TestWhatADestroyedStreamLeftGoesToo() {
+        cudaStream_t stream = reinterpret_cast<cudaStream_t>(1);
+        intptr_t p = pool_->Malloc(600 * kMiB, stream);
+        pool_->RetireStream(stream, 1);
+        pool_->Free(p, 0);
+        Cache(610 * kMiB);
+        assert(pool_->GetTotalBytes() == 610 * kMiB);
+    }
+
+    void TestWhatIsInUseStays() {
+        Cache(600 * kMiB);
+        intptr_t p = pool_->Malloc(100 * kMiB);
+        Cache(550 * kMiB);
+        intptr_t q = pool_->Malloc(700 * kMiB);
+        assert(pool_->GetUsedBytes() == 800 * kMiB);
+        assert(pool_->GetFreeBytes() == 500 * kMiB);
+        assert(pool_->Free(p, 0));
+        assert(pool_->Free(q, 0));
+    }
+
+    void TestWhatIsInUseCounts() {
+        pool_->device_free = pool_->device_total = 2000 * kMiB;
+        Cache(300 * kMiB);
+        intptr_t p = pool_->Malloc(600 * kMiB);
+        intptr_t q = pool_->Malloc(900 * kMiB);
+        assert(pool_->GetFreeBytes() == 0);
+        assert(pool_->Free(p, 0));
+        assert(pool_->Free(q, 0));
+    }
+
+    void TestHugeSizeDoesNotWrapAround() {
+        Cache(200 * kMiB);
+        bool ran_out = false;
+        try {
+            pool_->Malloc(kMaxAllocationSize);
+        } catch (const OutOfMemoryError&) {
+            ran_out = true;
+        }
+        assert(ran_out);
+        assert(pool_->looks == 1);
+    }
+
+    void TestCountsAnewAfterALook() {
+        std::vector<intptr_t> ptrs;
+        for (int looks : {0, 1, 1, 2}) {
+            ptrs.push_back(pool_->Malloc(200 * kMiB));
+            assert(pool_->looks == looks);
+        }
+        for (intptr_t p : ptrs) {
+            pool_->Free(p, 0);
+        }
+    }
+
+    // What is cached is of another stream, for the small ones to miss it.
+    void TestSmallAllocationsDoNotLook() {
+        Cache(300 * kMiB, 1);
+        assert(pool_->looks == 1);
+        std::vector<intptr_t> ptrs;
+        for (size_t i = 0; i < 1000; ++i) {
+            ptrs.push_back(pool_->Malloc(kRoundSize));
+        }
+        assert(pool_->looks == 1);
+        for (intptr_t p : ptrs) {
+            pool_->Free(p, 0);
+        }
+        Cache(300 * kMiB);
+        assert(pool_->looks == 2);
+    }
+};
+
 class TestMemoryPool {
 private:
     std::shared_ptr<MemoryPool> pool_;
@@ -1621,6 +1809,7 @@ int main() {
     cumo::internal::TestDeviceUses{}.Run();
     cumo::internal::TestChunk{}.Run();
     cumo::internal::TestSingleDeviceMemoryPool{}.Run();
+    cumo::internal::TestRoomOnTheDevice{}.Run();
     cumo::internal::TestMemoryPool{}.Run();
     cumo::internal::TestDriverMemoryPool{}.Run();
     cumo::internal::TestConcurrency{}.Run();

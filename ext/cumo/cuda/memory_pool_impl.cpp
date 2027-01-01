@@ -205,6 +205,7 @@ intptr_t SingleDeviceMemoryPool::Malloc(size_t size, cudaStream_t stream_ptr, bo
         // cudaMalloc if a cache is not found. This stays outside the lock: it
         // is slow, and a chunk of a fresh allocation has no neighbours for
         // another thread to reach it through.
+        MakeRoom(size, stream_ptr);
         std::shared_ptr<Memory> mem = nullptr;
         try {
             mem = std::make_shared<Memory>(size);
@@ -237,6 +238,40 @@ intptr_t SingleDeviceMemoryPool::Malloc(size_t size, cudaStream_t stream_ptr, bo
         in_use_.emplace(chunk->ptr(), chunk);
     }
     return chunk->ptr();
+}
+
+void SingleDeviceMemoryPool::MakeRoom(size_t size, cudaStream_t stream_ptr) {
+    std::lock_guard<std::recursive_mutex> lock{mutex_};
+
+    size_t& bytes_since_look = bytes_since_look_[stream_ptr];
+    if (size < kLookBytes - bytes_since_look) {
+        bytes_since_look += size;
+        return;
+    }
+    bytes_since_look = 0;
+
+    DeviceMemory device = GetDeviceMemory();
+    size_t held = GetTotalBytes();
+    // A page takes room on the device only once it is written, so what the
+    // queued work is going to write does not show there. Of what is taken, any
+    // part up to held can be of this pool.
+    size_t taken = device.total - device.free;
+    taken_by_others_ = std::clamp(taken_by_others_, taken - std::min(taken, held), taken);
+    size_t room = device.total - std::min(device.total, taken_by_others_ + held);
+    if (room < size || room - size < kLookBytes) {
+        // These were all too small for the request, and the one made for it can
+        // stand in for them. A block of another stream is only out of reach.
+        // Two streams that freed those would make each other's again and again.
+        FreeAllBlocks(stream_ptr);
+        FreeRetiredBlocks();
+    }
+}
+
+SingleDeviceMemoryPool::DeviceMemory SingleDeviceMemoryPool::GetDeviceMemory() {
+    DeviceMemory memory;
+
+    CheckStatus(cudaMemGetInfo(&memory.free, &memory.total));
+    return memory;
 }
 
 bool SingleDeviceMemoryPool::Free(intptr_t ptr, size_t writes) {
@@ -345,6 +380,7 @@ void SingleDeviceMemoryPool::RetireStream(cudaStream_t stream_ptr, size_t writes
     // null stream would put nearly the whole pool out of reach.
     if (stream_ptr == kRetiredStream || stream_ptr == 0) return;
 
+    bytes_since_look_.erase(stream_ptr);
     if (HasArena(stream_ptr)) {
         // Out of the map before anything that can fail, which the move and the
         // erases are not: running out of memory in the appends below then
@@ -428,7 +464,7 @@ void SingleDeviceMemoryPool::FreeAllBlocks() {
     std::lock_guard<std::recursive_mutex> lock{mutex_};
 
     std::vector<cudaStream_t> keys(free_.size());
-    transform(free_.begin(), free_.end(), keys.begin(), [](auto pair) { return pair.first; });
+    transform(free_.begin(), free_.end(), keys.begin(), [](auto& pair) { return pair.first; });
     for (cudaStream_t stream_ptr : keys) {
         CompactIndex(stream_ptr);
     }
@@ -460,7 +496,7 @@ size_t SingleDeviceMemoryPool::GetUsedBytes() {
 
     std::lock_guard<std::recursive_mutex> lock{mutex_};
 
-    for (auto kv : in_use_) {
+    for (auto& kv : in_use_) {
         std::shared_ptr<Chunk>& chunk = kv.second;
         if (chunk) size += chunk->size();
     }
@@ -472,10 +508,10 @@ size_t SingleDeviceMemoryPool::GetFreeBytes() {
 
     std::lock_guard<std::recursive_mutex> lock{mutex_};
 
-    for (auto kv : free_) {
+    for (auto& kv : free_) {
         Arena& arena = kv.second;
-        for (auto free_list : arena) {
-            for (auto chunk : free_list) {
+        for (auto& free_list : arena) {
+            for (auto& chunk : free_list) {
                 if (chunk) size += chunk->size();
             }
         }
