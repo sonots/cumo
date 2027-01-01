@@ -581,6 +581,7 @@ class NArrayExtraTest < CumoTestBase
        [[0, 2], [2, 1], [0, 2]],
        [[0, 2], [3], [0, 6]],
        [[2, 0], [3, 1, 2], [3, 2, 0]],
+       [[0, 1, 1, 1, 1, 1, 1], [2], [0, 1, 1, 1, 1, 1, 2]],
        [[0, 2], [], [0, 2]]].each do |shape, counts, expected|
         b = dtype.new(*shape).tile(*counts)
         assert_equal([dtype, expected], [b.class, b.shape], "#{shape} #{counts}")
@@ -771,10 +772,12 @@ class NArrayExtraTest < CumoTestBase
   end
 
   def test_triu_and_tril_of_an_empty_matrix
-    TYPES.each do |dtype|
-      [[0, 3], [3, 0], [2, 0, 3]].each do |shape|
-        assert_equal(shape, dtype.new(*shape).triu.shape)
-        assert_equal(shape, dtype.new(*shape).tril.shape)
+    [*TYPES, Cumo::Bit, Cumo::RObject].each do |dtype|
+      [[0, 3], [3, 0], [2, 0, 3], [0, 3, 2]].each do |shape|
+        [0, 1, -1.0].each do |k|
+          assert_equal(shape, dtype.new(*shape).triu(k).shape)
+          assert_equal(shape, dtype.new(*shape).tril(k).shape)
+        end
       end
     end
   end
@@ -2197,6 +2200,18 @@ class NArrayExtraTest < CumoTestBase
     end
   end
 
+  def test_triu_bang_and_tril_bang_keep_the_shape_when_they_raise
+    [[Cumo::Bit, 0], [Cumo::RObject, 0], [Cumo::Int32, 0], [Cumo::Int32, -1.0]].each do |dtype, k|
+      [[2, 3], [0, 3], [2, 0, 3]].each do |shape|
+        view = dtype.new(*shape).fill(1).freeze.view
+        %i[triu! tril!].each do |name|
+          assert_raise(RuntimeError) { view.public_send(name, k) }
+          assert_equal(shape, view.shape)
+        end
+      end
+    end
+  end
+
   def test_triu_bang_on_noncontiguous
     TYPES.each do |dtype|
       a = dtype.new(4, 4).seq + 1
@@ -2228,6 +2243,46 @@ class NArrayExtraTest < CumoTestBase
     TYPES.each do |dtype|
       a = dtype[1, 2, 3]
       assert_raise(Cumo::NArray::ShapeError) { a.tril! }
+    end
+  end
+
+  def test_reshape_of_an_empty_array
+    [*TYPES, Cumo::Bit, Cumo::RObject].each do |dtype|
+      [[[2, 0], [2, 0]],
+       [[0], [0]],
+       [[3, 0, 5], [3, 0, 5]],
+       [[nil], [0]],
+       [[nil, 7], [0, 7]]].each do |sizes, expected|
+        a = dtype.new(0, 2)
+        b = a.reshape(*sizes)
+        assert_equal([dtype, expected, [0, 2]], [b.class, b.shape, a.shape], sizes.to_s)
+        assert_same(a, a.reshape!(*sizes))
+        assert_equal(expected, a.shape)
+        assert_equal(expected, a.copy.shape)
+      end
+      [[1], [0, nil], [0, -1], []].each do |sizes|
+        a = dtype.new(0, 2)
+        %i[reshape reshape!].each do |name|
+          assert_raise(ArgumentError, sizes.to_s) { a.public_send(name, *sizes) }
+        end
+        assert_equal([0, 2], a.shape)
+      end
+    end
+  end
+
+  def test_reshape_bang_of_an_empty_view
+    [Cumo::Int32, Cumo::Bit, Cumo::RObject].each do |dtype|
+      a = dtype[[1, 0], [0, 1]]
+      v = a[1...1, true]
+      [[1, 0, 3], [0], [0, 2]].each do |sizes|
+        assert_same(v, v.reshape!(*sizes))
+        v.store(1)
+        assert_equal([sizes, sizes], [v.shape, v.copy.shape])
+      end
+      assert_equal([[1, 1]], v.concatenate([[1, 1]]).to_a)
+      assert_equal([[1, 0], [0, 1]], a.to_a)
+      assert_raise(StandardError) { a[[1, 0], 1...1].reshape!(0) }
+      assert_equal([0, 5], a[[1, 0], 1...1].reshape(0, 5).shape)
     end
   end
 
