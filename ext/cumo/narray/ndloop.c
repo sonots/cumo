@@ -295,7 +295,7 @@ ndloop_cast_args(cumo_ndfunc_t *nf, VALUE args)
 {
     int j;
     unsigned int copy_flag=0;
-    VALUE type, value, cast;
+    VALUE type, value;
 
     for (j=0; j<nf->nin; j++) {
 
@@ -307,11 +307,7 @@ ndloop_cast_args(cumo_ndfunc_t *nf, VALUE args)
             continue;
 
         if (ndloop_castable_type(type)) {
-            cast = cumo_na_dtype_cast(type, value);
-            if (CUMO_NDF_TEST(nf,CUMO_NDF_INDEXER_LOOP) && cumo_na_has_pending_scalar(cast)) {
-                CUMO_NA_FL1_SET(cast, CUMO_NA_FL1_KERNEL_ONLY);
-            }
-            RARRAY_ASET(args,j,cast);
+            RARRAY_ASET(args,j,cumo_na_dtype_cast(type, value));
             copy_flag |= 1<<j;
         } else {
             ndloop_cast_error(type, value);
@@ -754,7 +750,8 @@ ndloop_set_stepidx(cumo_na_md_loop_t *lp, int j, VALUE vna, int *dim_map, int rw
     ndloop_lock_arg(lp, j, vna);
     LARG(lp,j).elmsz = cumo_na_element_stride(vna);
     if (rwflag == CUMO_NDL_READ) {
-        LARG(lp,j).ptr = cumo_na_get_pointer_for_read(vna);
+        LARG(lp,j).ptr = CUMO_NDF_TEST(lp->ndfunc,CUMO_NDF_INDEXER_LOOP)
+            ? cumo_na_get_pointer_for_launch(vna) : cumo_na_get_pointer_for_read(vna);
     } else
     if (rwflag == CUMO_NDL_WRITE) {
         LARG(lp,j).ptr = cumo_na_get_pointer_for_write(vna);
@@ -938,6 +935,8 @@ ndloop_find_inplace(cumo_ndfunc_t *nf, cumo_na_md_loop_t *lp, VALUE type,
         if (lp->copy_flag & (1<<j)) {
             v = RARRAY_AREF(args,j);
             if (ndloop_check_inplace(type,cumo_na_ndim,cumo_na_shape,v)) {
+                // The kernel of this loop writes it, after the fill.
+                CUMO_NA_FL1_UNSET(v, CUMO_NA_FL1_FILL_QUEUED);
                 return v;
             }
         }
@@ -2014,6 +2013,7 @@ ndloop_run(VALUE vlp)
     volatile VALUE args, orig_args, results;
     cumo_na_md_loop_t *lp = (cumo_na_md_loop_t*)(vlp);
     cumo_ndfunc_t *nf;
+    size_t binds;
 
     orig_args = lp->vargs;
     nf = lp->ndfunc;
@@ -2024,8 +2024,14 @@ ndloop_run(VALUE vlp)
     ndloop_copy_aliased_args(nf, lp, args);
 
     // setup ndloop iterator with arguments
+    binds = cumo_cuda_stream_binds();
     ndloop_init_args(nf, lp, args);
     results = ndloop_set_output(nf, lp, args);
+    // Giving an array its buffer runs allocate, which is Ruby and can switch
+    // the stream after a number was filled on the one before.
+    if (CUMO_NDF_TEST(nf,CUMO_NDF_INDEXER_LOOP) && cumo_cuda_stream_binds() != binds) {
+        cumo_cuda_runtime_device_synchronize();
+    }
     if (CUMO_NDF_TEST(nf,CUMO_NDF_HOST_WRITE)) {
         ndloop_alloc_host_result(lp);
     }

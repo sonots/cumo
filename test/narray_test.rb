@@ -2659,6 +2659,9 @@ class NArrayTest < Test::Unit::TestCase
         dtype.maximum(x, 2)
         dtype.minimum(2, x)
         x.poly(1, 2, 3)
+        x.outer(2)
+        x.append(2)
+        dtype.maximum(dtype.maximum(x.sum, 2), x)
       end
       x = Cumo::DFloat.new(64).seq(1)
       Cumo::DFloat.maximum(x, 2.0, nan: true)
@@ -2682,32 +2685,80 @@ class NArrayTest < Test::Unit::TestCase
       calls.each do |name, (call, want)|
         4.times { dtype.new(1).fill(9).free }
         slow.dot(slow).free
-        assert_equal(dtype[*want].to_a, call.call.to_a, "#{dtype} #{name}")
+        result = call.call
+        assert_equal(dtype[*want].to_a, result.to_a, "#{dtype} #{name}")
       end
     end
   end
 
-  # Only the number a loop casts for itself is not waited for. This one can be
-  # read on a stream that is not ordered after the one that filled it.
-  test "an array cast from a number is ready for another stream once used" do
+  # A stream is not ordered after the one that a number was filled on.
+  def each_number_on_two_streams
     one = Cumo::CUDA::Stream.new(non_blocking: true)
     other = Cumo::CUDA::Stream.new(non_blocking: true)
     slow = Cumo::SFloat.new(3000, 3000).seq
-    x = Cumo::SFloat[1, 7]
-    Cumo::CUDA::Runtime.cudaDeviceSynchronize
+    slow.dot(slow).free
     3.times do
-      number = Cumo::SFloat.cast(5)
+      Cumo::CUDA::Runtime.cudaDeviceSynchronize
       one.use
       4.times { Cumo::SFloat.new(1).fill(9).free }
       3.times { slow.dot(slow).free }
-      Cumo::SFloat.maximum(x, number)
-      other.use
-      result = Cumo::SFloat.maximum(x, number)
+      result = yield(other)
       Cumo::CUDA::Runtime.cudaDeviceSynchronize
       assert_equal([5, 7], result.to_a)
     end
   ensure
     Cumo::CUDA::Stream.null.use
+  end
+
+  test "an array cast from a number is ready for another stream once used" do
+    x = Cumo::SFloat[1, 7]
+    each_number_on_two_streams do |other|
+      number = Cumo::SFloat.cast(5)
+      Cumo::SFloat.maximum(x, number)
+      other.use
+      Cumo::SFloat.maximum(x, number)
+    end
+  end
+
+  test "a number is ready when taking another argument switches the stream" do
+    switching = Class.new(Numeric) do
+      def initialize(stream)
+        super()
+        @stream = stream
+      end
+
+      def to_f
+        @stream&.use if @asked
+        @asked = true
+        0.0
+      end
+    end
+    x = Cumo::SFloat[0, 2]
+    each_number_on_two_streams { |other| x.poly(5, switching.new(other)) + x }
+  end
+
+  # The cast asks for the number once, and putting it on the device asks again.
+  test "a number whose second conversion fails or frees the array" do
+    number = Class.new(Numeric) do
+      attr_accessor :second
+
+      def to_f
+        second&.call
+        5.0
+      end
+    end
+    failing = number.new
+    a = Cumo::SFloat.cast(failing)
+    failing.second = -> { raise "not now" }
+    assert_raise(RuntimeError) { a.allocate }
+    failing.second = nil
+    assert_equal([5], a.to_a)
+
+    freeing = number.new
+    b = Cumo::SFloat.cast(freeing)
+    freeing.second = -> { b.free }
+    b.allocate
+    assert_equal([5], b.to_a)
   end
 
   # sum and the like answer one of these where Numo answers a Ruby number, so
