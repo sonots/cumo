@@ -5,6 +5,8 @@ require "stringio"
 require_relative "test_helper"
 
 class NArrayExtraTest < CumoTestBase
+  include CumoChildProcess
+
   # instance methods
 
   def test_new_narray
@@ -626,6 +628,77 @@ class NArrayExtraTest < CumoTestBase
       na = a.repeat([1, 2], axis: 0)
       assert_equal(dtype[[0, 1, 2], [3, 4, 5], [3, 4, 5]], na)
       assert_raise(ArgumentError) { a.repeat([1, 2], axis: 1) }
+    end
+  end
+
+  def test_repeat_with_one_count_for_every_element
+    repeated = lambda do |list, axis, count|
+      next list.flat_map { |e| [e] * count } if axis == 0
+
+      list.map { |e| repeated[e, axis - 1, count] }
+    end
+    [*TYPES, Cumo::Bit, Cumo::RObject].each do |dtype|
+      kinds = dtype == Cumo::Bit ? 2 : 60
+      a = dtype.cast(Array.new(60) { |i| (i * 7) % kinds }).reshape(4, 3, 5)
+      views = [a, a[1..2, true, (0..4) % 2], a[true, [2, 0, 0], true], a.transpose, a.reverse(0), a.inplace]
+      views.each do |v|
+        before = v.to_a
+        [-3, -2, -1, 0, 1, 2].product([1, 2, 3]) do |axis, count|
+          b = v.repeat(count, axis:)
+          shape = v.shape
+          shape[axis] *= count
+          assert_equal([dtype, shape, repeated[before, axis % 3, count]], [b.class, b.shape, b.to_a])
+        end
+        assert_equal(before.flatten.flat_map { |e| [e] * 2 }, v.repeat(2).to_a)
+        assert_equal(before, v.to_a)
+      end
+    end
+  end
+
+  def test_repeat_of_an_empty_array
+    a = Cumo::Int32.new(0, 3)
+    assert_equal([[0], [0, 3], [0, 6]], [a.repeat(2), a.repeat(2, axis: 0), a.repeat(2, axis: 1)].map(&:shape))
+    assert_equal([[0], [0, 3]], [a.repeat(2**64), a.repeat(2**64, axis: 0)].map(&:shape))
+  end
+
+  def test_repeat_at_the_limit_of_dimensions
+    shape = [2, 1, 1, 1, 1, 3, 1, 1, 1, 1, 1, 2]
+    a = Cumo::Int32.new(*shape).seq
+    assert_raise(ArgumentError) { Cumo::Int32.new(*shape, 1) }
+    12.times do |axis|
+      counts = [2] * shape[axis]
+      assert_equal(a.repeat(counts, axis:), a.repeat(2, axis:))
+      assert_equal(a.transpose.repeat(counts.map { 3 }, axis: 11 - axis), a.transpose.repeat(3, axis: 11 - axis))
+    end
+  end
+
+  def test_repeat_keeps_a_subclass
+    dtype = Class.new(Cumo::DFloat) do
+      def initialize(width) = super(2, width)
+      def store(other) = super(Cumo::DFloat.cast(other) * 2)
+    end
+    a = dtype.new(1).seq
+    assert_equal([dtype, [0, 0, 1, 1]], [a.repeat(2).class, a.repeat(2).to_a])
+    assert_equal([dtype, [[0, 0], [1, 1]]], [a.repeat(2, axis: 1).class, a.repeat(2, axis: 1).to_a])
+    b = Class.new(Cumo::Bit).new(2).store([0, 1])
+    assert_equal(b.repeat([2, 2]).class, b.repeat(2).class)
+  end
+
+  def test_repeat_of_a_column_major_array
+    a = Cumo::Int32.allocate
+    a.marshal_load([1, [2, 3], 2, Cumo::Int32.new(2, 3).seq.to_binary])
+    assert_predicate(a, :column_major?)
+    [nil, 0, 1].each do |axis|
+      assert_equal(a.repeat([2] * (axis ? a.shape[axis] : 6), axis:), a.repeat(2, axis:))
+    end
+  end
+
+  def test_repeat_refuses_a_result_too_large_to_hold
+    [Cumo::Int8, Cumo::Bit].each do |dtype|
+      a = dtype.new(4).fill(1)
+      assert_raise(RangeError) { a.repeat(2**62) }
+      assert_raise(RangeError) { a.repeat((2**62) - 1) }
+      assert_raise(RangeError) { a.repeat(2**64) }
     end
   end
 
@@ -2218,6 +2291,83 @@ class NArrayExtraTest < CumoTestBase
 
     idx = Cumo::NArray.tril_indices(4, 2)
     assert_equal(Cumo::Int32[0, 2, 3, 4, 5, 6, 7], idx)
+  end
+
+  def test_indices_of_diagonals_and_triangles
+    shapes = [*(0..4).to_a.product((0..4).to_a), [2, 300], [300, 2], [130, 129]]
+    shapes.each do |m, n|
+      [-400, -m, -3, -2, -1, 0, 1, 2, 3, n - 1, n, 400].uniq.each do |k|
+        offsets = Array.new(m * n) { |i| (i % n) - (i / n) }
+        { diag_indices: :==, triu_indices: :>=, tril_indices: :<= }.each do |name, op|
+          idx = Cumo::NArray.public_send(name, m, n, k)
+          expected = offsets.each_index.select { |i| offsets[i].public_send(op, k) }
+          assert_equal([Cumo::Int32, [expected.size], expected], [idx.class, idx.shape, idx.to_a], [name, m, n, k].to_s)
+        end
+      end
+    end
+  end
+
+  def test_indices_of_rows_and_columns_beyond_one_launch
+    idx = Cumo::NArray.triu_indices(2, 200_000, 1)
+    assert_equal([*1..199_999, *200_002..399_999], idx.to_a)
+    idx = Cumo::NArray.tril_indices(70_000, 2, -1)
+    assert_equal([2, *4..139_999], idx.to_a)
+  end
+
+  def test_indices_of_a_matrix_too_large_to_hold
+    max = (2**63) - 1
+    [
+      [:diag_indices, 1, max, max - 1, [max - 1]],
+      [:diag_indices, max, 1, 1 - max, [max - 1]],
+      [:diag_indices, 2, 2**61, 0, [0, (2**61) + 1]],
+      [:triu_indices, 1, max, max - 2, [max - 2, max - 1]],
+      [:triu_indices, 2**50, 1, 0, [0]],
+      [:tril_indices, max, 1, 2 - max, [max - 2, max - 1]],
+      [:tril_indices, 1, 2**50, 0, [0]]
+    ].each do |name, m, n, k, expected|
+      idx = Cumo::NArray.public_send(name, m, n, k)
+      assert_equal([Cumo::Int64, expected], [idx.class, idx.to_a], [name, m, n, k].to_s)
+    end
+    [max - 1, max].each { |k| assert_raise(RangeError) { Cumo::NArray.tril_indices(1, max, k) } }
+  end
+
+  def test_indices_refuse_an_array_that_allocate_made_smaller
+    %i[triu_indices tril_indices].each do |name|
+      assert_child_raises("the index array no longer holds the 6 elements the call needs", <<~RUBY)
+        Cumo::Int32.prepend(Reshaping)
+        Cumo::NArray.#{name}(3, 3)
+      RUBY
+    end
+  end
+
+  def test_indices_past_the_range_of_int32
+    { 32_768 => Cumo::Int32, 32_769 => Cumo::Int64 }.each do |n, dtype|
+      idx = Cumo::NArray.triu_indices(65_536, n, n - 2)
+      assert_equal([dtype, [n - 2, n - 1, n + n - 1]], [idx.class, idx.to_a])
+      idx = Cumo::NArray.tril_indices(65_536, n, -65_534)
+      assert_equal([dtype, [65_534 * n, 65_535 * n, (65_535 * n) + 1]], [idx.class, idx.to_a])
+      idx = Cumo::NArray.diag_indices(65_536, n, -65_534)
+      assert_equal([dtype, [65_534 * n, (65_535 * n) + 1]], [idx.class, idx.to_a])
+    end
+  end
+
+  def test_indices_with_a_k_that_is_not_an_integer
+    a = Cumo::NArray
+    assert_equal([[1, 5], []], [1.0, 1.5].map { |k| a.diag_indices(3, 3, k).to_a })
+    assert_equal([[1, 2, 5], [2]], [1.0, 1.5].map { |k| a.triu_indices(3, 3, k).to_a })
+    assert_equal([[0, 3, 4, 6, 7, 8], [3, 6, 7]], [0.5, -0.5].map { |k| a.tril_indices(3, 3, k).to_a })
+    k = Cumo::Int32[0, 1][1]
+    %i[diag_indices triu_indices tril_indices].each do |name|
+      assert_equal(a.public_send(name, 3, 3, 1), a.public_send(name, 3, 3, k))
+    end
+  end
+
+  def test_indices_of_diagonals_and_triangles_refuse_what_is_not_a_size
+    %i[diag_indices triu_indices tril_indices].each do |name|
+      [[-1, 3], [3, -1]].each { |args| assert_raise(ArgumentError) { Cumo::NArray.public_send(name, *args) } }
+      assert_raise(TypeError) { Cumo::NArray.public_send(name, nil, 3) }
+      [[2**32, 2**32], [3, 3, 2**70]].each { |args| assert_raise(RangeError) { Cumo::NArray.public_send(name, *args) } }
+    end
   end
 
   def test_triu_indices_error

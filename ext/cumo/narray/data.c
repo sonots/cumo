@@ -967,6 +967,8 @@ cumo_na_diagonal(int argc, VALUE *argv, VALUE self)
 
 int cumo_na_concat_kernel_launch(char* dst, char** srcs, size_t* row_bytes, int n, size_t rows);
 int cumo_na_zero_triangle_kernel_launch(char* p, size_t elmsz, uint64_t rows, uint64_t m, uint64_t n, int64_t k, int below);
+uint64_t cumo_na_triangle_size(uint64_t m, uint64_t n, int64_t k, int upper);
+void cumo_na_triangle_indices_kernel_launch(char* idx, int wide, uint64_t m, uint64_t n, int64_t k, int upper);
 
 static int
 cumo_na_plain_contiguous_p(VALUE a)
@@ -1081,6 +1083,69 @@ cumo_na_zero_above_diagonal(VALUE self, VALUE vk)
     return cumo_na_zero_triangle(self, vk, 0);
 }
 
+typedef struct {
+    size_t m, n;
+    ssize_t k;
+    VALUE type;
+} na_diagonal_t;
+
+// k is brought within reach of the matrix, so that the sums below cannot overflow.
+static na_diagonal_t
+na_diagonal_args(VALUE vm, VALUE vn, VALUE vk)
+{
+    na_diagonal_t d;
+    ssize_t m = NUM2SSIZET(vm);
+    ssize_t n = NUM2SSIZET(vn);
+
+    d.k = NUM2SSIZET(vk);
+    if (m < 0 || n < 0) {
+        rb_raise(rb_eArgError, "size must be non-negative");
+    }
+    if (n > 0 && m > SSIZE_MAX / n) {
+        rb_raise(rb_eRangeError, "total number of elements is too large");
+    }
+    d.m = m;
+    d.n = n;
+    if (d.k > n) { d.k = n; }
+    if (d.k < -m) { d.k = -m; }
+    d.type = cumo_na_positions_need_int64(d.m * d.n) ? cumo_cInt64 : cumo_cInt32;
+    return d;
+}
+
+// What diag_indices answers for an Integer k.
+static VALUE
+cumo_na_s_diagonal_positions(VALUE klass, VALUE vm, VALUE vn, VALUE vk)
+{
+    na_diagonal_t d = na_diagonal_args(vm, vn, vk);
+    size_t row = d.k < 0 ? (size_t)-d.k : 0;
+    size_t col = d.k > 0 ? (size_t)d.k : 0;
+    size_t len = MIN(d.m - row, d.n - col);
+    // A single row can be so wide that the step is past Int64, where seq counts in doubles.
+    size_t step = len > 1 ? d.n + 1 : 0;
+
+    return rb_funcall(cumo_na_new(d.type, 1, &len), rb_intern("seq"), 2, SIZET2NUM(row * d.n + col), SIZET2NUM(step));
+}
+
+// What triu_indices and tril_indices answer for an Integer k.
+static VALUE
+cumo_na_s_triangle_positions(VALUE klass, VALUE vm, VALUE vn, VALUE vk, VALUE vupper)
+{
+    na_diagonal_t d = na_diagonal_args(vm, vn, vk);
+    int upper = RTEST(vupper);
+    size_t len;
+    VALUE idx;
+
+    // The lower triangle is what the upper one leaves that starts a diagonal later.
+    if (!upper && d.k < (ssize_t)d.n) { ++d.k; }
+    len = cumo_na_triangle_size(d.m, d.n, d.k, upper);
+    idx = cumo_na_new(d.type, 1, &len);
+    if (len > 0) {
+        cumo_na_arg_ready(idx, CUMO_NA_ARG_WRITE);
+        cumo_na_triangle_indices_kernel_launch(cumo_na_arg_pointer(idx, CUMO_NA_ARG_WRITE, "the index array", len), d.type == cumo_cInt64, d.m, d.n, d.k, upper);
+    }
+    return idx;
+}
+
 //----------------------------------------------------------------------
 
 
@@ -1094,6 +1159,8 @@ Init_cumo_na_data(void)
     rb_define_private_method(cNArray, "concatenate_parts", cumo_na_concat_parts, 2);
     rb_define_private_method(cNArray, "zero_below_diagonal", cumo_na_zero_below_diagonal, 1);
     rb_define_private_method(cNArray, "zero_above_diagonal", cumo_na_zero_above_diagonal, 1);
+    rb_define_private_method(rb_singleton_class(cNArray), "diagonal_positions", cumo_na_s_diagonal_positions, 3);
+    rb_define_private_method(rb_singleton_class(cNArray), "triangle_positions", cumo_na_s_triangle_positions, 4);
     rb_define_method(cNArray, "swapaxes", cumo_na_swapaxes, 2);
     rb_define_method(cNArray, "transpose", cumo_na_transpose, -1);
 

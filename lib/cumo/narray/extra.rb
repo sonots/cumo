@@ -1077,6 +1077,11 @@ module Cumo
         if !arg.kind_of?(Integer) || arg < 1
           raise ArgumentError, "argument should be positive integer"
         end
+        if (v = c.send(:repeated_view, axis, arg))
+          shp = c.shape
+          shp[axis] *= arg
+          return v.copy.reshape!(*shp)
+        end
         idx = Array.new(c.shape[axis] * arg) { |k| k / arg }
       else
         arg = arg.to_a
@@ -1198,6 +1203,8 @@ module Cumo
 
     # Return the indices for the upper-triangle on and above the k-th diagonal.
     def self.triu_indices(m, n, k=0)
+      return triangle_positions(m, n, k, true) if k.is_a?(Integer)
+
       x = Cumo::Int64.new(m, 1).seq + k
       y = Cumo::Int64.new(1, n).seq
       (x <= y).where
@@ -1241,6 +1248,8 @@ module Cumo
 
     # Return the indices for the lower-triangle on and below the k-th diagonal.
     def self.tril_indices(m, n, k=0)
+      return triangle_positions(m, n, k, false) if k.is_a?(Integer)
+
       x = Cumo::Int64.new(m, 1).seq + k
       y = Cumo::Int64.new(1, n).seq
       (x >= y).where
@@ -1257,6 +1266,8 @@ module Cumo
 
     # Returns the positions of the k-th diagonal of an m by n matrix, counted in the matrix flattened. A positive k is above the main diagonal.
     def self.diag_indices(m, n, k=0)
+      return diagonal_positions(m, n, k) if k.is_a?(Integer)
+
       x = Cumo::Int64.new(m, 1).seq + k
       y = Cumo::Int64.new(1, n).seq
       (x.eq y).where

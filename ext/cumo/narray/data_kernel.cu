@@ -409,6 +409,47 @@ static void cumo_na_zero_triangle_launch(char* p, uint64_t rows, uint64_t m, uin
     cumo_na_zero_triangle_kernel<V><<<grid, CUMO_MAX_BLOCK_DIM, 0, cumo_cuda_stream()>>>((V*)p, rows, m, n, k, below);
 }
 
+// How many elements with column >= row + k the first rows of an n wide matrix
+// have. k is n at most.
+__host__ __device__ static uint64_t cumo_na_upper_size(uint64_t rows, uint64_t n, int64_t k)
+{
+    uint64_t full = k < 0 ? (uint64_t)-k : 0;
+    uint64_t width = n - (k > 0 ? (uint64_t)k : 0);
+    uint64_t cut = rows > full ? rows - full : 0;
+    if (cut > width) { cut = width; }
+    return (rows < full ? rows : full) * n + cut * width - cut * (cut - 1) / 2;
+}
+
+// upper takes the columns from row + k on, and the other triangle those before
+// them. Only the rows from first to last have any.
+template<typename I>
+__global__ void cumo_na_triangle_indices_kernel(I* idx, uint64_t first, uint64_t last, uint64_t n, int64_t k, bool upper)
+{
+    for (uint64_t i = first + blockIdx.y; i < last; i += gridDim.y) {
+        uint64_t above = cumo_na_upper_size(i, n, k);
+        int64_t at = (int64_t)i + k;
+        uint64_t edge = at < 0 ? 0 : (uint64_t)at < n ? (uint64_t)at : n;
+        uint64_t width = upper ? n - edge : edge;
+        uint64_t p = i * n + (upper ? edge : 0);
+        I* row = idx + (upper ? above : i * n - above);
+        for (uint64_t j = blockIdx.x * blockDim.x + threadIdx.x; j < width; j += (uint64_t)gridDim.x * blockDim.x) {
+            row[j] = (I)(p + j);
+        }
+    }
+}
+
+template<typename I>
+static void cumo_na_triangle_indices_launch(char* idx, uint64_t m, uint64_t n, int64_t k, bool upper)
+{
+    uint64_t first = !upper && k <= 0 ? 1 + (uint64_t)-k : 0;
+    uint64_t cols = n - (uint64_t)k;
+    uint64_t last = upper && m > cols ? cols : m;
+    uint64_t gx = (n + CUMO_MAX_BLOCK_DIM - 1) / CUMO_MAX_BLOCK_DIM;
+    uint64_t gy = last - first;
+    dim3 grid((unsigned int)(gx < 1024 ? gx : 1024), (unsigned int)(gy < 65535 ? gy : 65535));
+    cumo_na_triangle_indices_kernel<I><<<grid, CUMO_MAX_BLOCK_DIM, 0, cumo_cuda_stream()>>>((I*)idx, first, last, n, k, upper);
+}
+
 #if defined(__cplusplus)
 extern "C" {
 #if 0
@@ -473,6 +514,23 @@ cumo_na_zero_triangle_kernel_launch(char* p, size_t elmsz, uint64_t rows, uint64
     }
     cumo_cuda_runtime_check_kernel_launch();
     return 1;
+}
+
+uint64_t
+cumo_na_triangle_size(uint64_t m, uint64_t n, int64_t k, int upper)
+{
+    return upper ? cumo_na_upper_size(m, n, k) : m * n - cumo_na_upper_size(m, n, k);
+}
+
+void
+cumo_na_triangle_indices_kernel_launch(char* idx, int wide, uint64_t m, uint64_t n, int64_t k, int upper)
+{
+    if (wide) {
+        cumo_na_triangle_indices_launch<int64_t>(idx, m, n, k, upper);
+    } else {
+        cumo_na_triangle_indices_launch<int32_t>(idx, m, n, k, upper);
+    }
+    cumo_cuda_runtime_check_kernel_launch();
 }
 
 // Launches nothing and answers 0 unless the last dimension is contiguous and aligned on both sides.
