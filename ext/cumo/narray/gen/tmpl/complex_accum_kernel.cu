@@ -36,9 +36,12 @@ struct cumo_<%=type_name%>_moments_impl {
         if (next.n == 0) { return; }
         if (accum.n == 0) { accum = next; return; }
         rtype n = accum.n + next.n;
+        rtype share = next.n / n;
         dtype delta = c_sub(next.mean, accum.mean);
-        accum.mean = c_add(accum.mean, c_mul_r(delta, next.n / n));
-        accum.m2 += next.m2 + c_abs_square(delta) * accum.n * next.n / n;
+        accum.mean = c_add(accum.mean, c_mul_r(delta, share));
+        // The square of delta can overflow where what it adds does not.
+        dtype scaled = c_mul_r(delta, accum.n * share);
+        accum.m2 += next.m2 + (CUMO_REAL(scaled) * CUMO_REAL(delta) + CUMO_IMAG(scaled) * CUMO_IMAG(delta));
         accum.n = n;
     }
 };
@@ -50,6 +53,12 @@ struct cumo_<%=type_name%>_moments_impl {
 struct cumo_<%=type_name%>_spread_impl : cumo_<%=type_name%>_moments_impl {
     __device__ Moments MapIn(dtype in, int64_t /*index*/) {
         return {1, in, c_isinf(in) ? (rtype)NAN : (rtype)0};
+    }
+    // The means may overflow along with the squares, and the difference of two
+    // infinities would turn an infinite variance into NaN.
+    __device__ void Reduce(Moments next, Moments& accum) {
+        cumo_<%=type_name%>_moments_impl::Reduce(next, accum);
+        if (cumo_detail::squares_overflowed(accum.m2)) { accum.mean = m_zero; }
     }
 };
 
