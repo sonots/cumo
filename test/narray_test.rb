@@ -7319,9 +7319,53 @@ class NArrayTest < Test::Unit::TestCase
     assert(got[1].nan?)
     assert_equal(1.0, got[2])
 
-    # An overflow inside the accumulator is not an infinite element. That case
-    # is untouched, and still answers by however the tree split.
+    # Large values are not an infinity: their mean does not overflow.
     assert_equal(0.0, Cumo::DFloat[1e308, 1e308].var.to_f)
+  end
+
+  test "var and stddev of large values are infinite only when the sum of squares is" do
+    units = ->(dtype) { dtype.to_s.end_with?("Complex") ? [1, 1i, Complex(0.6, 0.8)] : [1] }
+
+    [[Cumo::SFloat, 1e19, 1e-6], [Cumo::BFloat, 1e19, 1e-2], [Cumo::DFloat, 9e153, 1e-14],
+     [Cumo::SComplex, 1e19, 1e-6], [Cumo::DComplex, 9e153, 1e-14]].each do |dtype, x, tol|
+      ordinary = [1, 2, 4, 9, 5]
+      assert_in_delta(exact_var(ordinary), dtype[ordinary].var(axis: 1).to_a[0], 0.05, dtype.to_s)
+
+      units.call(dtype).each do |u|
+        a = dtype[[-x * u, x * u], [x * u, -x * u]]
+        [{}, { nan: true }].each do |opts|
+          a.var(axis: 1, **opts).to_a.each { |v| assert_in_delta(1, v / (2 * x * x), tol, dtype.to_s) }
+          a.stddev(axis: 1, **opts).to_a.each { |v| assert_in_delta(1, v / (Math.sqrt(2) * x), tol, dtype.to_s) }
+        end
+      end
+    end
+
+    # A row this long is reduced in parts, and these parts keep different numbers of elements.
+    x = 2.0**506
+    [[Cumo::DFloat, x, 1], [Cumo::DComplex, Complex(x, x / 2), 1.25]].each do |dtype, z, scale|
+      a = dtype.cast(([-z] * 1024) + ([z] * 512) + ([Float::NAN] * 512))
+      want = 4 * x * x * scale * (1024.0 / 3) / 1535
+      assert_in_delta(1, a.var(nan: true).to_f / want, 1e-12, dtype.to_s)
+      assert_in_delta(1, a.stddev(nan: true).to_f / Math.sqrt(want), 1e-12, dtype.to_s)
+    end
+
+    # The means overflow here, in an order that the shape of the tree decides.
+    inf = Float::INFINITY
+    [[Cumo::SFloat, 3e38], [Cumo::BFloat, 3e38], [Cumo::DFloat, Float::MAX],
+     [Cumo::SComplex, 3e38], [Cumo::DComplex, Float::MAX]].each do |dtype, m|
+      units.call(dtype).each do |u|
+        short = [m, m, -m, -m, 0, 0].permutation(4).to_a.uniq
+        long = [m, -m, m, -m].flat_map { |v| [v] * 1024 }
+        [short, [long]].each do |rows|
+          a = dtype.cast(rows.map { |row| row.map { |v| v * u } })
+          [{}, { nan: true }].each do |opts|
+            assert_equal([inf], a.var(axis: 1, **opts).to_a.uniq, dtype.to_s)
+            assert_equal([inf], a.stddev(axis: 1, **opts).to_a.uniq, dtype.to_s)
+          end
+        end
+      end
+    end
+    assert(Cumo::DFloat[Float::MAX, -Float::MAX, inf, -Float::MAX].var.to_f.nan?)
   end
 
   # A view whose dimensions do not collapse into one stride cannot be flattened

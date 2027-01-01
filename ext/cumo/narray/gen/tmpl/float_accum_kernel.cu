@@ -25,13 +25,12 @@ struct cumo_<%=type_name%>_moments_impl {
     __device__ void Reduce(Moments next, Moments& accum) {
         if (next.n == 0) { return; }
         if (accum.n == 0) { accum = next; return; }
-        // The two quotients share a denominator, and one reciprocal is much
-        // cheaper than two double divides on a GeForce card.
         <%=acc%> n = accum.n + next.n;
-        <%=acc%> r = <%=acc%>(1) / n;
+        <%=acc%> share = next.n * (<%=acc%>(1) / n);
         <%=acc%> delta = next.mean - accum.mean;
-        accum.mean = accum.mean + delta * (next.n * r);
-        accum.m2 += next.m2 + delta * delta * accum.n * next.n * r;
+        accum.mean = accum.mean + delta * share;
+        // The square of delta can overflow where what it adds does not.
+        accum.m2 += next.m2 + delta * (accum.n * share) * delta;
         accum.n = n;
     }
 };
@@ -44,6 +43,12 @@ struct cumo_<%=type_name%>_spread_impl : cumo_<%=type_name%>_moments_impl {
     __device__ Moments MapIn(dtype in, int64_t /*index*/) {
         <%=acc%> x = <%=to_acc%>(in);
         return {1, x, isinf(x) ? <%=acc%>(NAN) : <%=acc%>(0)};
+    }
+    // The means may overflow along with the squares, and the difference of two
+    // infinities would turn an infinite variance into NaN.
+    __device__ void Reduce(Moments next, Moments& accum) {
+        cumo_<%=type_name%>_moments_impl::Reduce(next, accum);
+        if (cumo_detail::squares_overflowed(accum.m2)) { accum.mean = 0; }
     }
 };
 

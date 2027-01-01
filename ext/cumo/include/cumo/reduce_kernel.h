@@ -36,6 +36,12 @@ static inline int64_t round_up_to_power_of_2(int64_t x) {
 
 static inline ssize_t step_magnitude(ssize_t step) { return step < 0 ? -step : step; }
 
+// Whether a sum of squares has reached an infinity. A double is read as an
+// integer, because comparing doubles is slow on a GeForce card. A NaN may
+// answer either way.
+__device__ static inline bool squares_overflowed(float sum) { return isinf(sum); }
+__device__ static inline bool squares_overflowed(double sum) { return __double2hiint(sum) >= 0x7ff00000; }
+
 // How a reduction addresses its operands, worked out on the host.
 //
 // A group of axes is flat when the offset of its i-th element is i * step,
