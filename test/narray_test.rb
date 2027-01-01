@@ -2734,7 +2734,17 @@ class NArrayTest < Test::Unit::TestCase
       number = Cumo::SFloat.cast(5)
       number.allocate
       other.use
-      Cumo::SFloat.maximum(x, number)
+      Cumo::SFloat.maximum(x, number.view)
+    end
+  end
+
+  test "an array cast from a number is ready for another stream outside of a loop" do
+    row = Cumo::SFloat[[1, 2]]
+    each_number_on_two_streams do |other|
+      number = Cumo::SFloat.cast(5)
+      number.allocate
+      other.use
+      number.expand_dims(0).expand_dims(0).dot(row)[0, true] - Cumo::SFloat[0, 3]
     end
   end
 
