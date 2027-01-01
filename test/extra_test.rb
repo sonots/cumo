@@ -485,6 +485,32 @@ class NArrayExtraTest < CumoTestBase
     end
   end
 
+  def test_split_of_an_empty_array
+    [*TYPES, Cumo::Bit, Cumo::RObject].each do |dtype|
+      [[[], [[0]]],
+       [[0], [[0], [0]]],
+       [[1, 2], [[0], [0], [0]]]].each do |positions, shapes|
+        pieces = dtype.new(0).split(positions)
+        assert_equal(shapes, pieces.map(&:shape), "#{dtype} #{positions}")
+        assert_equal([dtype], pieces.map(&:class).uniq)
+      end
+      assert_equal([[0, 2], [0, 2]], dtype.new(0, 2).split([1]).map(&:shape))
+      assert_equal([[0, 1], [0, 1]], dtype.new(0, 2).split([1], axis: 1).map(&:shape))
+      assert_equal([[2, 0], [2, 0]], dtype.new(2, 0).hsplit([1]).map(&:shape))
+    end
+  end
+
+  def test_split_of_a_view_at_and_past_the_end
+    a = Cumo::Int32[1, 2, 3]
+    [a.reverse, a[[2, 1, 0]], Cumo::Int32[3, 0, 2, 0, 1][(0..).step(2)]].each do |v|
+      assert_equal([[3, 2, 1], [], [2, 1]], v.split([3, 1]).map(&:to_a))
+      pieces = v.split([3, 5])
+      assert_equal([[3, 2, 1], [], []], pieces.map(&:to_a))
+      assert_equal([[], [], [1, 2, 3]],
+                   [pieces[1] + 1, pieces[2].split([1])[1].copy, pieces[1].concatenate(a)].map(&:to_a))
+    end
+  end
+
   def test_vsplit
     TYPES.each do |dtype|
       a = dtype.new(3, 2).seq
@@ -536,6 +562,53 @@ class NArrayExtraTest < CumoTestBase
     end
   end
 
+  def test_tile_without_counts
+    [Cumo::Int32, Cumo::Bit, Cumo::RObject].each do |dtype|
+      a = dtype[[1, 0], [0, 0]]
+      [a, a.transpose, a[[1, 0], true], a.inplace].each do |v|
+        b = v.tile
+        assert_equal([dtype, v.to_a, false], [b.class, b.to_a, b.inplace?])
+        b.store(1)
+        assert_equal([[1, 0], [0, 0]], a.to_a)
+      end
+    end
+  end
+
+  def test_tile_of_an_empty_array
+    [*TYPES, Cumo::Bit, Cumo::RObject].each do |dtype|
+      [[[0], [2], [0]],
+       [[0], [3, 2], [3, 0]],
+       [[0, 2], [2, 1], [0, 2]],
+       [[0, 2], [3], [0, 6]],
+       [[2, 0], [3, 1, 2], [3, 2, 0]],
+       [[0, 2], [], [0, 2]]].each do |shape, counts, expected|
+        b = dtype.new(*shape).tile(*counts)
+        assert_equal([dtype, expected], [b.class, b.shape], "#{shape} #{counts}")
+      end
+      assert_raise(ArgumentError) { dtype.new(0).tile(0) }
+    end
+  end
+
+  def test_tile_of_a_zero_dimensional_array
+    [*TYPES, Cumo::Bit, Cumo::RObject].each do |dtype|
+      a = dtype.new.fill(1)
+      b = a.tile
+      assert_equal([dtype, [], [1]], [b.class, b.shape, b.to_a])
+      b.store(0)
+      assert_equal([1], a.to_a)
+      assert_equal([[1, 1], [1, 1]], a.tile(2, 2).to_a)
+    end
+  end
+
+  def test_zero_dimensional_array_of_an_array_under_compatible_mode
+    orig = Cumo.compatible_mode_enabled?
+    Cumo.enable_compatible_mode
+    a = Cumo::RObject.new.fill([7, 8])
+    assert_equal([[[7, 8]], [[7, 8]] * 2, [[7, 8]] * 2], [a.tile, a.tile(2), a.repeat(2)].map(&:to_a))
+  ensure
+    orig ? Cumo.enable_compatible_mode : Cumo.disable_compatible_mode
+  end
+
   def test_repeat
     TYPES.each do |dtype|
       a = dtype.new(2, 3).seq
@@ -552,6 +625,17 @@ class NArrayExtraTest < CumoTestBase
       na = a.repeat([1, 2], axis: 0)
       assert_equal(dtype[[0, 1, 2], [3, 4, 5], [3, 4, 5]], na)
       assert_raise(ArgumentError) { a.repeat([1, 2], axis: 1) }
+    end
+  end
+
+  def test_repeat_of_a_zero_dimensional_array
+    [*TYPES, Cumo::Bit, Cumo::RObject].each do |dtype|
+      a = dtype.new.fill(1)
+      [[2, [1, 1]], [[3], [1, 1, 1]], [Cumo::Int32[1], [1]], [[0], []]].each do |count, expected|
+        b = a.repeat(count)
+        assert_equal([dtype, [expected.size], expected], [b.class, b.shape, b.to_a], count.to_s)
+      end
+      assert_raise(ArgumentError) { a.repeat([1, 2]) }
     end
   end
 
@@ -1266,6 +1350,44 @@ class NArrayExtraTest < CumoTestBase
     assert_equal([2, 3, 0, 0], Cumo::Bit[1, 0].kron(Class.new(Cumo::Int32).new(2).store([2, 3])).to_a)
     assert_equal([2, 3, 0, 0], Class.new(Cumo::Bit).new(2).store([1, 0]).kron(Cumo::Int32[2, 3]).to_a)
     assert_raise(NoMethodError) { Cumo::Bit[1, 0].kron(Cumo::Bit[1, 1]) }
+  end
+
+  def test_kron_of_an_empty_array
+    [*TYPES, Cumo::RObject].each do |dtype|
+      [[[0], [2], [0]],
+       [[0], [0], [0]],
+       [[], [0], [0]],
+       [[0, 2], [3], [0, 6]],
+       [[0, 2], [3, 0], [0, 0]],
+       [[2, 0, 1], [2, 2], [2, 0, 2]]].each do |a, b, expected|
+        [[a, b], [b, a]].each do |x, y|
+          c = dtype.new(*x).store(1).kron(dtype.new(*y).store(1))
+          assert_equal([dtype, expected], [c.class, c.shape], "#{x} #{y}")
+        end
+      end
+      assert_equal(dtype, Cumo::Bit.new(0).kron(dtype[1]).class)
+    end
+    assert_equal(Cumo::DFloat, Cumo::Int32.new(0).kron([1.5]).class)
+  end
+
+  def test_kron_of_zero_dimensional_arrays
+    orig = Cumo.compatible_mode_enabled?
+    %i[disable_compatible_mode enable_compatible_mode].each do |mode|
+      Cumo.public_send(mode)
+      [*TYPES, Cumo::RObject].each do |dtype|
+        a, b = [5, 3].map { |x| dtype.new.fill(x) }
+        [a.kron(b), a.inplace.kron(b), a.kron(b.inplace)].each do |c|
+          assert_equal([dtype, [], [15]], [c.class, c.shape, c.to_a], mode)
+        end
+        assert_equal([[5], [3]], [a.to_a, b.to_a])
+        c = Cumo::Bit.new.fill(1).kron(b)
+        assert_equal([dtype, [3]], [c.class, c.to_a])
+      end
+      c = Cumo::Int32.new.fill(5).kron(2.5)
+      assert_equal([Cumo::DFloat, [12.5]], [c.class, c.to_a])
+    end
+  ensure
+    orig ? Cumo.enable_compatible_mode : Cumo.disable_compatible_mode
   end
 
   def test_outer_and_kron_of_bit_with_inplace_flag

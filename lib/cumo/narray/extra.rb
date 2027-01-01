@@ -883,7 +883,7 @@ module Cumo
         fst = 0
         (indices_or_sections + [size_axis]).map do |lst|
           lst = size_axis if lst > size_axis
-          refs[axis] = (fst < size_axis) ? fst...lst : -1...-1
+          refs[axis] = fst...lst
           fst = lst
           self[*refs]
         end
@@ -995,6 +995,8 @@ module Cumo
           raise ArgumentError, "argument should be positive integer"
         end
       end
+      return copy if arg.empty?
+
       ns = arg.size
       nd = self.ndim
       shp = self.shape
@@ -1022,6 +1024,9 @@ module Cumo
         src_shp << true
         res_shp << n * m
       end
+      # reshape takes no empty array.
+      return self.class.new(*res_shp) if empty?
+
       self.class.new(*new_shp).store(self[*src_shp]).reshape(*res_shp)
     end
 
@@ -1061,7 +1066,7 @@ module Cumo
         axis = check_axis(axis)
         c = self
       when NilClass
-        c = self.flatten
+        c = ndim == 0 ? expand_dims(0) : flatten
         axis = 0
       else
         raise ArgumentError, "invalid axis"
@@ -1665,12 +1670,16 @@ module Cumo
 
       nda = ndim
       ndb = b.ndim
+      return dot(b) if nda == 0 && ndb == 0
+
       shpa = shape
       shpb = b.shape
       adim = [:new] * (2 * [ndb - nda, 0].max) + [true, :new] * nda
       bdim = [:new] * (2 * [nda - ndb, 0].max) + [:new, true] * ndb
       shpr = (-[nda, ndb].max..-1).map { |i| (shpa[i] || 1) * (shpb[i] || 1) }
-      (self[*adim] * b[*bdim]).reshape(*shpr)
+      product = self[*adim] * b[*bdim]
+      # reshape takes no empty array.
+      product.empty? ? product.class.new(*shpr) : product.reshape(*shpr)
     end
 
 
