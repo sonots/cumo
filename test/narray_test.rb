@@ -2627,6 +2627,33 @@ class NArrayTest < Test::Unit::TestCase
     end
   end
 
+  test "divmod by a number answers what an array of it does" do
+    integers = [Cumo::Int8, Cumo::Int16, Cumo::Int32, Cumo::Int64, Cumo::UInt8, Cumo::UInt16, Cumo::UInt32, Cumo::UInt64]
+    floats = [Cumo::HFloat, Cumo::BFloat, Cumo::SFloat, Cumo::DFloat]
+    (integers + floats).each do |dtype|
+      base = dtype[7, 100, 5, 0, 9, 8, 1, 127]
+      arrays = [base, base.reshape(2, 4).transpose, base[(0..-1).step(3)], base[[3, 0, 0, 5]], dtype.cast(7), dtype.new(0)]
+      numbers = dtype.name.include?("UInt") ? [3, 200] : [3, -3]
+      numbers += [0.5, -2.5, Float::INFINITY, 0.0] if floats.include?(dtype)
+      arrays.product(numbers) do |a, number|
+        want = a.divmod(a.class.new(a.shape).fill(number))
+        assert_equal(want.map { |x| [x.class, x.shape, x.to_binary] }, a.divmod(number).map { |x| [x.class, x.shape, x.to_binary] }, [dtype, a.shape, number])
+      end
+
+      r = base.inplace.divmod(3)[1]
+      assert_equal([[2, 33, 1, 0, 3, 2, 0, 42], [1, 1, 2, 0, 0, 2, 1, 1]], [base, r].map(&:to_a), dtype)
+    end
+  end
+
+  test "divmod by zero raises for an integer type with elements" do
+    a = Cumo::Int32[1, 2]
+    assert_raise(ZeroDivisionError) { a.divmod(0) }
+    assert_raise(ZeroDivisionError) { a.inplace.divmod(0) }
+    assert_equal([1, 2], a.to_a)
+    assert_equal([[], []], Cumo::Int32[].divmod(0).map(&:to_a))
+    assert_raise(RangeError) { a.divmod(2**40) }
+  end
+
   test "an inplace divmod leaves the quotient in self and other alone" do
     a = Cumo::Int32[7, -7]
     b = Cumo::Int32[3, 3]
@@ -2650,7 +2677,7 @@ class NArrayTest < Test::Unit::TestCase
     assert { r == [2, 1, 2] }
   end
 
-  test "a number given to maximum, divmod, poly and real= does not synchronize" do
+  test "a number given to maximum, divmod, insert, poly and real= does not synchronize" do
     script = <<~'RUBY'
       require "cumo/narray"
       $stderr.sync = true
@@ -2661,6 +2688,14 @@ class NArrayTest < Test::Unit::TestCase
         x.poly(1, 2, 3)
         x.outer(2)
         x.append(2)
+        x.divmod(3)
+        x.insert(3, 1)
+        x.insert(-1, [1, 2])
+        x.delete(3)
+        x.delete(3..5)
+        y = x.reshape(8, 8)
+        y.insert(3, 1, axis: 1)
+        y.delete(-1, 1)
       end
       x = Cumo::DFloat.new(64).seq(1)
       Cumo::DFloat.maximum(x, 2.0, nan: true)

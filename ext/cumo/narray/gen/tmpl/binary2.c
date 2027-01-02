@@ -1,5 +1,6 @@
 <% unless type_name == 'robject' %>
 void <%="cumo_#{c_iter}_kernel_launch"%>(cumo_na_iarray_t* a1, cumo_na_iarray_t* a2, cumo_na_iarray_t* a3, cumo_na_iarray_t* a4, cumo_na_indexer_t* indexer, int* divzero);
+void <%="cumo_#{c_iter}_s_kernel_launch"%>(cumo_na_iarray_t* a1, dtype sv, cumo_na_iarray_t* a3, cumo_na_iarray_t* a4, cumo_na_indexer_t* indexer);
 <% end %>
 
 static void
@@ -54,9 +55,40 @@ static void
     <% end %>
 }
 
+<% unless type_name == 'robject' %>
+// The divisor is a Ruby numeric, so whether it is zero is known without
+// reading anything back from the device.
+static void
+<%=c_iter%>_s(cumo_na_loop_t *const lp)
+{
+    dtype y = *(dtype*)(lp->opt_ptr);
+    cumo_na_iarray_t a1 = cumo_na_make_iarray(&lp->args[0]);
+    cumo_na_iarray_t a3 = cumo_na_make_iarray(&lp->args[1]);
+    cumo_na_iarray_t a4 = cumo_na_make_iarray(&lp->args[2]);
+    cumo_na_indexer_t indexer = cumo_na_make_indexer(&lp->args[0]);
+
+    //<% if is_int and %w[divmod].include? name %>
+    if (y==0) {
+        lp->err_type = rb_eZeroDivError;
+        return;
+    }
+    //<% end %>
+    <%="cumo_#{c_iter}_s_kernel_launch"%>(&a1,y,&a3,&a4,&indexer);
+}
+<% end %>
+
 static VALUE
 <%=c_func%>_self(VALUE self, VALUE other)
 {
+    <% unless type_name == 'robject' %>
+    if (rb_obj_is_kind_of(other, rb_cNumeric)) {
+        dtype y = m_num_to_data(other);
+        cumo_ndfunc_arg_in_t ain_s[1] = {{cT,0}};
+        cumo_ndfunc_arg_out_t aout_s[2] = {{cT,0},{cT,0}};
+        cumo_ndfunc_t ndf_s = { <%=c_iter%>_s, CUMO_STRIDE_LOOP|CUMO_NDF_INDEXER_LOOP|CUMO_NDF_ANY_ORDER, 1, 2, ain_s, aout_s };
+        return cumo_na_ndloop3(&ndf_s, &y, 1, self);
+    }
+    <% end %>
     cumo_ndfunc_arg_in_t ain[2] = {{cT,0},{cT,0}};
     cumo_ndfunc_arg_out_t aout[2] = {{cT,0},{cT,0}};
     <% if type_name == 'robject' %>

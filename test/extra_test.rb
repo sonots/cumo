@@ -240,6 +240,34 @@ class NArrayExtraTest < CumoTestBase
     end
   end
 
+  def test_delete_and_insert_at_a_number_answer_what_an_array_of_it_does
+    sources = (TYPES + [Cumo::HFloat, Cumo::Bit, Cumo::RObject]).flat_map do |dtype|
+      a = dtype.cast(Cumo::Int32.new(12).seq % 2)
+      [a, a.reshape(3, 4), a.reshape(4, 3).transpose, a[(0..-1).step(3)], a[[5, 0, 1]], a.reshape(2, 3, 2)]
+    end
+    seen = ->(x) { [x.class, x.shape, x.to_a] }
+    sources.each do |a|
+      [nil, *(-a.ndim...a.ndim)].each do |axis|
+        len = axis ? a.shape[axis] : a.size
+        [0, 1, -1, -len, 0..1, 1.., ..-2, 1...1, -2...(len - 1), 2..0].each do |indice|
+          positions = (0...len).to_a[indice]
+          assert_equal(seen[a.delete(Array(positions), axis)], seen[a.delete(indice, axis)], [a, axis, indice])
+        end
+        (axis ? [1, Cumo::Int8[1]] : [1, Cumo::Int8[1], [1, 0], []]).each do |values|
+          [0, 1, len, -1, -2, -len - 1].each do |pos|
+            assert_equal(seen[a.insert([pos], values, axis: axis)], seen[a.insert(pos, values, axis: axis)], [a, axis, pos, values])
+          end
+        end
+      end
+    end
+  end
+
+  def test_delete_out_of_range
+    a = Cumo::Int32[1, 2, 3]
+    [3, -4].each { |i| assert_raise(IndexError) { a.delete(i) } }
+    [4.., 0..3, -4..1].each { |range| assert_raise(RangeError) { a.delete(range) } }
+  end
+
   def test_delete_with_an_invalid_axis
     a = Cumo::Int32[[1, 2], [3, 4]]
     [2, -3].each { |axis| assert_raise(ArgumentError.new("axis=#{axis} is invalid")) { a.delete(0, axis) } }
