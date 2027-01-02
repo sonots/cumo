@@ -2737,6 +2737,41 @@ class NArrayTest < Test::Unit::TestCase
     end
   end
 
+  # A child starts without a stream, and whether one was made is what decides.
+  test "an Array written to one element or apart returns while the GPU works" do
+    omit "a launch waits for its kernel here" if ENV["CUDA_LAUNCH_BLOCKING"] == "1"
+    omit "giving memory back waits without the pool" unless Cumo::CUDA::MemoryPool.enabled?
+    result = run_child(<<~'RUBY')
+      require "cumo/narray"
+      def into(dtype, *index, values) = dtype.new(4, 3).fill(0).tap { |a| a[*index] = values }
+      types = [Cumo::Int8, Cumo::Int64, Cumo::HFloat, Cumo::SFloat, Cumo::DComplex, Cumo::Bit]
+      calls = types.flat_map do |t|
+        [[-> { t[1] }, [1]],
+         [-> { t[[1]] }, [[1]]],
+         [-> { t[0..0] }, [0]],
+         [-> { t[*[1] * 70] }, [1] * 70],
+         [-> { into(t, 1, 2..2, [1]) }, [[0, 0, 0], [0, 0, 1], [0, 0, 0], [0, 0, 0]]],
+         [-> { into(t, true, 1, [1, 0, 1]) }, [[0, 1, 0], [0, 0, 0], [0, 1, 0], [0, 0, 0]]],
+         [-> { into(t, [2, 0], 0, [1, 1]) }, [[1, 0, 0], [0, 0, 0], [1, 0, 0], [0, 0, 0]]]]
+      end
+      slow = Cumo::SFloat.new(3000, 3000).fill(1)
+      calls.each { |call, _| call.call }
+      wrong = calls.each_with_index.reject do |(call, want), _|
+        Cumo::CUDA::Runtime.cudaDeviceSynchronize
+        2.times { slow.dot(slow).free }
+        got = call.call
+        early = !Cumo::CUDA::Runtime.cudaStreamQuery(0)
+        Array.new(8) { Cumo::UInt8.new(512).fill(0x3a) }
+        early && got.to_a == want
+      end
+      Cumo::CUDA::Stream.new
+      slow.dot(slow).free
+      got = Cumo::SFloat[1]
+      print wrong.map { |_, i| [types[i / 7], i % 7] }, !Cumo::CUDA::Runtime.cudaStreamQuery(0), got.to_a
+    RUBY
+    assert_equal("[]true[1.0]", result)
+  end
+
   # A non-blocking stream is ordered after no other, the null stream included.
   def each_number_on_two_streams
     null = Cumo::CUDA::Stream.null

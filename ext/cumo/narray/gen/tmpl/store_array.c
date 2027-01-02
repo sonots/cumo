@@ -167,7 +167,11 @@ static void
             }
         }
 
-        if (!idx1 && s1 == sizeof(dtype)) {
+        // Converting a value is Ruby, which can change the device.
+        cumo_cuda_memory_before_use(lp->args[0].ptr, true);
+
+        // A run of one element is contiguous too, though its step is zero.
+        if (!idx1 && (s1 == sizeof(dtype) || n == 1)) {
             // optimization: Since p1 is contiguous, we skip creating another contiguous device memory
             //
             // host_z is pageable, so cudaMemcpyAsync only returns once it has

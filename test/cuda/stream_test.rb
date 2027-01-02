@@ -304,6 +304,32 @@ module Cumo::CUDA
       assert_equal("[true, true]", run_child(script))
     end
 
+    # A value can switch the stream while it is converted, and the buffer the
+    # values are staged in goes back to the stream it was taken on.
+    test "an Array written to elements apart holds its staging buffer until the copy is done" do
+      omit_unless_launches_return_early
+      n = 1024
+      x = Cumo::SFloat.new(n).fill(1)
+      y = Cumo::SFloat.zeros(n)
+      SLOW_FILL.call(x, 1, y)
+      first, second = Array.new(2) { Stream.new(non_blocking: true) }
+      switch = Class.new(Numeric) do
+        define_method(:to_f) do
+          second.use
+          SLOW_FILL.call(x, 20_000_000, y)
+          3.0
+        end
+      end
+      first.use
+      a = Cumo::SFloat.zeros(2, n, 2)
+      a[true, true, 0] = [[1.0] * n, [switch.new] + [3.0] * (n - 1)]
+      first.use
+      taken = Array.new(8) { Cumo::SFloat.new(n).fill(9) }
+      Runtime.cudaDeviceSynchronize
+      assert_equal([[9.0]] * 8, taken.map { |t| t.to_a.uniq })
+      assert_equal([[1.0], [3.0]], a[true, true, 0].to_a.map(&:uniq))
+    end
+
     # The pool hands an array the memory of one that was let go on the current
     # stream, where the kernels queued on it can still be running.
     test "set and launch on another stream wait for the current one when they give an array its memory" do

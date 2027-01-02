@@ -291,6 +291,42 @@ class Cumo::CUDA::MultipleDevicesTest < Test::Unit::TestCase
     assert_equal([2], a.to_a.uniq)
   end
 
+  # A child, since the staging buffer waits for its stream once one is made.
+  test "an Array reaches its place when converting a value changes the device" do
+    omit("a launch waits for its kernel here") if ENV["CUDA_LAUNCH_BLOCKING"] == "1"
+    assert_equal("[]", run_child(<<~RUBY))
+      require "cumo"
+      include Cumo::CUDA
+      n = 1024
+      slow = ElementwiseKernel.new("T x, int32 spins", "T y",
+                                   "T acc = x; for (int k = 0; k < spins; k++) { acc = acc * 1.0000001f + 1e-7f; } y = acc", "slow")
+      x = Device.new(1).with { Cumo::SFloat.new(1000).fill(1).tap { |a| slow.call(a, 1) } }
+      switch = Class.new(Numeric) do
+        define_method(:to_int) do
+          Device.new(1).use
+          slow.call(x, 20_000_000)
+          1
+        end
+        define_method(:to_f) { to_int.to_f }
+      end
+      calls = {
+        "the second row" => [[2, n, 2], [[2] * n, [switch.new] + [1] * (n - 1)], [[2], [1]]],
+        "the only row" => [[1, n, 2], [[switch.new] + [1] * (n - 1)], [[1]]],
+        "a row that ends early" => [[2, n, 2], [[1] * n, [switch.new]], [[1], [1, 0]]],
+        "elements side by side" => [[1, n, 1], [[switch.new]], [[1, 0]]]
+      }
+      wrong = [Cumo::SFloat, Cumo::Int32].product(calls.to_a).reject do |dtype, (name, (shape, values, want))|
+        Device.new(1).synchronize
+        a = dtype.new(*shape).fill(7)
+        a[true, true, 0] = values
+        Device.new(0).use
+        taken = Array.new(8) { dtype.new(n).fill(9) }
+        a[true, true, 0].to_a.map(&:uniq) == want && taken.all? { |t| t.to_a.uniq == [9] }
+      end
+      print wrong.map { |dtype, (name, _)| [dtype, name] }
+    RUBY
+  end
+
   # Until a stream is made, scratch that is still in use goes back to the pool.
   # A child, since only the first streams of a process are made to wait.
   test "the first stream of each device waits for that device" do
