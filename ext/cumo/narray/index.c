@@ -443,15 +443,14 @@ cumo_na_parse_array(VALUE ary, int orig_dim, ssize_t size, cumo_na_index_arg_t *
     // collector takes the buffer back, where a free placed after the loop is
     // never reached. That same to_int is Ruby, so the address is taken again
     // each time round rather than held across it.
-    q->idx = (size_t*)cumo_cuda_runtime_malloc(sizeof(size_t)*n);
     buf = rb_str_tmp_new(cumo_len(sizeof(size_t)*n));
     for (k=0; k<n; k++) {
         VALUE v = cumo_na_rary_element(rb_ary_entry(ary,k));
         size_t i = cumo_na_range_check(NUM2SSIZET(v), size, orig_dim);
         ((size_t*)RSTRING_PTR(buf))[k] = i;
     }
-    // Converting an index is Ruby, which can change the device.
-    cumo_cuda_memory_before_use(q->idx, true);
+    // Only now, as converting an index can change the device and the stream.
+    q->idx = (size_t*)cumo_cuda_runtime_malloc(sizeof(size_t)*n);
     status = cumo_cuda_runtime_memcpy_from_host_async(q->idx, RSTRING_PTR(buf), sizeof(size_t)*n);
     // Hand the bytes back here rather than at the next collection: a subscript
     // is small but every one of them stages a buffer, and waiting for the

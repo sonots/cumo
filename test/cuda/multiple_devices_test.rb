@@ -350,14 +350,15 @@ class Cumo::CUDA::MultipleDevicesTest < Test::Unit::TestCase
       # The device that is still working, the subscript, and the answer.
       cases = {
         "one list" => [1, ->(to) { flat[[3] * 63 + [to]] }, [3] * 63 + [5]],
+        "one list, its memory still written" => [0, ->(to) { flat[[3] * 63 + [to]] }, [3] * 63 + [5]],
         "a list, then one index" => [1, ->(to) { deep[0, 0, [2, 1] * 32, [to]] }, [21, 13] * 32],
         "three lists, then one index" => [0, ->(to) { deep[ids, ids, ids, [to]] }, [5, 37, 261, 293, 2053, 2085, 2309, 2341]]
       }
       wrong = cases.reject do |_, (busy, subscript, want)|
         Array.new(3) do
-          [2, 2, 2, 64].map { |n| Cumo::Int64.new(n).fill(0) }.each(&:free)
           [0, 1].each { |id| Device.new(id).synchronize }
           SLOW.call(X[0], 20_000_000) if busy == 0
+          [2, 2, 2, 64].map { |n| Cumo::Int64.new(n).fill(0) }.each(&:free)
           view = subscript.call(Switch.new(busy))
           Device.new(0).use
           (view + 0).to_a.flatten == want
