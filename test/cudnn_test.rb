@@ -21,6 +21,19 @@ class CUDNNTest < Test::Unit::TestCase
     print ractors.map { |r| r.respond_to?(:take) ? r.take : r.value }.flatten.all?
   RUBY
 
+  # The shapes are ones cuDNN has picked an algorithm with a workspace for.
+  CONV_WORKSPACE_PRELUDE = <<~RUBY
+    require "cumo/narray"
+    include Cumo::CUDA
+    x = Cumo::HFloat.cast(Cumo::Int32.new(16, 64, 64, 64).seq % 7)
+    w = Cumo::HFloat.cast(Cumo::Int32.new(64, 64, 5, 5).seq % 5) / 64
+    calls = [-> { x.conv(w, pad: 2) }, -> { x.conv_transpose(w, pad: 2) }]
+    calls.each { |call| 2.times { call.call.free } }
+    wants = calls.map(&:call)
+    Runtime.cudaDeviceSynchronize
+    dirty = -> { (18..24).flat_map { |bits| Array.new(2) { Cumo::Int8.new(1 << bits).allocate } } }
+  RUBY
+
   float_types = [
     Cumo::HFloat,
     Cumo::BFloat,
@@ -1165,6 +1178,47 @@ class CUDNNTest < Test::Unit::TestCase
       raised, grew_kb = out.split.map(&:to_i)
       assert_equal 4400, raised, "every call raised"
       assert_operator grew_kb, :<, 400, "4000 raises grew the heap by #{grew_kb}KB"
+    end
+  end
+
+  # A child starts without a stream, and whether one was made is what decides.
+  sub_test_case "convolution workspace" do
+    test "a convolution returns while the GPU works and keeps its answer" do
+      omit "a launch waits for its kernel here" if ENV["CUDA_LAUNCH_BLOCKING"] == "1"
+      omit "giving memory back waits without the pool" unless Cumo::CUDA::MemoryPool.enabled?
+      assert_equal("[[true, true], [true, true]]", run_child(<<~RUBY))
+        #{CONV_WORKSPACE_PRELUDE}
+        slow = Cumo::SFloat.new(4096, 4096).fill(1)
+        slow.dot(slow).free
+        print(calls.zip(wants).map do |call, want|
+          Runtime.cudaDeviceSynchronize
+          5.times { slow.dot(slow).free }
+          got = call.call
+          early = !Runtime.cudaStreamQuery(0)
+          dirty.call.each { |a| a.fill(0x3a) }
+          [early, got.eq(want).all?]
+        end)
+      RUBY
+    end
+
+    test "what takes the workspace can be written on another stream" do
+      assert_equal("[true, true]", run_child(<<~RUBY))
+        #{CONV_WORKSPACE_PRELUDE}
+        other = nil
+        print(calls.zip(wants).map do |call, want|
+          Array.new(12) do
+            Runtime.cudaDeviceSynchronize
+            got = call.call
+            other ||= Stream.new(non_blocking: true)
+            arrays = dirty.call
+            other.use
+            6.times { arrays.each { |a| a.fill(0x3a) } }
+            Stream.null.use
+            Runtime.cudaDeviceSynchronize
+            got.eq(want).all?
+          end.all?
+        end)
+      RUBY
     end
   end
 

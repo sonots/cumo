@@ -64,10 +64,13 @@ cumo_cuda_cudnn_release_conv_held(VALUE held)
     if (h->b_desc) { cudnnDestroyTensorDescriptor(h->b_desc); h->b_desc = 0; }
     if (h->w_desc) { cudnnDestroyFilterDescriptor(h->w_desc); h->w_desc = 0; }
     if (h->conv_desc) { cudnnDestroyConvolutionDescriptor(h->conv_desc); h->conv_desc = 0; }
-    // cuDNN is still reading the workspace, so the wait is the caller's to
-    // report. A free that raises from here would replace the exception being
-    // carried out, so it goes back the way an unwinding path has to.
-    cumo_cuda_runtime_return_scratch(h->workspace, h->workspace != NULL, &h->wait_status);
+    // cuDNN is still using the workspace, and what takes it next may be written
+    // on another stream, so the wait is the caller's to report. A free that
+    // raises from here would replace the exception being carried out, so it goes
+    // back the way an unwinding path has to.
+    cumo_cuda_runtime_return_scratch(h->workspace,
+            h->workspace != NULL && cumo_atomic_size_load(&cumo_cuda_streams_made) != 0,
+            &h->wait_status);
     h->workspace = NULL;
     return Qnil;
 }
