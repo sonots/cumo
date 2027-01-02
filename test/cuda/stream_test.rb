@@ -235,6 +235,32 @@ module Cumo::CUDA
 
     # Counting waits for every stream there. The copy a transposed mask is read
     # from must not be taken before that.
+    test "a list of indices reaches its place when converting an index changes the stream" do
+      omit_unless_launches_return_early
+      a = Cumo::Int32.new(64).seq
+      x = Cumo::SFloat.new(1000).fill(1)
+      y = Cumo::SFloat.new(1000)
+      SLOW_FILL.call(x, 1, y)
+      before, after = Array.new(2) { Stream.new(non_blocking: true) }
+      switch = Object.new
+      switch.define_singleton_method(:to_int) do
+        after.use
+        5
+      end
+      answers = Array.new(3) do
+        before.use
+        SLOW_FILL.call(x, 20_000_000, y)
+        Cumo::Int64.new(64).fill(0).free
+        view = a[[3] * 63 + [switch]]
+        [before, after].each(&:synchronize)
+        Stream.null.use
+        view.to_a
+      end
+      assert_equal([[3] * 63 + [5]] * 3, answers)
+    ensure
+      Stream.null.use
+    end
+
     test "where, where2 and mask in compatible mode read what every stream writes" do
       original = Cumo.compatible_mode_enabled?
       Cumo.enable_compatible_mode

@@ -438,26 +438,20 @@ cumo_na_parse_array(VALUE ary, int orig_dim, ssize_t size, cumo_na_index_arg_t *
     //}
     // make a contiguous memory on host => copy to device => release it.
     //
-    // The host buffer is pageable on purpose. cudaMemcpyAsync only returns once
-    // a pageable source has been copied into the driver's staging buffer, so the
-    // buffer can be released right away while the DMA to the device carries on.
-    // Pinned memory would have to outlive the copy, and there is no way to
-    // release it once the copy is done: a stream callback may not call the CUDA
-    // API, so cudaFreeHost() there fails with cudaErrorNotPermitted and leaks.
     // The host buffer is a String because the loop below raises on an index
     // out of range, and on one whose to_int leaves nothing to convert: the
     // collector takes the buffer back, where a free placed after the loop is
     // never reached. That same to_int is Ruby, so the address is taken again
     // each time round rather than held across it.
-    q->idx = (size_t*)cumo_cuda_runtime_malloc(sizeof(size_t)*n);
     buf = rb_str_tmp_new(cumo_len(sizeof(size_t)*n));
     for (k=0; k<n; k++) {
         VALUE v = cumo_na_rary_element(rb_ary_entry(ary,k));
         size_t i = cumo_na_range_check(NUM2SSIZET(v), size, orig_dim);
         ((size_t*)RSTRING_PTR(buf))[k] = i;
     }
-    status = cudaMemcpyAsync(q->idx,RSTRING_PTR(buf),sizeof(size_t)*n,cudaMemcpyHostToDevice,cumo_cuda_stream());
-    cumo_cuda_runtime_note_device_write();
+    // Only now, as converting an index can change the device and the stream.
+    q->idx = (size_t*)cumo_cuda_runtime_malloc(sizeof(size_t)*n);
+    status = cumo_cuda_runtime_memcpy_from_host_async(q->idx, RSTRING_PTR(buf), sizeof(size_t)*n);
     // Hand the bytes back here rather than at the next collection: a subscript
     // is small but every one of them stages a buffer, and waiting for the
     // collector to catch up costs more than the buffer does.
@@ -861,6 +855,11 @@ cumo_na_index_parse_args(VALUE args, cumo_narray_t *na, cumo_na_index_arg_t *q, 
             j++;
             k++;
         }
+    }
+    // Converting a later index can have changed the device, and the kernels that
+    // turn the indices into offsets run on the one that is current now.
+    for (l = 0; l < j; l++) {
+        cumo_cuda_memory_before_use(q[l].idx, true);
     }
     return total;
 }

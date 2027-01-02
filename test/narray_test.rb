@@ -2785,24 +2785,30 @@ class NArrayTest < Test::Unit::TestCase
   RUBY
 
   # A child starts without a stream, and whether one was made is what decides.
-  test "from_binary, store_binary and an Array of many rows return while the GPU works" do
+  test "from_binary, store_binary, an Array of many rows and lists of indices return while the GPU works" do
     omit "a launch waits for its kernel here" if ENV["CUDA_LAUNCH_BLOCKING"] == "1"
     omit "giving memory back waits without the pool" unless Cumo::CUDA::MemoryPool.enabled?
     result = run_child(SEND_PRELUDE + <<~'RUBY')
       to = Cumo::Int32.new(1000).fill(0)
       rows = Array.new(200) { |i| [i] * 30 }
+      cube = Cumo::Int32.new(3, 3, 3).seq
+      x = Cumo::DFloat[1, 2]
       calls = {
         "from_binary" => [-> { Cumo::Int32.from_binary([1, 2, 3].pack("l*")) }, [1, 2, 3]],
         "store_binary" => [-> { to.store_binary([7].pack("l") * 1000) && to }, [7] * 1000],
         "3 MB" => [-> { Cumo::UInt8.from_binary("\1" * 3_000_000) }, [1] * 3_000_000],
         "rows" => [-> { Cumo::Int32[*rows] }, rows],
         "rows of one" => [-> { Cumo::Int32[[1], [2], [3], [4]] }, [[1], [2], [3], [4]]],
-        "rows of bits" => [-> { Cumo::Bit[*rows.map { |r| r.map { |v| v % 2 } }] }, rows.map { |r| r.map { |v| v % 2 } }]
+        "rows of bits" => [-> { Cumo::Bit[*rows.map { |r| r.map { |v| v % 2 } }] }, rows.map { |r| r.map { |v| v % 2 } }],
+        "three lists of indices" => [-> { cube[[2, 0], [1, 2], [0, 2]] }, [[[21, 23], [24, 26]], [[3, 5], [6, 8]]]],
+        "a list of indices again" => [-> { Array.new(5) { |i| cube[0, 0, [i % 3, 1]] } }, [[0, 1], [1, 1], [2, 1], [0, 1], [1, 1]]],
+        "at again" => [-> { Array.new(5) { |i| cube.at([0], [1], [i % 3]) } }, [[3], [4], [5], [3], [4]]],
+        "poly again" => [-> { Array.new(5) { |i| x.poly(i, x, 1) } }, Array.new(5) { |i| [i + 2, i + 8] }]
       }
       wrong = calls.reject do |_, (call, want)|
         while_busy(&call)
         early, got = while_busy(&call)
-        early && got.to_a == want
+        early && (got.is_a?(Array) ? got.map(&:to_a) : got.to_a) == want
       end
       print wrong.keys
     RUBY

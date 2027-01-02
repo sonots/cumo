@@ -213,6 +213,8 @@ static inline void cumo_check_status_holding(cudaError_t status, void *p0 = 0, v
 // Declared here rather than including cuda/memory_pool.h, which needs ruby.h.
 char* cumo_cuda_runtime_malloc(size_t size);
 void cumo_cuda_runtime_free(char *ptr);
+// Queues a copy of bytes that the caller may change as soon as this returns.
+cudaError_t cumo_cuda_runtime_memcpy_from_host_async(void *dst, const void *src, size_t bytes);
 
 #if defined(__cplusplus)
 }

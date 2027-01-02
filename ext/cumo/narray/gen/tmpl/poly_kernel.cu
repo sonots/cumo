@@ -28,7 +28,8 @@ void <%="cumo_#{c_iter}_kernel_launch"%>(cumo_na_iarray_t* x, cumo_na_iarray_t* 
     cumo_na_iarray_t* d_coef = (cumo_na_iarray_t*)cumo_cuda_runtime_malloc(bytes);
 
     if (ncoef > 0) {
-        cudaMemcpyAsync(d_coef, coef, sizeof(cumo_na_iarray_t) * ncoef, cudaMemcpyHostToDevice, cumo_cuda_stream());
+        cumo_check_status_holding(
+            cumo_cuda_runtime_memcpy_from_host_async(d_coef, coef, sizeof(cumo_na_iarray_t) * ncoef), d_coef);
     }
     <%= indexer_switch("cumo_#{c_iter}_kernel", "*x, d_coef, ncoef, *z, *indexer") %>
     cumo_check_launch_holding(d_coef);
