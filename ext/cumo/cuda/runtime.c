@@ -335,12 +335,11 @@ typedef struct {
 typedef struct {
     send_segment_t segments[SEND_SEGMENTS];
     size_t at;
+    rb_nativethread_lock_t lock;
 } send_ring_t;
 
-static struct {
-    send_ring_t of_device[256];
-    rb_nativethread_lock_t lock;
-} send_rings;
+// By device, as first_stream_waited is.
+static send_ring_t send_rings[256];
 
 static cudaError_t
 send_segment(send_ring_t *ring, void *dst, const void *src, size_t bytes, bool *waited)
@@ -391,13 +390,13 @@ send_through_ring(void *dst, const void *src, size_t bytes, bool *waited)
 
     if (bytes > SEND_SEGMENT_SIZE * SEND_SEGMENTS || cumo_atomic_size_load(&cumo_cuda_streams_made)) { return false; }
     if (bytes > SEND_SMALL && cudaStreamQuery(0) != cudaErrorNotReady) { return false; }
-    ring = &send_rings.of_device[cumo_cuda_runtime_get_device()];
-    rb_nativethread_lock_lock(&send_rings.lock);
+    ring = &send_rings[cumo_cuda_runtime_get_device()];
+    rb_nativethread_lock_lock(&ring->lock);
     for (off = 0; off < bytes && status == cudaSuccess; off += n) {
         n = bytes - off < SEND_SEGMENT_SIZE ? bytes - off : SEND_SEGMENT_SIZE;
         status = send_segment(ring, (char*)dst + off, (const char*)src + off, n, waited);
     }
-    rb_nativethread_lock_unlock(&send_rings.lock);
+    rb_nativethread_lock_unlock(&ring->lock);
     if (status != cudaSuccess) {
         cudaGetLastError();
         return false;
@@ -1520,6 +1519,7 @@ cumo_cuda_thread_local_get(cumo_cuda_thread_local_t *local)
 void
 Init_cumo_cuda_runtime()
 {
+    size_t i;
     VALUE mCumo = rb_define_module("Cumo");
     VALUE mCUDA = rb_define_module_under(mCumo, "CUDA");
     /* Cumo\:\:CUDA: The same module as CUDA, under another name. */
@@ -1595,7 +1595,9 @@ Init_cumo_cuda_runtime()
     rb_define_const(mRuntime, "CUDA_HOST_ALLOC_MAPPED", UINT2NUM(cudaHostAllocMapped));
     /* 0x04: The flag of cudaHostAlloc for write-combined pinned memory, which the host should only write, since reading it from the host is slow. */
     rb_define_const(mRuntime, "CUDA_HOST_ALLOC_WRITE_COMBINED", UINT2NUM(cudaHostAllocWriteCombined));
-    rb_nativethread_lock_initialize(&send_rings.lock);
+    for (i = 0; i < sizeof(send_rings) / sizeof(send_rings[0]); i++) {
+        rb_nativethread_lock_initialize(&send_rings[i].lock);
+    }
     pinned.table = st_init_numtable();
     rb_nativethread_lock_initialize(&pinned.lock);
     pinned.serials = 0;
