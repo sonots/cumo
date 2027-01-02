@@ -84,15 +84,15 @@ class SortTest < Test::Unit::TestCase
 
   test "sort keeps the bits of every NaN and sort_index their order" do
     {
-      Cumo::HFloat => ["S*", 0x7e00, 0x8000],
-      Cumo::BFloat => ["S*", 0x7fc0, 0x8000],
-      Cumo::SFloat => ["L*", 0x7fc00000, 1 << 31],
-      Cumo::DFloat => ["Q*", 0x7ff8 << 48, 1 << 63]
-    }.each do |type, (format, nan, sign)|
-      bits = [nan + 1, sign + nan + 2, 0, nan + 3, sign, sign + nan + 1]
-      a = type.from_binary((bits + bits).pack(format), [2, 6])
-      assert_equal([sign, 0], a.sort(axis: 1)[1, 0..1].to_binary.unpack(format), type)
-      assert_equal(bits.sort, a.sort(axis: 1)[1, true].to_binary.unpack(format).sort, type)
+      Cumo::HFloat => ["S*", 0x7c00, 0x7e00, 0x8000],
+      Cumo::BFloat => ["S*", 0x7f80, 0x7fc0, 0x8000],
+      Cumo::SFloat => ["L*", 0x7f800000, 0x7fc00000, 1 << 31],
+      Cumo::DFloat => ["Q*", 0x7ff0 << 48, 0x7ff8 << 48, 1 << 63]
+    }.each do |type, (format, infinity, quiet, sign)|
+      row = [quiet + 1, sign + quiet + 2, 0, infinity + 3, sign, sign + infinity + 1]
+      a = type.from_binary((row * 2).pack(format), [2, 6])
+      sorted = [sign, 0, infinity + 3, quiet + 1, sign + quiet + 2, sign + infinity + 1]
+      assert_equal(sorted * 2, a.sort(axis: 1).to_binary.unpack(format), type)
       assert_equal([[4, 2, 0, 1, 3, 5], [10, 8, 6, 7, 9, 11]], a.sort_index(axis: 1).to_a, type)
     end
   end
