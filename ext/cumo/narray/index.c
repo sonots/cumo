@@ -857,6 +857,11 @@ cumo_na_index_parse_args(VALUE args, cumo_narray_t *na, cumo_na_index_arg_t *q, 
             k++;
         }
     }
+    // Converting a later index can have changed the device, and the kernels that
+    // turn the indices into offsets run on the one that is current now.
+    for (l = 0; l < j; l++) {
+        cumo_cuda_memory_before_use(q[l].idx, true);
+    }
     return total;
 }
 

@@ -329,27 +329,41 @@ class Cumo::CUDA::MultipleDevicesTest < Test::Unit::TestCase
 
   test "a list of indices reaches its place when converting an index changes the device" do
     omit("a launch waits for its kernel here") if ENV["CUDA_LAUNCH_BLOCKING"] == "1"
-    assert_equal("[true, true, true]", run_child(<<~RUBY))
+    assert_equal("[]", run_child(<<~RUBY))
       require "cumo"
       include Cumo::CUDA
-      slow = ElementwiseKernel.new("T x, int32 spins", "T y",
+      SLOW = ElementwiseKernel.new("T x, int32 spins", "T y",
                                    "T acc = x; for (int k = 0; k < spins; k++) { acc = acc * 1.0000001f + 1e-7f; } y = acc", "slow")
-      x = Device.new(1).with { Cumo::SFloat.new(1000).fill(1).tap { |a| slow.call(a, 1) } }
-      switch = Object.new
-      switch.define_singleton_method(:to_int) do
-        Device.new(1).use
-        slow.call(x, 20_000_000)
-        5
+      X = [0, 1].map { |id| Device.new(id).with { Cumo::SFloat.new(1000).fill(1).tap { |a| SLOW.call(a, 1) } } }
+      class Switch
+        def initialize(busy) = @busy = busy
+
+        def to_int
+          Device.new(1).use
+          SLOW.call(X[1], 20_000_000) if @busy == 1
+          5
+        end
       end
-      a = Cumo::Int32.new(64).seq
-      right = Array.new(3) do
-        Cumo::Int64.new(64).fill(0).free
-        [0, 1].each { |id| Device.new(id).synchronize }
-        view = a[[3] * 63 + [switch]]
-        Device.new(0).use
-        (view + 0).to_a == [3] * 63 + [5]
+      flat = Cumo::Int32.new(64).seq
+      deep = Cumo::Int32.new(8, 8, 8, 8).seq
+      ids = [0, 4]
+      # The device that is still working, the subscript, and the answer.
+      cases = {
+        "one list" => [1, ->(to) { flat[[3] * 63 + [to]] }, [3] * 63 + [5]],
+        "a list, then one index" => [1, ->(to) { deep[0, 0, [2, 1] * 32, [to]] }, [21, 13] * 32],
+        "three lists, then one index" => [0, ->(to) { deep[ids, ids, ids, [to]] }, [5, 37, 261, 293, 2053, 2085, 2309, 2341]]
+      }
+      wrong = cases.reject do |_, (busy, subscript, want)|
+        Array.new(3) do
+          [2, 2, 2, 64].map { |n| Cumo::Int64.new(n).fill(0) }.each(&:free)
+          [0, 1].each { |id| Device.new(id).synchronize }
+          SLOW.call(X[0], 20_000_000) if busy == 0
+          view = subscript.call(Switch.new(busy))
+          Device.new(0).use
+          (view + 0).to_a.flatten == want
+        end.all?
       end
-      print right
+      print wrong.keys
     RUBY
   end
 
