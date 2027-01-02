@@ -167,7 +167,8 @@ static void
             }
         }
 
-        if (!idx1 && s1 == sizeof(dtype)) {
+        // A run of one element is contiguous too, though its step is zero.
+        if (!idx1 && (s1 == sizeof(dtype) || n == 1)) {
             // optimization: Since p1 is contiguous, we skip creating another contiguous device memory
             //
             // host_z is pageable, so cudaMemcpyAsync only returns once it has

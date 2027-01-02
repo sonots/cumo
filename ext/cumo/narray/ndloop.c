@@ -3125,12 +3125,15 @@ cumo_na_stage_pool_get(cumo_na_stage_pool_t *pool, size_t bytes)
 
 // Takes the pool as its argument so it can be handed to rb_ensure as it is.
 // The wait belongs to whoever reports, so it is folded in rather than dropped.
+// What takes the buffer next comes after the kernel that reads it, unless it is
+// written on another stream, and no stream has been made in most programs.
 static VALUE
 ndloop_stage_pool_release(VALUE pool)
 {
     cumo_na_stage_pool_t *p = (cumo_na_stage_pool_t*)pool;
+    int wait = p->launched && cumo_atomic_size_load(&cumo_cuda_streams_made) != 0;
 
-    cumo_cuda_runtime_return_scratch(p->ptr, p->launched, &p->st);
+    cumo_cuda_runtime_return_scratch(p->ptr, wait, &p->st);
     p->ptr = NULL;
     p->bytes = 0;
     p->launched = 0;
