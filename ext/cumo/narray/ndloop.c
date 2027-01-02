@@ -3119,6 +3119,8 @@ cumo_na_stage_pool_get(cumo_na_stage_pool_t *pool, size_t bytes)
         pool->ptr = cumo_cuda_runtime_malloc(bytes);
         pool->bytes = bytes;
     }
+    // Converting a value is Ruby, which can change the device between two rows.
+    cumo_cuda_memory_before_use(pool->ptr, true);
     pool->launched = 1;
     return pool->ptr;
 }
