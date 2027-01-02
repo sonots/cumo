@@ -30,8 +30,8 @@ static VALUE
     }
     <% end %>
 
-    // No dtype named itself, so one of them may still be an ancestor.
-    <% definitions.select { |x| x.class == Store }.each do |x| %>
+    // No class named itself, so one of them may still be an ancestor.
+    <% definitions.grep_v(StoreArray).each do |x| %>
     if (<%=x.subclass_condition("klass")%>) {
         <%=x.c_func%>(self,obj);
         return self;

@@ -12,8 +12,9 @@
     /* <%= doc_table %>:
        Upcasting rules of <%=class_name%>, a Hash from the class of the other
        operand to the class both are cast to before an operation. Two arrays of
-       the same class need no entry, and an NArray class that is not a key here
-       is looked up in its own UPCAST instead. */
+       the same class need no entry. An NArray class that is not a key here is
+       looked up in its own UPCAST instead, and another subclass of Numeric,
+       such as Rational, takes the entry of Float. */
     rb_define_const(cT, "UPCAST", hCast);
     rb_hash_aset(hCast, rb_cArray,   cT);
     <% for x in upcast %>

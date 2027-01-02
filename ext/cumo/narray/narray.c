@@ -2285,6 +2285,10 @@ cumo_na_upcast(VALUE type1, VALUE type2)
                 upcast_hash = rb_const_get(type2, cumo_id_UPCAST);
                 result_type = rb_hash_aref(upcast_hash, type1);
             }
+            else if (RTEST(rb_class_inherited_p(type2,rb_cNumeric))) {
+                // a Rational, a BigDecimal and the like count as a Float
+                result_type = rb_hash_aref(upcast_hash, rb_cFloat);
+            }
         }
     }
     return result_type;

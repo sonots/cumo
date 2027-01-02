@@ -10875,6 +10875,79 @@ class NArrayTest < Test::Unit::TestCase
                  Cumo::SFloat[1, 2].coerce(1.0).map(&:class))
   end
 
+  sub_test_case "a Rational and another Numeric count as a Float" do
+    def setup
+      @numerics = [1/2r, Class.new(Numeric) { def to_f = 0.5 }.new]
+      @pairs = @numerics.map { |number| [0.5, number] } << [2.0, 2r] << [-1 / 3.0, -1/3r]
+      @reals = [Cumo::HFloat, Cumo::BFloat, Cumo::SFloat, Cumo::DFloat, Cumo::Int8, Cumo::Int16, Cumo::Int32, Cumo::Int64,
+                Cumo::UInt8, Cumo::UInt16, Cumo::UInt32, Cumo::UInt64]
+    end
+
+    def assert_same_array(expected, actual, message)
+      assert_equal([expected.class, expected.shape, expected.to_binary], [actual.class, actual.shape, actual.to_binary], message)
+    end
+
+    test "in an operation" do
+      names = { @reals => %i[+ - * / % ** eq ne > >= < <=], [Cumo::SComplex, Cumo::DComplex] => %i[+ - * / ** eq ne] }
+      names.each do |dtypes, ops|
+        dtypes.product(ops, @pairs) do |dtype, op, (float, number)|
+          a = dtype[3, 1, 2]
+          assert_same_array(a.public_send(op, float), a.public_send(op, number), "#{dtype} #{op} #{number.class} #{float}")
+        end
+      end
+      @reals.each do |dtype|
+        a = dtype[3, 1, 2]
+        %i[+ - * / **].each { |op| assert_same_array(0.5.public_send(op, a), (1/2r).public_send(op, a), "Rational #{op} #{dtype}") }
+        a.divmod(0.5).zip(a.divmod(1/2r)) { |expected, actual| assert_same_array(expected, actual, "#{dtype} divmod") }
+      end
+    end
+
+    test "in an operation in place" do
+      a = Cumo::SFloat[3, 1, 2]
+      a.inplace * (1/2r)
+      assert_equal([1.5, 0.5, 1.0], a.to_a)
+    end
+
+    test "as the value to store" do
+      [*@reals, Cumo::SComplex, Cumo::DComplex, Cumo::Bit].each do |dtype|
+        expected = dtype[3, 1, 2]
+        expected[1] = 2.5
+        a = dtype[3, 1, 2]
+        a[1] = 5/2r
+        assert_same_array(expected, a, dtype)
+        assert_same_array(dtype.new(3).store(2.5), dtype.new(3).store(5/2r), dtype)
+      end
+      a = Cumo::DFloat[3, 1, 2]
+      @numerics.each { |number| assert_equal([0.5, 0.5, 0.5], a.fill(0).store(number).to_a) }
+      a[Cumo::Bit[1, 0, 1]] = 5/2r
+      assert_equal([2.5, 0.5, 2.5], a.to_a)
+    end
+
+    test "in Cumo::NMath" do
+      @numerics.each do |number|
+        assert_same_array(Cumo::NMath.sqrt(0.5), Cumo::NMath.sqrt(number), number.class)
+        assert_same_array(Cumo::NMath.atan2(Cumo::SFloat[1, 2], 0.5), Cumo::NMath.atan2(Cumo::SFloat[1, 2], number), number.class)
+      end
+    end
+
+    test "but stay what they are in an RObject" do
+      # a Rational equals the Float of the same value
+      [(1/2r)**Cumo::RObject[2, 3], 1/2r + Cumo::RObject[2, 3], Cumo::RObject.new(2).store(1/2r)].each do |a|
+        assert_equal([Rational, Rational], a.to_a.map(&:class))
+      end
+      assert_equal([1/4r, 1/8r], ((1/2r)**Cumo::RObject[2, 3]).to_a)
+      assert_equal(Cumo::RObject, Cumo::DFloat[1, 2].outer(1/2r).class)
+      assert_equal(Cumo::RObject, Cumo::NArray[1/2r].class)
+    end
+
+    test "unless they do not convert to one" do
+      number = Class.new(Numeric).new
+      assert_raise(TypeError) { Cumo::DFloat[1, 2] * number }
+      assert_raise(TypeError) { Cumo::DFloat[1, 2].store(number) }
+      assert_raise(TypeError) { Cumo::NMath.sqrt(number) }
+    end
+  end
+
   test "every subscript form still answers after the null free was dropped" do
     # aref_md handed every dimension to the device free, even the ones whose
     # subscript is a range or true and never allocated an index array. Freeing
