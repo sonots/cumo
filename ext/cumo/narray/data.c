@@ -1021,6 +1021,9 @@ cumo_na_concat_parts(VALUE self, VALUE parts, VALUE vaxis)
     for (k = 0; k < n; ++k) {
         srcs[k] = cumo_na_concat_source(RARRAY_AREF(parts, k));
     }
+    // self goes ahead of the parts, as it runs allocate again when one of theirs
+    // freed it. A part that lost its memory raises instead.
+    if (cumo_na_get_offset_pointer_for_write(self) != dst) { return Qfalse; }
 
     if (RARRAY_LEN(parts) != n || rb_obj_class(self) != klass || !cumo_na_plain_contiguous_p(self)) { return Qfalse; }
     CumoGetNArray(self, na);
@@ -1053,7 +1056,7 @@ cumo_na_concat_parts(VALUE self, VALUE parts, VALUE vaxis)
             ++used;
         }
     }
-    if (sum != na->shape[axis] || cumo_na_get_offset_pointer_for_write(self) != dst) { return Qfalse; }
+    if (sum != na->shape[axis]) { return Qfalse; }
     if (used == 0) { return Qtrue; }
     return cumo_na_concat_kernel_launch(dst, srcs, row_bytes, used, rows) ? Qtrue : Qfalse;
 }

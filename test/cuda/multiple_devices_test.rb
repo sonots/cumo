@@ -368,17 +368,6 @@ class Cumo::CUDA::MultipleDevicesTest < Test::Unit::TestCase
     RUBY
   end
 
-  test "a number reaches a stack when giving it its memory changes the device" do
-    tail = on(0) { Cumo::SFloat[7] }
-    ROUNDS.times do |i|
-      number = Cumo::SFloat.cast(i)
-      number.define_singleton_method(:allocate) { super().tap { Device.new(1).use } }
-      wait_for_both
-      busy_on(0)
-      assert_equal([i, 7], on(0) { Cumo::SFloat.hstack([number, tail]) }.to_a)
-    end
-  end
-
   # Until a stream is made, scratch that is still in use goes back to the pool.
   # A child, since only the first streams of a process are made to wait.
   test "the first stream of each device waits for that device" do

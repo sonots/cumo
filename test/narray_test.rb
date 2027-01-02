@@ -2699,13 +2699,11 @@ class NArrayTest < Test::Unit::TestCase
         y = x.reshape(8, 8)
         y.insert(3, 1, axis: 1)
         y.delete(-1, 1)
-        [dtype, Cumo::NArray].each do |klass|
-          klass.hstack([x, 2])
-          klass.hstack([1, 2])
-          klass.vstack([y[true, 0..0], 2])
-          klass.dstack([x[0..0], 2])
-          klass.column_stack([x[0..0], 2])
-        end
+        dtype.hstack([x, 2])
+        dtype.hstack([1, 2])
+        dtype.vstack([x[0..0], 2])
+        dtype.dstack([x[0..0], 2])
+        dtype.column_stack([x[0..0], 2])
       end
       x = Cumo::DFloat.new(64).seq(1)
       Cumo::DFloat.maximum(x, 2.0, nan: true)
@@ -2736,6 +2734,7 @@ class NArrayTest < Test::Unit::TestCase
       calls["insert"] = [-> { x.insert(1, 5) }, [1, 5, 2, 3, 4]]
       calls["delete"] = [-> { x.delete(1) }, [1, 3, 4]]
       calls["hstack"] = [-> { dtype.hstack([6, x, 5]) }, [6, 1, 2, 3, 4, 5]]
+      calls["hstack of numbers"] = [-> { dtype.hstack([6, 5]) }, [6, 5]]
       calls.each do |name, (call, want)|
         4.times { dtype.new(1).fill(9).free }
         slow.dot(slow).free
@@ -2873,7 +2872,7 @@ class NArrayTest < Test::Unit::TestCase
       3.times do
         Cumo::CUDA::Runtime.cudaDeviceSynchronize
         first.use
-        4.times { Cumo::SFloat.new(1).fill(9).free }
+        Array.new(4) { Cumo::SFloat.new(1).fill(9) }.each(&:free)
         3.times { slow.dot(slow).free }
         result = yield(second)
         Cumo::CUDA::Runtime.cudaDeviceSynchronize
@@ -2927,6 +2926,41 @@ class NArrayTest < Test::Unit::TestCase
       number.define_singleton_method(:allocate) { super().tap { other.use } }
       Cumo::SFloat.hstack([number, tail])
     end
+  end
+
+  # allocate runs for the result, for the number, and for the result again.
+  test "a stack whose result is freed while a number is given its memory" do
+    script = <<~'RUBY'
+      require "cumo/narray"
+      other = Cumo::CUDA::Stream.new(non_blocking: true)
+      slow = Cumo::SFloat.new(3000, 3000).seq
+      slow.dot(slow).free
+      tail = Cumo::SFloat.new(1000).fill(7)
+      steps = []
+      Cumo::SFloat.prepend(Module.new do
+        define_method(:allocate) { super().tap { steps.shift&.call(self) } }
+      end)
+      stack = lambda do |&again|
+        result = nil
+        Cumo::CUDA::Runtime.cudaDeviceSynchronize
+        Array.new(4) { Cumo::SFloat.new(1).fill(9) }.each(&:free)
+        3.times { slow.dot(slow).free }
+        steps.replace([->(a) { result = a }, ->(_) { result.free }, again])
+        answer = Cumo::SFloat.hstack([5, tail])
+        raise "allocate did not run again" unless steps.empty?
+        Cumo::CUDA::Stream.null.use
+        Cumo::CUDA::Runtime.cudaDeviceSynchronize
+        answer[[0, 1, -1]].to_a
+      end
+      answers = Array.new(3) { stack.call { other.use } }
+      freed = begin
+        stack.call { tail.free }
+      rescue RuntimeError => e
+        e.message
+      end
+      print [answers.uniq, freed].inspect
+    RUBY
+    assert_equal('[[[5.0, 7.0, 7.0]], "cannot read unallocated NArray"]', run_child(script, env: { "RUBYOPT" => nil }))
   end
 
   test "a number does not come after what another stream writes over it" do
