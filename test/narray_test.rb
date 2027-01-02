@@ -2776,7 +2776,6 @@ class NArrayTest < Test::Unit::TestCase
     require "cumo/narray"
     SLOW = Cumo::SFloat.new(3000, 3000).fill(1)
     def while_busy
-      yield
       Cumo::CUDA::Runtime.cudaDeviceSynchronize
       2.times { SLOW.dot(SLOW).free }
       calculated = Cumo::CUDA::Event.new.record
@@ -2801,6 +2800,7 @@ class NArrayTest < Test::Unit::TestCase
         "rows of bits" => [-> { Cumo::Bit[*rows.map { |r| r.map { |v| v % 2 } }] }, rows.map { |r| r.map { |v| v % 2 } }]
       }
       wrong = calls.reject do |_, (call, want)|
+        while_busy(&call)
         early, got = while_busy(&call)
         early && got.to_a == want
       end
@@ -2810,30 +2810,43 @@ class NArrayTest < Test::Unit::TestCase
   end
 
   test "from_binary and store_binary warn of waiting only when they wait" do
-    script = 'require "cumo/narray"; a = Cumo::UInt8.from_binary("\\1" * %d); a.store_binary("\\1" * %d)'
-    warned = [100, 5_000_000].map do |n|
-      run_child(format(script, n, n), env: { "RUBYOPT" => nil, "CUMO_SHOW_WARNING" => "1" }).scan(/from_binary|store_binary/)
+    omit "a launch waits for its kernel here" if ENV["CUDA_LAUNCH_BLOCKING"] == "1"
+    calls = {
+      "a = Cumo::UInt8.from_binary('1' * 100); a.store_binary('2' * 100)" => [],
+      "a = Cumo::UInt8.from_binary('1' * 5_000_000); a.store_binary('2' * 5_000_000)" => %w[from_binary store_binary],
+      "while_busy { 4.times { Cumo::UInt8.from_binary('1' * 1_000_000) } }" => [],
+      "while_busy { 5.times { Cumo::UInt8.from_binary('1' * 1_000_000) } }" => %w[from_binary]
+    }
+    warned = calls.keys.to_h do |call|
+      out = run_child(SEND_PRELUDE + call, env: { "RUBYOPT" => nil, "CUMO_SHOW_WARNING" => "1" })
+      [call, out.scan(/from_binary|store_binary/)]
     end
-    assert_equal([[], %w[from_binary store_binary]], warned)
+    assert_equal(calls, warned)
   end
 
-  test "many copies to the device that are queued at once keep their bytes" do
+  test "copies to the device that are queued at once keep their bytes" do
     result = run_child(SEND_PRELUDE + <<~'RUBY')
+      send_bytes = lambda do |byte, size|
+        bytes = byte.chr * size
+        array = Cumo::UInt8.from_binary(bytes)
+        bytes.replace("\0" * size)
+        array
+      end
       sizes = [1, 63, 64, 65, 4096, 100_000, 1_000_000, 1_048_576, 1_048_577, 2_500_000, 4_194_304, 4_194_305]
-      _, sent = while_busy do
-        Array.new(sizes.size * 4) do |i|
-          bytes = (i + 1).chr * sizes[i % sizes.size]
-          array = Cumo::UInt8.from_binary(bytes)
-          bytes.replace("\0" * bytes.size)
-          array
-        end
+      wrong = sizes.reject do |size|
+        _, sent = while_busy { Array.new(10) { |i| send_bytes.call(i + 1, size) } }
+        sent.each_with_index.all? { |array, i| array.eq(i + 1).all? }
       end
-      _, threads = while_busy do
-        Array.new(12) { |i| Thread.new { Cumo::UInt8.from_binary((i + 1).chr * 200_000) }.value }
-      end
-      print [sent, threads].map { |arrays| arrays.each_with_index.all? { |a, i| a.eq(i + 1).all? } }
+      _, sent = while_busy { Array.new(12) { |i| Thread.new { send_bytes.call(i + 1, 300_000) } }.map(&:value) }
+      wrong << :threads unless sent.each_with_index.all? { |array, i| array.eq(i + 1).all? }
+      _, sent = while_busy { send_bytes.call(7, 3_000_000) }
+      stream = Cumo::CUDA::Stream.new(non_blocking: true)
+      sum = nil
+      stream.with { sum = sent.sum }
+      wrong << :stream unless sum.to_i == 21_000_000
+      print wrong
     RUBY
-    assert_equal("[true, true]", result)
+    assert_equal("[]", result)
   end
 
   # A non-blocking stream is ordered after no other, the null stream included.

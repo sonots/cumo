@@ -329,18 +329,21 @@ typedef struct {
     cudaEvent_t done;
 } send_segment_t;
 
-// Pinned memory for copies to the device that are still queued. A segment is
-// filled from front to back by one copy after another, and is filled again once
-// the last of them is done.
+// Pinned memory for copies to a device that are still queued on its null
+// stream. A segment is filled from front to back by one copy after another, and
+// is filled again once the last of them is done.
 typedef struct {
     send_segment_t segments[SEND_SEGMENTS];
     size_t at;
 } send_ring_t;
 
-static cumo_cuda_thread_local_t send_rings;
+static struct {
+    send_ring_t of_device[256];
+    rb_nativethread_lock_t lock;
+} send_rings;
 
 static cudaError_t
-send_segment(send_ring_t *ring, void *dst, const void *src, size_t bytes)
+send_segment(send_ring_t *ring, void *dst, const void *src, size_t bytes, bool *waited)
 {
     send_segment_t *seg = &ring->segments[ring->at];
     cudaError_t status;
@@ -348,9 +351,10 @@ send_segment(send_ring_t *ring, void *dst, const void *src, size_t bytes)
     if (seg->used + bytes > SEND_SEGMENT_SIZE) {
         size_t next = (ring->at + 1) % SEND_SEGMENTS;
         seg = &ring->segments[next];
-        if (seg->used > 0) {
+        if (seg->used > 0 && cudaEventQuery(seg->done) != cudaSuccess) {
             status = cudaEventSynchronize(seg->done);
             if (status != cudaSuccess) { return status; }
+            *waited = true;
         }
         seg->used = 0;
         ring->at = next;
@@ -368,7 +372,10 @@ send_segment(send_ring_t *ring, void *dst, const void *src, size_t bytes)
     status = cudaMemcpyAsync(dst, seg->ptr + seg->used, bytes, cudaMemcpyHostToDevice, 0);
     if (status != cudaSuccess) { return status; }
     seg->used += (bytes + 63) & ~(size_t)63;
-    return cudaEventRecord(seg->done, 0);
+    status = cudaEventRecord(seg->done, 0);
+    // Nothing else would say when the segment can be filled again.
+    if (status != cudaSuccess) { cudaStreamSynchronize(0); }
+    return status;
 }
 
 // A copy from pageable memory waits for the kernels ahead of it, and one from
@@ -376,20 +383,24 @@ send_segment(send_ring_t *ring, void *dst, const void *src, size_t bytes)
 // copy of its own, so a large one does it only while the device works. Answers
 // false when the bytes still have to be sent.
 static bool
-send_through_ring(void *dst, const void *src, size_t bytes)
+send_through_ring(void *dst, const void *src, size_t bytes, bool *waited)
 {
     send_ring_t *ring;
+    cudaError_t status = cudaSuccess;
     size_t off, n;
 
     if (bytes > SEND_SEGMENT_SIZE * SEND_SEGMENTS || cumo_atomic_size_load(&cumo_cuda_streams_made)) { return false; }
     if (bytes > SEND_SMALL && cudaStreamQuery(0) != cudaErrorNotReady) { return false; }
-    ring = (send_ring_t*)cumo_cuda_thread_local_get(&send_rings);
-    for (off = 0; off < bytes; off += n) {
+    ring = &send_rings.of_device[cumo_cuda_runtime_get_device()];
+    rb_nativethread_lock_lock(&send_rings.lock);
+    for (off = 0; off < bytes && status == cudaSuccess; off += n) {
         n = bytes - off < SEND_SEGMENT_SIZE ? bytes - off : SEND_SEGMENT_SIZE;
-        if (send_segment(ring, (char*)dst + off, (const char*)src + off, n) != cudaSuccess) {
-            cudaGetLastError();
-            return false;
-        }
+        status = send_segment(ring, (char*)dst + off, (const char*)src + off, n, waited);
+    }
+    rb_nativethread_lock_unlock(&send_rings.lock);
+    if (status != cudaSuccess) {
+        cudaGetLastError();
+        return false;
     }
     cumo_cuda_runtime_note_device_write();
     return true;
@@ -399,8 +410,9 @@ cudaError_t
 cumo_cuda_runtime_memcpy_from_host_async(void *dst, const void *src, size_t bytes)
 {
     cudaError_t status;
+    bool waited;
 
-    if (send_through_ring(dst, src, bytes)) { return cudaSuccess; }
+    if (send_through_ring(dst, src, bytes, &waited)) { return cudaSuccess; }
     // The driver has taken the bytes of pageable memory when this returns.
     status = cudaMemcpyAsync(dst, src, bytes, cudaMemcpyHostToDevice, cumo_cuda_stream());
     cumo_cuda_runtime_note_device_write();
@@ -410,7 +422,15 @@ cumo_cuda_runtime_memcpy_from_host_async(void *dst, const void *src, size_t byte
 bool
 cumo_cuda_runtime_memcpy_from_host(void *dst, const void *src, size_t bytes)
 {
-    if (send_through_ring(dst, src, bytes)) { return false; }
+    bool waited = false;
+
+    if (send_through_ring(dst, src, bytes, &waited)) {
+        // Another Ractor can have made the first stream since the ring looked,
+        // and that one waited only for what had been queued by then.
+        if (!cumo_atomic_size_load(&cumo_cuda_streams_made)) { return waited; }
+        check_status(cudaStreamSynchronize(0));
+        return true;
+    }
     // The copy goes through the null stream, which does not wait for a
     // non-blocking one.
     if (cumo_atomic_size_load(&cumo_cuda_streams_made)) {
@@ -1575,7 +1595,7 @@ Init_cumo_cuda_runtime()
     rb_define_const(mRuntime, "CUDA_HOST_ALLOC_MAPPED", UINT2NUM(cudaHostAllocMapped));
     /* 0x04: The flag of cudaHostAlloc for write-combined pinned memory, which the host should only write, since reading it from the host is slow. */
     rb_define_const(mRuntime, "CUDA_HOST_ALLOC_WRITE_COMBINED", UINT2NUM(cudaHostAllocWriteCombined));
-    cumo_cuda_thread_local_init(&send_rings, sizeof(send_ring_t));
+    rb_nativethread_lock_initialize(&send_rings.lock);
     pinned.table = st_init_numtable();
     rb_nativethread_lock_initialize(&pinned.lock);
     pinned.serials = 0;
