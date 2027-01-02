@@ -1185,6 +1185,7 @@ class CUDNNTest < Test::Unit::TestCase
   sub_test_case "convolution workspace" do
     test "a convolution returns while the GPU works and keeps its answer" do
       omit "a launch waits for its kernel here" if ENV["CUDA_LAUNCH_BLOCKING"] == "1"
+      omit "giving memory back waits without the pool" unless Cumo::CUDA::MemoryPool.enabled?
       assert_equal("[[true, true], [true, true]]", run_child(<<~RUBY))
         #{CONV_WORKSPACE_PRELUDE}
         slow = Cumo::SFloat.new(4096, 4096).fill(1)
@@ -1203,11 +1204,12 @@ class CUDNNTest < Test::Unit::TestCase
     test "what takes the workspace can be written on another stream" do
       assert_equal("[true, true]", run_child(<<~RUBY))
         #{CONV_WORKSPACE_PRELUDE}
-        other = Stream.new(non_blocking: true)
+        other = nil
         print(calls.zip(wants).map do |call, want|
           Array.new(12) do
             Runtime.cudaDeviceSynchronize
             got = call.call
+            other ||= Stream.new(non_blocking: true)
             arrays = dirty.call
             other.use
             6.times { arrays.each { |a| a.fill(0x3a) } }

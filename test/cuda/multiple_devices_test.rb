@@ -294,7 +294,8 @@ class Cumo::CUDA::MultipleDevicesTest < Test::Unit::TestCase
   # Until a stream is made, scratch that is still in use goes back to the pool.
   # A child, since only the first streams of a process are made to wait.
   test "the first stream of each device waits for that device" do
-    assert_equal("[true, true]", run_child(<<~RUBY))
+    omit("a launch waits for its kernel here") if ENV["CUDA_LAUNCH_BLOCKING"] == "1"
+    assert_equal("[[false, true], [false, true]]", run_child(<<~RUBY))
       require "cumo"
       include Cumo::CUDA
       slow = ElementwiseKernel.new("T x, int32 spins", "T y",
@@ -304,8 +305,9 @@ class Cumo::CUDA::MultipleDevicesTest < Test::Unit::TestCase
           x = Cumo::SFloat.new(1000).fill(1)
           slow.call(x, 1)
           slow.call(x, 20_000_000)
+          before = Stream.null.done?
           Stream.new(non_blocking: true)
-          Stream.null.done?
+          [before, Stream.null.done?]
         end
       end)
     RUBY
