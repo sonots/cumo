@@ -327,6 +327,32 @@ class Cumo::CUDA::MultipleDevicesTest < Test::Unit::TestCase
     RUBY
   end
 
+  test "a list of indices reaches its place when converting an index changes the device" do
+    omit("a launch waits for its kernel here") if ENV["CUDA_LAUNCH_BLOCKING"] == "1"
+    assert_equal("[true, true, true]", run_child(<<~RUBY))
+      require "cumo"
+      include Cumo::CUDA
+      slow = ElementwiseKernel.new("T x, int32 spins", "T y",
+                                   "T acc = x; for (int k = 0; k < spins; k++) { acc = acc * 1.0000001f + 1e-7f; } y = acc", "slow")
+      x = Device.new(1).with { Cumo::SFloat.new(1000).fill(1).tap { |a| slow.call(a, 1) } }
+      switch = Object.new
+      switch.define_singleton_method(:to_int) do
+        Device.new(1).use
+        slow.call(x, 20_000_000)
+        5
+      end
+      a = Cumo::Int32.new(64).seq
+      right = Array.new(3) do
+        Cumo::Int64.new(64).fill(0).free
+        [0, 1].each { |id| Device.new(id).synchronize }
+        view = a[[3] * 63 + [switch]]
+        Device.new(0).use
+        (view + 0).to_a == [3] * 63 + [5]
+      end
+      print right
+    RUBY
+  end
+
   # Until a stream is made, scratch that is still in use goes back to the pool.
   # A child, since only the first streams of a process are made to wait.
   test "the first stream of each device waits for that device" do

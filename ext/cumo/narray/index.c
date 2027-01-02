@@ -438,12 +438,6 @@ cumo_na_parse_array(VALUE ary, int orig_dim, ssize_t size, cumo_na_index_arg_t *
     //}
     // make a contiguous memory on host => copy to device => release it.
     //
-    // The host buffer is pageable on purpose. cudaMemcpyAsync only returns once
-    // a pageable source has been copied into the driver's staging buffer, so the
-    // buffer can be released right away while the DMA to the device carries on.
-    // Pinned memory would have to outlive the copy, and there is no way to
-    // release it once the copy is done: a stream callback may not call the CUDA
-    // API, so cudaFreeHost() there fails with cudaErrorNotPermitted and leaks.
     // The host buffer is a String because the loop below raises on an index
     // out of range, and on one whose to_int leaves nothing to convert: the
     // collector takes the buffer back, where a free placed after the loop is
@@ -456,8 +450,9 @@ cumo_na_parse_array(VALUE ary, int orig_dim, ssize_t size, cumo_na_index_arg_t *
         size_t i = cumo_na_range_check(NUM2SSIZET(v), size, orig_dim);
         ((size_t*)RSTRING_PTR(buf))[k] = i;
     }
-    status = cudaMemcpyAsync(q->idx,RSTRING_PTR(buf),sizeof(size_t)*n,cudaMemcpyHostToDevice,cumo_cuda_stream());
-    cumo_cuda_runtime_note_device_write();
+    // Converting an index is Ruby, which can change the device.
+    cumo_cuda_memory_before_use(q->idx, true);
+    status = cumo_cuda_runtime_memcpy_from_host_async(q->idx, RSTRING_PTR(buf), sizeof(size_t)*n);
     // Hand the bytes back here rather than at the next collection: a subscript
     // is small but every one of them stages a buffer, and waiting for the
     // collector to catch up costs more than the buffer does.
