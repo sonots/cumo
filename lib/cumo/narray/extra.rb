@@ -403,8 +403,11 @@ module Cumo
     #   # [1, 3, 5, 7, 8, 9, 10, 11, 12]
 
     def delete(indice, axis=nil)
+      raise ArgumentError, "axis=#{axis} is invalid" if axis && !shape[axis]
+      gone = consecutive_positions(indice, axis ? shape[axis] : size)
+      return replace_positions(gone, nil, axis) if gone
+
       if axis
-        raise ArgumentError, "axis=#{axis} is invalid" unless shape[axis]
         bit = Bit.ones(shape[axis])
         bit[indice] = 0
         idx = [true] * ndim
@@ -494,8 +497,10 @@ module Cumo
     #   #  [4, 999, 5, 6, 999, 7]]
 
     def insert(indice, values, axis:nil)
+      raise ArgumentError, "axis=#{axis} is invalid" if axis && !shape[axis]
+      # Reading the 0-dimensional array that asarray answers waits for the GPU.
+      values = self.class.new(1).store(values) if values.is_a?(Numeric)
       if axis
-        raise ArgumentError, "axis=#{axis} is invalid" unless shape[axis]
         values = self.class.asarray(values)
         nd = values.ndim
         raise DimensionError, "dimension mismatch" if nd > ndim
@@ -506,7 +511,12 @@ module Cumo
       else
         values = self.class.asarray(values).flatten
       end
-      idx = insert_positions(Int64.asarray(indice), axis ? shape[axis] : size, values)
+      len = axis ? shape[axis] : size
+      if indice.is_a?(Integer) && indice.between?(-len - 1, len)
+        pos = indice % (len + 1)
+        return replace_positions(pos...pos, values, axis)
+      end
+      idx = insert_positions(Int64.asarray(indice), len, values)
       nidx = idx.size
       if nidx == 1
         nidx = values.shape[axis || 0]
@@ -1828,6 +1838,47 @@ module Cumo
       end
 
       min < 0 ? idx + (Int64.cast(idx < 0) * (len + 1)) : idx
+    end
+
+    # Answers the positions that indice names on an axis of len elements as a Range, or nil when only a subscript can tell.
+    # @!visibility private
+    def consecutive_positions(indice, len)
+      from, to = indice.is_a?(Range) ? [indice.begin || 0, indice.end || -1] : [indice, indice]
+      return unless from.is_a?(Integer) && to.is_a?(Integer)
+
+      last = indice.is_a?(Range) && indice.end && indice.exclude_end? ? 0 : 1
+      return unless from.between?(-len, len - 1) && to.between?(-len, len - last)
+
+      from += len if from < 0
+      to += len if to < 0
+      from...[from, to + last].max
+    end
+
+    # Returns a new array with values, or nothing, in place of the positions along axis.
+    # @!visibility private
+    def replace_positions(positions, values, axis)
+      source = axis ? self : flatten
+      axis = axis ? axis.to_int % ndim : 0
+      new_shape = source.ndim == 0 ? [1] : source.shape
+      refs = [true] * new_shape.size
+      head, tail = [0...positions.begin, positions.end...new_shape[axis]].map do |range|
+        refs[axis] = range
+        source[*refs]
+      end
+      parts = [head, values, tail].compact
+      new_shape[axis] = parts.sum { |part| part.shape[axis] }
+      result = self.class.new(new_shape)
+      raise ShapeError, "cannot insert an empty array" if values&.empty? && result.size > size
+      result.allocate
+      return result if result.send(:concatenate_parts, parts, axis)
+
+      start = 0
+      parts.each do |part|
+        refs[axis] = start...(start + part.shape[axis])
+        result[*refs] = part
+        start = refs[axis].end
+      end
+      result
     end
 
     # @!visibility private
