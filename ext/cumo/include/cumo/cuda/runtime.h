@@ -174,8 +174,12 @@ cudaError_t cumo_cuda_runtime_memcpy_to_host(void *dst, const void *src, size_t 
 
 // The other way, from memory the caller may write or free as soon as this
 // returns. It comes after the work of every stream, and before any later work.
-// It raises what fails.
-void cumo_cuda_runtime_memcpy_from_host(void *dst, const void *src, size_t bytes);
+// It raises what fails, and answers whether it waited for the device.
+bool cumo_cuda_runtime_memcpy_from_host(void *dst, const void *src, size_t bytes);
+
+// The same on the current stream only, in order with what is queued there. It
+// returns what fails.
+cudaError_t cumo_cuda_runtime_memcpy_from_host_async(void *dst, const void *src, size_t bytes);
 
 // Whether the host may write managed memory of the device while a kernel runs.
 int cumo_cuda_runtime_host_shares_memory(void);
