@@ -241,25 +241,31 @@ class NArrayExtraTest < CumoTestBase
   end
 
   def test_delete_and_insert_at_a_number_answer_what_an_array_of_it_does
-    sources = (TYPES + [Cumo::HFloat, Cumo::Bit, Cumo::RObject]).flat_map do |dtype|
-      a = dtype.cast(Cumo::Int32.new(12).seq % 2)
+    sources = (TYPES + [Cumo::HFloat, Cumo::BFloat, Cumo::Bit, Cumo::RObject]).flat_map do |dtype|
+      a = dtype == Cumo::Bit ? Cumo::Bit[1, 0, 0, 1, 1, 0, 1, 1, 1, 0, 0, 0] : dtype.new(12).seq
       [a, a.reshape(3, 4), a.reshape(4, 3).transpose, a[(0..-1).step(3)], a[[5, 0, 1]], a.reshape(2, 3, 2)]
     end
     seen = ->(x) { [x.class, x.shape, x.to_a] }
     sources.each do |a|
       [nil, *(-a.ndim...a.ndim)].each do |axis|
         len = axis ? a.shape[axis] : a.size
-        [0, 1, -1, -len, 0..1, 1.., ..-2, 1...1, -2...(len - 1), 2..0].each do |indice|
+        [0, 1, -1, -len, 0..1, 1.., ..-2, 1...1, 1...len, -2...(len - 1), 2..0].each do |indice|
           positions = (0...len).to_a[indice]
           assert_equal(seen[a.delete(Array(positions), axis)], seen[a.delete(indice, axis)], [a, axis, indice])
         end
-        (axis ? [1, Cumo::Int8[1]] : [1, Cumo::Int8[1], [1, 0], []]).each do |values|
+        slice = axis ? a.split(len, axis: axis)[1] : [1, 0]
+        [1, Cumo::Int8[1], slice].each do |values|
           [0, 1, len, -1, -2, -len - 1].each do |pos|
             assert_equal(seen[a.insert([pos], values, axis: axis)], seen[a.insert(pos, values, axis: axis)], [a, axis, pos, values])
           end
         end
       end
     end
+  end
+
+  def test_delete_and_insert_of_a_zero_dimensional_array
+    a = Cumo::Int32.cast(7)
+    assert_equal([[], [7], [9, 7], [7, 8, 9]], [a.delete(0), a.delete(0...0), a.insert(0, 9), a.insert(-1, [8, 9])].map(&:to_a))
   end
 
   def test_delete_out_of_range
@@ -271,7 +277,9 @@ class NArrayExtraTest < CumoTestBase
   def test_delete_with_an_invalid_axis
     a = Cumo::Int32[[1, 2], [3, 4]]
     [2, -3].each { |axis| assert_raise(ArgumentError.new("axis=#{axis} is invalid")) { a.delete(0, axis) } }
-    [-1, 1.0].each { |axis| assert_equal([[2], [4]], a.delete(0, axis).to_a, axis) }
+    to_int = Object.new
+    def to_int.to_int = 1
+    [-1, 1.0, to_int].each { |axis| assert_equal([[2], [4]], a.delete(0, axis).to_a, axis) }
   end
 
   def test_insert

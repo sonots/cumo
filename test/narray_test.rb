@@ -2632,6 +2632,7 @@ class NArrayTest < Test::Unit::TestCase
     floats = [Cumo::HFloat, Cumo::BFloat, Cumo::SFloat, Cumo::DFloat]
     (integers + floats).each do |dtype|
       base = dtype[7, 100, 5, 0, 9, 8, 1, 127]
+      base[3..] = [-7, -1, 0, -127, -100] unless dtype.name.include?("UInt")
       arrays = [base, base.reshape(2, 4).transpose, base[(0..-1).step(3)], base[[3, 0, 0, 5]], dtype.cast(7), dtype.new(0)]
       numbers = dtype.name.include?("UInt") ? [3, 200] : [3, -3]
       numbers += [0.5, -2.5, Float::INFINITY, 0.0] if floats.include?(dtype)
@@ -2640,8 +2641,9 @@ class NArrayTest < Test::Unit::TestCase
         assert_equal(want.map { |x| [x.class, x.shape, x.to_binary] }, a.divmod(number).map { |x| [x.class, x.shape, x.to_binary] }, [dtype, a.shape, number])
       end
 
+      want = base.to_a.map { |x| x.divmod(3) }.transpose
       r = base.inplace.divmod(3)[1]
-      assert_equal([[2, 33, 1, 0, 3, 2, 0, 42], [1, 1, 2, 0, 0, 2, 1, 1]], [base, r].map(&:to_a), dtype)
+      assert_equal(want, [base, r].map(&:to_a), dtype)
     end
   end
 
@@ -2693,6 +2695,7 @@ class NArrayTest < Test::Unit::TestCase
         x.insert(-1, [1, 2])
         x.delete(3)
         x.delete(3..5)
+        x.delete(3...64)
         y = x.reshape(8, 8)
         y.insert(3, 1, axis: 1)
         y.delete(-1, 1)
@@ -2723,6 +2726,8 @@ class NArrayTest < Test::Unit::TestCase
       calls["maximum"] = [-> { dtype.maximum(x, 3) }, [3, 3, 3, 4]] if dtype.respond_to?(:maximum)
       calls["divmod"] = [-> { x.divmod(3)[0] }, [0, 0, 1, 1]] if x.respond_to?(:divmod)
       calls["real="] = [-> { x.dup.tap { |y| y.real = 5 } }, [5] * 4] if x.respond_to?(:real=)
+      calls["insert"] = [-> { x.insert(1, 5) }, [1, 5, 2, 3, 4]]
+      calls["delete"] = [-> { x.delete(1) }, [1, 3, 4]]
       calls.each do |name, (call, want)|
         4.times { dtype.new(1).fill(9).free }
         slow.dot(slow).free

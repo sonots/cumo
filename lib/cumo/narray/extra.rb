@@ -1844,21 +1844,23 @@ module Cumo
     # @!visibility private
     def consecutive_positions(indice, len)
       from, to = indice.is_a?(Range) ? [indice.begin || 0, indice.end || -1] : [indice, indice]
-      return unless [from, to].all? { |i| i.is_a?(Integer) && i.between?(-len, len - 1) }
+      return unless from.is_a?(Integer) && to.is_a?(Integer)
 
-      from %= len
-      to %= len
-      to += 1 unless indice.is_a?(Range) && indice.end && indice.exclude_end?
-      from...[from, to].max
+      last = indice.is_a?(Range) && indice.end && indice.exclude_end? ? 0 : 1
+      return unless from.between?(-len, len - 1) && to.between?(-len, len - last)
+
+      from += len if from < 0
+      to += len if to < 0
+      from...[from, to + last].max
     end
 
     # Returns a new array with values, or nothing, in place of the positions along axis.
     # @!visibility private
     def replace_positions(positions, values, axis)
       source = axis ? self : flatten
-      axis = axis ? axis.to_i % ndim : 0
-      new_shape = source.shape
-      refs = [true] * source.ndim
+      axis = axis ? axis.to_int % ndim : 0
+      new_shape = source.ndim == 0 ? [1] : source.shape
+      refs = [true] * new_shape.size
       head, tail = [0...positions.begin, positions.end...new_shape[axis]].map do |range|
         refs[axis] = range
         source[*refs]
