@@ -2736,7 +2736,7 @@ class NArrayTest < Test::Unit::TestCase
       calls["hstack"] = [-> { dtype.hstack([6, x, 5]) }, [6, 1, 2, 3, 4, 5]]
       calls["hstack of numbers"] = [-> { dtype.hstack([6, 5]) }, [6, 5]]
       calls.each do |name, (call, want)|
-        4.times { dtype.new(1).fill(9).free }
+        Array.new(4) { dtype.new(1).fill(9) }.each(&:free)
         slow.dot(slow).free
         result = call.call
         assert_equal(dtype[*want].to_a, result.to_a, "#{dtype} #{name}")
@@ -2913,18 +2913,20 @@ class NArrayTest < Test::Unit::TestCase
     end
   end
 
+  # Two numbers are stacked as views of them.
   test "an array cast from a number is ready for another stream that stacks it" do
-    tail = Cumo::SFloat[7]
-    each_number_on_two_streams do |other|
-      number = Cumo::SFloat.cast(5)
-      number.allocate
-      other.use
-      Cumo::SFloat.hstack([number, tail])
-    end
-    each_number_on_two_streams do |other|
-      number = Cumo::SFloat.cast(5)
-      number.define_singleton_method(:allocate) { super().tap { other.use } }
-      Cumo::SFloat.hstack([number, tail])
+    [Cumo::SFloat[7], Cumo::SFloat.cast(7).tap(&:to_a)].each do |tail|
+      each_number_on_two_streams do |other|
+        number = Cumo::SFloat.cast(5)
+        number.allocate
+        other.use
+        Cumo::SFloat.hstack([number, tail])
+      end
+      each_number_on_two_streams do |other|
+        number = Cumo::SFloat.cast(5)
+        number.define_singleton_method(:allocate) { super().tap { other.use } }
+        Cumo::SFloat.hstack([number, tail])
+      end
     end
   end
 
