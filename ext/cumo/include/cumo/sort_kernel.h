@@ -218,8 +218,149 @@ __global__ void scatter_kernel(Iarray a, cumo_na_indexer_t indexer, const T* buf
     }
 }
 
-// One CUB call covers the whole array, so a loop over many short rows costs no
-// more launches than one long row does.
+// CUB's segmented radix sort takes its passes one row at a time, so with short
+// rows its time follows the number of rows, whatever they hold. Such rows are
+// sorted in shared memory instead, as many to a block as its threads can hold.
+constexpr int SHORT_ROW_THREADS = 512;
+constexpr int SHORT_ROW_ITEMS = 4;
+constexpr int SHORT_ROW_MAX = SHORT_ROW_THREADS * SHORT_ROW_ITEMS;
+
+// A single row goes to CUB's other radix sort, which is the faster one sooner
+// when narrow keys leave it few passes.
+template <typename T>
+bool is_short_row(int64_t n_rows, int64_t row_len) {
+    return row_len <= (n_rows == 1 && sizeof(T) <= 2 ? 128 * (int64_t)sizeof(T) : SHORT_ROW_MAX);
+}
+
+__host__ __device__ inline int short_rows_per_block(int row_len) {
+    return SHORT_ROW_THREADS / ((row_len + SHORT_ROW_ITEMS - 1) / SHORT_ROW_ITEMS);
+}
+
+template <typename T> struct integer_order {
+    typedef T type;
+    __device__ static type key(T x) { return x; }
+    __device__ static T value(type k) { return k; }
+};
+
+// What a block keeps of its rows, for a sort that answers the values.
+template <typename T, bool IS_FLOAT> struct value_cells {
+    typedef typename std::conditional<IS_FLOAT, float_order<T>, integer_order<T>>::type order;
+    typedef typename order::type item;
+    item keys[SHORT_ROW_MAX];
+    __device__ static item load(T x, int) { return order::key(x); }
+    __device__ static bool less(item a, item b) { return a < b; }
+    __device__ static T answer(item x, int64_t) { return order::value(x); }
+    __device__ item get(int i) const { return keys[i]; }
+    __device__ void set(int i, item x) { keys[i] = x; }
+};
+
+template <typename T> struct integer_key {
+    typedef T type;
+    __device__ static type of(T x) { return x; }
+};
+
+// The same for one that answers where the values were. The places are kept
+// apart from the keys, since a pair of the two would be padded.
+template <typename T, bool IS_FLOAT, typename I> struct place_cells {
+    typedef typename std::conditional<IS_FLOAT, float_key<T>, integer_key<T>>::type order;
+    typedef typename order::type key_t;
+    struct item { key_t key; uint16_t place; };
+    key_t keys[SHORT_ROW_MAX];
+    uint16_t places[SHORT_ROW_MAX];
+    __device__ static item load(T x, int place) { return {order::of(x), (uint16_t)place}; }
+    __device__ static bool less(item a, item b) { return a.key < b.key; }
+    __device__ static I answer(item x, int64_t row_begin) { return (I)(row_begin + x.place); }
+    __device__ item get(int i) const { return {keys[i], places[i]}; }
+    __device__ void set(int i, item x) { keys[i] = x.key; places[i] = x.place; }
+};
+
+// A stable merge sort. A thread sorts the few places of a row that are its own,
+// and then takes, as the sorted runs double, the part of each merge that lands
+// on them. A block reads all of its rows before it writes, so out may be in.
+template <typename Cells, typename T, typename Out>
+__global__ void short_rows_kernel(const T* in, Out* out, int64_t n_rows, int row_len) {
+    __shared__ Cells cells;
+    typedef typename Cells::item item;
+    const int rows = short_rows_per_block(row_len);
+    const int row_threads = (row_len + SHORT_ROW_ITEMS - 1) / SHORT_ROW_ITEMS;
+    const int slot = threadIdx.x / row_threads;
+    const int first = (threadIdx.x - slot * row_threads) * SHORT_ROW_ITEMS;
+    const int base = slot * row_len;
+    const int64_t row = (int64_t)blockIdx.x * rows + slot;
+    const int64_t row_begin = row * row_len;
+    const int count = slot < rows && row < n_rows ? min(SHORT_ROW_ITEMS, row_len - first) : 0;
+    item v[SHORT_ROW_ITEMS];
+
+    #pragma unroll
+    for (int i = 0; i < SHORT_ROW_ITEMS; ++i) {
+        if (i < count) v[i] = Cells::load(in[row_begin + first + i], first + i);
+    }
+    #pragma unroll
+    for (int pass = 0; pass < SHORT_ROW_ITEMS; ++pass) {
+        #pragma unroll
+        for (int i = pass & 1; i + 1 < SHORT_ROW_ITEMS; i += 2) {
+            if (i + 1 < count && Cells::less(v[i + 1], v[i])) {
+                item t = v[i];
+                v[i] = v[i + 1];
+                v[i + 1] = t;
+            }
+        }
+    }
+
+    for (int run = SHORT_ROW_ITEMS; run < row_len; run *= 2) {
+        #pragma unroll
+        for (int i = 0; i < SHORT_ROW_ITEMS; ++i) {
+            if (i < count) cells.set(base + first + i, v[i]);
+        }
+        __syncthreads();
+        if (count > 0) {
+            const int begin = first & ~(2 * run - 1);
+            const int a_end = min(begin + run, row_len);
+            const int b_end = min(begin + 2 * run, row_len);
+            const int ahead = first - begin;
+            int lo = max(0, ahead - (b_end - a_end));
+            int hi = min(ahead, a_end - begin);
+            while (lo < hi) {
+                int mid = (lo + hi) / 2;
+                if (Cells::less(cells.get(base + a_end + ahead - 1 - mid), cells.get(base + begin + mid))) {
+                    hi = mid;
+                } else {
+                    lo = mid + 1;
+                }
+            }
+            int a = begin + lo;
+            int b = a_end + ahead - lo;
+            item next_a, next_b;
+            if (a < a_end) next_a = cells.get(base + a);
+            if (b < b_end) next_b = cells.get(base + b);
+            #pragma unroll
+            for (int i = 0; i < SHORT_ROW_ITEMS; ++i) {
+                if (b < b_end && (a >= a_end || Cells::less(next_b, next_a))) {
+                    v[i] = next_b;
+                    if (++b < b_end) next_b = cells.get(base + b);
+                } else {
+                    v[i] = next_a;
+                    if (++a < a_end) next_a = cells.get(base + a);
+                }
+            }
+        }
+        __syncthreads();
+    }
+
+    #pragma unroll
+    for (int i = 0; i < SHORT_ROW_ITEMS; ++i) {
+        if (i < count) out[row_begin + first + i] = Cells::answer(v[i], row_begin);
+    }
+}
+
+template <typename Cells, typename T, typename Out>
+void sort_short_rows(const T* in, Out* out, int64_t n_rows, int64_t row_len) {
+    const int64_t rows = short_rows_per_block((int)row_len);
+    short_rows_kernel<Cells><<<(n_rows + rows - 1) / rows, SHORT_ROW_THREADS, 0, cumo_cuda_stream()>>>(
+        in, out, n_rows, (int)row_len);
+}
+
+// One CUB call covers the whole array, whatever the number of rows.
 template <typename Key, typename Value>
 cudaError_t sort_pairs(const Key* kin, Key* kout, const Value* vin, Value* vout,
                        int64_t total, int64_t n_rows, int64_t row_len) {
@@ -316,10 +457,14 @@ void sort_rows(cumo_na_iarray_stridx_t* a, cumo_na_indexer_t* indexer, int64_t n
         data = gathered;
     }
 
-    // Rows laid out end to end take their floats back in place, so a float
-    // sort needs a buffer of its own only for the rows it gathered.
-    T* out = (IS_FLOAT && flat) ? 0 : (T*)cumo_cuda_runtime_malloc(sizeof(T) * total);
-    if constexpr (IS_FLOAT) {
+    // Short rows are sorted in place, and rows laid out end to end take their
+    // floats back in place, so neither needs a buffer for the answer.
+    const bool is_short = is_short_row<T>(n_rows, row_len);
+    T* out = is_short || (IS_FLOAT && flat) ? 0 : (T*)cumo_cuda_runtime_malloc(sizeof(T) * total);
+    if (is_short) {
+        sort_short_rows<value_cells<T, IS_FLOAT>>(data, data, n_rows, row_len);
+        cumo_check_launch_holding(gathered);
+    } else if constexpr (IS_FLOAT) {
         typedef typename float_order<T>::type key_t;
         key_t* kin = (key_t*)cumo_cuda_runtime_malloc(sizeof(key_t) * total);
         key_t* kout = (key_t*)cumo_cuda_runtime_malloc(sizeof(key_t) * total);
@@ -338,7 +483,7 @@ void sort_rows(cumo_na_iarray_stridx_t* a, cumo_na_indexer_t* indexer, int64_t n
     }
 
     if (!flat) {
-#define CUMO_SORT_L(N) scatter_kernel<N><<<grid_dim, block_dim, 0, cumo_cuda_stream()>>>(*a, *indexer, out)
+#define CUMO_SORT_L(N) scatter_kernel<N><<<grid_dim, block_dim, 0, cumo_cuda_stream()>>>(*a, *indexer, out ? out : gathered)
         CUMO_SORT_BY_RANK(indexer->ndim, CUMO_SORT_L);
 #undef CUMO_SORT_L
         cumo_check_launch_holding(out, gathered);
@@ -422,7 +567,10 @@ void median_rows(cumo_na_reduction_arg_t* arg, int flat, int prnan) {
     }
 
     T* sorted = (T*)cumo_cuda_runtime_malloc(sizeof(T) * total);
-    if constexpr (IS_FLOAT) {
+    if (is_short_row<T>(n_rows, row_len)) {
+        sort_short_rows<value_cells<T, IS_FLOAT>>(data, sorted, n_rows, row_len);
+        cumo_check_launch_holding(sorted, gathered);
+    } else if constexpr (IS_FLOAT) {
         typedef typename float_order<T>::type key_t;
         key_t* kin = (key_t*)cumo_cuda_runtime_malloc(sizeof(key_t) * total);
         key_t* kout = (key_t*)cumo_cuda_runtime_malloc(sizeof(key_t) * total);
@@ -495,12 +643,18 @@ void sort_index_rows(cumo_na_iarray_t* a, cumo_na_indexer_t* indexer, cumo_na_ia
         data = gathered;
     }
 
-    I* pin = (I*)cumo_cuda_runtime_malloc(sizeof(I) * total);
+    const bool is_short = is_short_row<T>(n_rows, row_len);
+    I* pin = is_short ? 0 : (I*)cumo_cuda_runtime_malloc(sizeof(I) * total);
     I* pout = (I*)cumo_cuda_runtime_malloc(sizeof(I) * total);
-    iota_kernel<I><<<grid_dim, block_dim, 0, cumo_cuda_stream()>>>(pin, total);
-    cumo_check_launch_holding(pin, pout, gathered);
+    if (!is_short) {
+        iota_kernel<I><<<grid_dim, block_dim, 0, cumo_cuda_stream()>>>(pin, total);
+        cumo_check_launch_holding(pin, pout, gathered);
+    }
 
-    if constexpr (IS_FLOAT) {
+    if (is_short) {
+        sort_short_rows<place_cells<T, IS_FLOAT, I>>(data, pout, n_rows, row_len);
+        cumo_check_launch_holding(pout, gathered);
+    } else if constexpr (IS_FLOAT) {
         typedef typename float_key<T>::type key_t;
         key_t* kin = (key_t*)cumo_cuda_runtime_malloc(sizeof(key_t) * total);
         key_t* kout = (key_t*)cumo_cuda_runtime_malloc(sizeof(key_t) * total);
@@ -523,7 +677,7 @@ void sort_index_rows(cumo_na_iarray_t* a, cumo_na_indexer_t* indexer, cumo_na_ia
     cumo_check_launch_holding(pin, pout, gathered);
 
     cumo_cuda_runtime_free((char*)pout);
-    cumo_cuda_runtime_free((char*)pin);
+    if (pin) cumo_cuda_runtime_free((char*)pin);
     if (gathered) cumo_cuda_runtime_free((char*)gathered);
 }
 
