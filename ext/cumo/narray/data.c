@@ -976,6 +976,15 @@ cumo_na_plain_contiguous_p(VALUE a)
     return !CUMO_TEST_COLUMN_MAJOR(a) && !CUMO_TEST_BYTE_SWAPPED(a) && cumo_na_check_contiguous(a) == Qtrue;
 }
 
+// The fill of a number can still be queued on the null stream. A kernel launched
+// there follows it, so only one on another stream has to wait.
+static char *
+cumo_na_concat_source(VALUE a)
+{
+    if (cumo_cuda_stream() != 0) { return cumo_na_get_offset_pointer_for_read(a); }
+    return cumo_na_get_pointer_for_launch(a, false) + cumo_na_get_offset(a);
+}
+
 /*
  * Writes parts into self side by side along axis with one launch, and answers
  * true. Answers false, having written nothing, unless self and every part are
@@ -1010,7 +1019,7 @@ cumo_na_concat_parts(VALUE self, VALUE parts, VALUE vaxis)
 
     dst = cumo_na_get_offset_pointer_for_write(self);
     for (k = 0; k < n; ++k) {
-        srcs[k] = cumo_na_get_offset_pointer_for_read(RARRAY_AREF(parts, k));
+        srcs[k] = cumo_na_concat_source(RARRAY_AREF(parts, k));
     }
 
     if (RARRAY_LEN(parts) != n || rb_obj_class(self) != klass || !cumo_na_plain_contiguous_p(self)) { return Qfalse; }
@@ -1038,7 +1047,7 @@ cumo_na_concat_parts(VALUE self, VALUE parts, VALUE vaxis)
         }
         sum += len;
         if (len > 0 && rows > 0 && inner > 0) {
-            if (cumo_na_get_offset_pointer_for_read(a) != srcs[k]) { return Qfalse; }
+            if (cumo_na_concat_source(a) != srcs[k]) { return Qfalse; }
             srcs[used] = srcs[k];
             row_bytes[used] = len * inner * elmsz;
             ++used;

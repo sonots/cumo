@@ -2679,7 +2679,7 @@ class NArrayTest < Test::Unit::TestCase
     assert { r == [2, 1, 2] }
   end
 
-  test "a number given to maximum, divmod, insert, poly and real= does not synchronize" do
+  test "a number given to maximum, divmod, insert, hstack, poly and real= does not synchronize" do
     script = <<~'RUBY'
       require "cumo/narray"
       $stderr.sync = true
@@ -2699,6 +2699,13 @@ class NArrayTest < Test::Unit::TestCase
         y = x.reshape(8, 8)
         y.insert(3, 1, axis: 1)
         y.delete(-1, 1)
+        [dtype, Cumo::NArray].each do |klass|
+          klass.hstack([x, 2])
+          klass.hstack([1, 2])
+          klass.vstack([y[true, 0..0], 2])
+          klass.dstack([x[0..0], 2])
+          klass.column_stack([x[0..0], 2])
+        end
       end
       x = Cumo::DFloat.new(64).seq(1)
       Cumo::DFloat.maximum(x, 2.0, nan: true)
@@ -2728,6 +2735,7 @@ class NArrayTest < Test::Unit::TestCase
       calls["real="] = [-> { x.dup.tap { |y| y.real = 5 } }, [5] * 4] if x.respond_to?(:real=)
       calls["insert"] = [-> { x.insert(1, 5) }, [1, 5, 2, 3, 4]]
       calls["delete"] = [-> { x.delete(1) }, [1, 3, 4]]
+      calls["hstack"] = [-> { dtype.hstack([6, x, 5]) }, [6, 1, 2, 3, 4, 5]]
       calls.each do |name, (call, want)|
         4.times { dtype.new(1).fill(9).free }
         slow.dot(slow).free
@@ -2903,6 +2911,21 @@ class NArrayTest < Test::Unit::TestCase
       number.allocate
       other.use
       number.expand_dims(0).expand_dims(0).dot(row)[0, true] - Cumo::SFloat[0, 3]
+    end
+  end
+
+  test "an array cast from a number is ready for another stream that stacks it" do
+    tail = Cumo::SFloat[7]
+    each_number_on_two_streams do |other|
+      number = Cumo::SFloat.cast(5)
+      number.allocate
+      other.use
+      Cumo::SFloat.hstack([number, tail])
+    end
+    each_number_on_two_streams do |other|
+      number = Cumo::SFloat.cast(5)
+      number.define_singleton_method(:allocate) { super().tap { other.use } }
+      Cumo::SFloat.hstack([number, tail])
     end
   end
 
