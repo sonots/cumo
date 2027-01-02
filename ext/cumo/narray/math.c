@@ -63,6 +63,10 @@ static VALUE cumo_na_math_dtype(VALUE arg)
     if (NIL_P(type)) {
         rb_raise(rb_eTypeError,"no type of NArray fits an Array of nils");
     }
+    // a Rational, a BigDecimal and the like count as a Float
+    if (type == cumo_cRObject && rb_obj_is_kind_of(arg, rb_cNumeric)) {
+        return cumo_cDFloat;
+    }
     return type;
 }
 

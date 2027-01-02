@@ -319,6 +319,10 @@ class StoreNum < Store
   def condition(klass)
     "IS_INTEGER_CLASS(#{klass}) || #{klass}==rb_cFloat || #{klass}==rb_cComplex"
   end
+
+  def subclass_condition(klass)
+    "RTEST(rb_class_inherited_p(#{klass},rb_cNumeric))"
+  end
 end
 
 class StoreArray < Store
