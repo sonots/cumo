@@ -2766,10 +2766,10 @@ class NArrayTest < Test::Unit::TestCase
       end
       Cumo::CUDA::Stream.new
       slow.dot(slow).free
-      Cumo::SFloat[1]
-      print wrong.map { |_, i| [types[i / 7], i % 7] }, !Cumo::CUDA::Runtime.cudaStreamQuery(0)
+      got = Cumo::SFloat[1]
+      print wrong.map { |_, i| [types[i / 7], i % 7] }, !Cumo::CUDA::Runtime.cudaStreamQuery(0), got.to_a
     RUBY
-    assert_equal("[]true", result)
+    assert_equal("[]true[1.0]", result)
   end
 
   # A non-blocking stream is ordered after no other, the null stream included.

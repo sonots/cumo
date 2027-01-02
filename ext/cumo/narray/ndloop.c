@@ -3118,9 +3118,10 @@ cumo_na_stage_pool_get(cumo_na_stage_pool_t *pool, size_t bytes)
         ndloop_stage_pool_release((VALUE)pool);
         pool->ptr = cumo_cuda_runtime_malloc(bytes);
         pool->bytes = bytes;
+    } else {
+        // The values of the row before can have been sent to another device.
+        cumo_cuda_memory_before_use(pool->ptr, true);
     }
-    // Converting a value is Ruby, which can change the device between two rows.
-    cumo_cuda_memory_before_use(pool->ptr, true);
     pool->launched = 1;
     return pool->ptr;
 }

@@ -90,6 +90,9 @@ static void
             }
         }
 
+        // Converting a value is Ruby, which can change the device.
+        cumo_cuda_memory_before_use(lp->args[0].ptr, true);
+
         // A run that starts on a word and ends on one owns every word it
         // covers, so it goes straight over with no staging buffer of its own.
         if (!idx1 && s1 == 1 && p1 == 0 && i % CUMO_NB == 0) {
