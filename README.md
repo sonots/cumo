@@ -850,7 +850,8 @@ src = Cumo::CUDA::PinnedMemory.from_binary(bytes)
 c.set(src, stream: s)                             # the host bytes reach c once s gets there
 ```
 
-`set` with a String and `get` with nothing to copy into are the synchronous `store_binary` and `to_binary`.
+`set` with a String and `get` with nothing to copy into are `store_binary` and `to_binary`.
+In a program that has made no stream, `store_binary` and `from_binary` of up to a few megabytes do not wait for the kernels ahead of them, so a pinned buffer is for longer data and for other streams.
 `stream:` orders a copy as it orders a launch, so an array that is reused for every transfer is copied into while the current stream computes, and a new one waits for what that stream has queued.
 A pinned buffer is read and written as bytes with `read` and `write`, and the array has to be contiguous and of the buffer's size.
 A copy in flight keeps its array alive and is waited for by `read`, `write`, `free` and the next copy, so the bytes read are the copy's.

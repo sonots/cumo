@@ -2453,8 +2453,9 @@ cumo_na_s_from_binary(int argc, VALUE *argv, VALUE type)
     }
 
     if (byte_size > 0) {
-        CUMO_SHOW_SYNCHRONIZE_WARNING_ONCE("cumo_na_s_from_binary", "any");
-        cumo_cuda_runtime_memcpy_from_host(ptr, RSTRING_PTR(vstr), byte_size);
+        if (cumo_cuda_runtime_memcpy_from_host(ptr, RSTRING_PTR(vstr), byte_size)) {
+            CUMO_SHOW_SYNCHRONIZE_WARNING_ONCE("cumo_na_s_from_binary", "any");
+        }
     }
 
     return vna;
@@ -2557,8 +2558,9 @@ cumo_na_store_binary(int argc, VALUE *argv, VALUE self)
     }
 
     if (byte_size > 0) {
-        CUMO_SHOW_SYNCHRONIZE_WARNING_ONCE("cumo_na_store_binary", "any");
-        cumo_cuda_runtime_memcpy_from_host(ptr+cumo_na_get_offset(self), RSTRING_PTR(vstr)+offset, byte_size);
+        if (cumo_cuda_runtime_memcpy_from_host(ptr+cumo_na_get_offset(self), RSTRING_PTR(vstr)+offset, byte_size)) {
+            CUMO_SHOW_SYNCHRONIZE_WARNING_ONCE("cumo_na_store_binary", "any");
+        }
     }
 
     return SIZET2NUM(byte_size);
