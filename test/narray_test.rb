@@ -10909,7 +10909,7 @@ class NArrayTest < Test::Unit::TestCase
     end
 
     test "as the value to store" do
-      @reals.each do |dtype|
+      [*@reals, Cumo::SComplex, Cumo::DComplex, Cumo::Bit].each do |dtype|
         expected = dtype[3, 1, 2]
         expected[1] = 2.5
         a = dtype[3, 1, 2]
