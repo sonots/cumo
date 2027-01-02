@@ -335,6 +335,7 @@ __global__ void short_rows_kernel(const T* in, Out* out, int64_t n_rows, int row
             if (b < b_end) next_b = cells.get(base + b);
             #pragma unroll
             for (int i = 0; i < SHORT_ROW_ITEMS; ++i) {
+                if (i >= count) break;
                 if (b < b_end && (a >= a_end || Cells::less(next_b, next_a))) {
                     v[i] = next_b;
                     if (++b < b_end) next_b = cells.get(base + b);
@@ -566,8 +567,15 @@ void median_rows(cumo_na_reduction_arg_t* arg, int flat, int prnan) {
         data = gathered;
     }
 
-    T* sorted = (T*)cumo_cuda_runtime_malloc(sizeof(T) * total);
-    if (is_short_row<T>(n_rows, row_len)) {
+    // Short rows are sorted in the buffer they were gathered in, if they were.
+    const bool is_short = is_short_row<T>(n_rows, row_len);
+    T* sorted = is_short ? gathered : 0;
+    if (sorted) {
+        gathered = 0;
+    } else {
+        sorted = (T*)cumo_cuda_runtime_malloc(sizeof(T) * total);
+    }
+    if (is_short) {
         sort_short_rows<value_cells<T, IS_FLOAT>>(data, sorted, n_rows, row_len);
         cumo_check_launch_holding(sorted, gathered);
     } else if constexpr (IS_FLOAT) {
