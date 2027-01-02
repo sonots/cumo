@@ -15,6 +15,9 @@ VALUE cumo_cuda_mRuntime;
 size_t cumo_cuda_launch_epoch = 1;
 size_t cumo_cuda_streams_made = 0;
 size_t cumo_cuda_streams_bar_host = 0;
+// By device, whether the wait ahead of its first stream is over. The pool knows
+// no device past these either (DeviceSet).
+static size_t first_stream_waited[256];
 
 // The two ivars a thread's current stream is: the handle, and the number the
 // live set gave it. Both are interned at init, since two Ractors reaching a
@@ -588,11 +591,16 @@ rb_cudaStreamCreateWithFlags(VALUE self, VALUE flags)
     // Converted first: to_int is Ruby, and Ruby can change the device.
     unsigned int _flags = NUM2UINT(flags);
     int concurrent = cumo_cuda_runtime_host_shares_memory();
+    int device;
 
-    // Until a stream is made, scratch that kernels still read goes back to the
-    // pool, and what takes it could be written on this one ahead of them.
-    if (cumo_atomic_size_fetch_add(&cumo_cuda_streams_made, 1) == 0) {
+    check_status(cudaGetDevice(&device));
+    // Until a stream is made, scratch that kernels still use goes back to the
+    // pool, and what takes it could be written on this one ahead of them. Each
+    // device waits for its own, as the first stream may be another device's.
+    cumo_atomic_size_fetch_add(&cumo_cuda_streams_made, 1);
+    if (!cumo_atomic_size_load(&first_stream_waited[device])) {
         cumo_cuda_runtime_device_synchronize();
+        cumo_atomic_size_store(&first_stream_waited[device], 1);
     }
     check_status(cudaStreamCreateWithFlags(&stream, _flags));
     cumo_cuda_handle_set_add(&streams, (size_t)stream);
