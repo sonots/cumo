@@ -10878,20 +10878,21 @@ class NArrayTest < Test::Unit::TestCase
   sub_test_case "a Rational and another Numeric count as a Float" do
     def setup
       @numerics = [1/2r, Class.new(Numeric) { def to_f = 0.5 }.new]
+      @pairs = @numerics.map { |number| [0.5, number] } << [2.0, 2r] << [-1 / 3.0, -1/3r]
       @reals = [Cumo::HFloat, Cumo::BFloat, Cumo::SFloat, Cumo::DFloat, Cumo::Int8, Cumo::Int16, Cumo::Int32, Cumo::Int64,
                 Cumo::UInt8, Cumo::UInt16, Cumo::UInt32, Cumo::UInt64]
     end
 
     def assert_same_array(expected, actual, message)
-      assert_equal([expected.class, expected.to_a], [actual.class, actual.to_a], message)
+      assert_equal([expected.class, expected.shape, expected.to_binary], [actual.class, actual.shape, actual.to_binary], message)
     end
 
     test "in an operation" do
       names = { @reals => %i[+ - * / % ** eq ne > >= < <=], [Cumo::SComplex, Cumo::DComplex] => %i[+ - * / ** eq ne] }
       names.each do |dtypes, ops|
-        dtypes.product(ops, @numerics) do |dtype, op, number|
+        dtypes.product(ops, @pairs) do |dtype, op, (float, number)|
           a = dtype[3, 1, 2]
-          assert_same_array(a.public_send(op, 0.5), a.public_send(op, number), "#{dtype} #{op} #{number.class}")
+          assert_same_array(a.public_send(op, float), a.public_send(op, number), "#{dtype} #{op} #{number.class} #{float}")
         end
       end
       @reals.each do |dtype|
@@ -10930,14 +10931,20 @@ class NArrayTest < Test::Unit::TestCase
     end
 
     test "but stay what they are in an RObject" do
+      # a Rational equals the Float of the same value
+      [(1/2r)**Cumo::RObject[2, 3], 1/2r + Cumo::RObject[2, 3], Cumo::RObject.new(2).store(1/2r)].each do |a|
+        assert_equal([Rational, Rational], a.to_a.map(&:class))
+      end
       assert_equal([1/4r, 1/8r], ((1/2r)**Cumo::RObject[2, 3]).to_a)
-      assert_equal([1/2r, 1/2r], Cumo::RObject.new(2).store(1/2r).to_a)
+      assert_equal(Cumo::RObject, Cumo::DFloat[1, 2].outer(1/2r).class)
+      assert_equal(Cumo::RObject, Cumo::NArray[1/2r].class)
     end
 
     test "unless they do not convert to one" do
       number = Class.new(Numeric).new
       assert_raise(TypeError) { Cumo::DFloat[1, 2] * number }
       assert_raise(TypeError) { Cumo::DFloat[1, 2].store(number) }
+      assert_raise(TypeError) { Cumo::NMath.sqrt(number) }
     end
   end
 
