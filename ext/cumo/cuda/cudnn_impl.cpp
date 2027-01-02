@@ -414,6 +414,16 @@ bool LookupAlgoCache(Map& map, const AlgoCacheKey& key, Perf* perf_result) {
     perf_result->mathType = entry.math_type;
     return true;
 }
+
+// What runs for the first time also pays for loading its kernels and for the
+// first touch of its memory, so the first search can put a slow algorithm
+// ahead. Only the second one compares the algorithms themselves.
+template <typename Search>
+cudnnStatus_t SearchTwice(Search search) {
+    cudnnStatus_t status = search();
+    if (status != CUDNN_STATUS_SUCCESS) return status;
+    return search();
+}
 }
 
 using FwdAlgoCacheMap = std::unordered_map<AlgoCacheKey, AlgoCacheEntry<cudnnConvolutionFwdAlgo_t>, AlgoCacheKeyHash>;
@@ -486,7 +496,8 @@ cumo_cuda_cudnn_FindConvolutionForwardAlgorithm(
 
     char* workspace = cumo_cuda_runtime_malloc(max_workspace_size);
     int returned_algo_count{};
-    status = cudnnFindConvolutionForwardAlgorithmEx(
+    status = SearchTwice([&] {
+        return cudnnFindConvolutionForwardAlgorithmEx(
                 handle,
                 x_desc,
                 (void*)x_ptr,
@@ -500,6 +511,7 @@ cumo_cuda_cudnn_FindConvolutionForwardAlgorithm(
                 perf_result,
                 (void*)workspace,
                 max_workspace_size);
+    });
     cumo_cuda_runtime_return_scratch(workspace, 1, NULL);
     if (status != CUDNN_STATUS_SUCCESS) return status;
     // A search that answers success with nothing to report would leave
@@ -548,7 +560,8 @@ cumo_cuda_cudnn_FindConvolutionBackwardDataAlgorithm(
 
     char* workspace = cumo_cuda_runtime_malloc(max_workspace_size);
     int returned_algo_count{};
-    status = cudnnFindConvolutionBackwardDataAlgorithmEx(
+    status = SearchTwice([&] {
+        return cudnnFindConvolutionBackwardDataAlgorithmEx(
                 handle,
                 w_desc,
                 (void*)w_ptr,
@@ -562,6 +575,7 @@ cumo_cuda_cudnn_FindConvolutionBackwardDataAlgorithm(
                 perf_result,
                 (void*)workspace,
                 max_workspace_size);
+    });
     cumo_cuda_runtime_return_scratch(workspace, 1, NULL);
     if (status != CUDNN_STATUS_SUCCESS) return status;
     // A search that answers success with nothing to report would leave
@@ -610,7 +624,8 @@ cumo_cuda_cudnn_FindConvolutionBackwardFilterAlgorithm(
 
     char* workspace = cumo_cuda_runtime_malloc(max_workspace_size);
     int returned_algo_count{};
-    status = cudnnFindConvolutionBackwardFilterAlgorithmEx(
+    status = SearchTwice([&] {
+        return cudnnFindConvolutionBackwardFilterAlgorithmEx(
                 handle,
                 x_desc,
                 (void*)x_ptr,
@@ -624,6 +639,7 @@ cumo_cuda_cudnn_FindConvolutionBackwardFilterAlgorithm(
                 perf_result,
                 (void*)workspace,
                 max_workspace_size);
+    });
     cumo_cuda_runtime_return_scratch(workspace, 1, NULL);
     if (status != CUDNN_STATUS_SUCCESS) return status;
     // A search that answers success with nothing to report would leave
